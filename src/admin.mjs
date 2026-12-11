@@ -5,6 +5,7 @@ import {changePolicy,policyPage,policyPanel} from './policies.mjs';
 import {confirmDraftPublication,draftPublicationPanel,previewDraftPublication} from './publish-drafts.mjs';
 import {bulkCreate,bulkPreview,importPanel} from './bulk-products.mjs';
 import {adminRehearsal} from './admin-rehearsal.mjs';
+import {exportProductPhotos} from './photo-backup.mjs';
 import {backupPanel,currentCatalogueSkus,exportCatalogue} from './catalogue-backup.mjs';
 import {launchPanel} from './launch.mjs';
 import {changeHelp,helpPage,helpPanel} from './help.mjs';
@@ -189,6 +190,11 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       if(path==='/admin/publish-drafts/confirm')return reply(200,screen('Draft listings published',confirmDraftPublication(db,user,form,now())));
       if(path==='/admin/bulk-products/preview')return reply(200,screen('Preview draft products',bulkPreview(db,user,form,now())));
       if(path==='/admin/bulk-products/create')return reply(201,screen('Draft products created',bulkCreate(db,user,form,now())));
+      if(path==='/admin/catalogue-backup/photos'){
+        const file=exportProductPhotos(db,user,now());
+        return res.writeHead(200,{...headers,'Content-Type':'application/zip','Content-Length':file.content.length,
+          'Content-Disposition':'attachment; filename="'+file.filename+'"','X-Robots-Tag':'noindex, nofollow'}).end(file.content);
+      }
       if(path==='/admin/catalogue-backup/download'){
         const file=exportCatalogue(db,user,now());
         return res.writeHead(200,{...headers,'Content-Type':'application/json; charset=utf-8',

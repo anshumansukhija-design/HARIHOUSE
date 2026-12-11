@@ -20,6 +20,13 @@ export function backupPanel(user){
  <form method="post" action="/admin/catalogue-backup/download">
  <input type="hidden" name="csrf" value="${h(user.csrf)}">
  <button>Download catalogue backup</button></form>
+ <section aria-labelledby="photo-backup-title">
+ <h2 id="photo-backup-title">Product photo backup</h2>
+ <p>The catalogue JSON does not include photos. Download a separate ZIP with the stored JPEG copies, draft and published versions, and their accessibility descriptions. Keep both backups private, especially unpublished images.</p>
+ <p>This does not include original uploads or restore photos to the store. One download supports up to 32 MiB and 1,000 variants with photos. With no photos, the ZIP contains only the manifest.</p>
+ <form method="post" action="/admin/catalogue-backup/photos">
+ <input type="hidden" name="csrf" value="${h(user.csrf)}">
+ <button>Download product photo backup</button></form></section>
  <section id="backup-check" data-rehearsal-csrf="${h(user.csrf)}" hidden aria-labelledby="backup-check-title">
  <h2 id="backup-check-title">Check a backup file</h2>
  <p>Checking the file here keeps it in your browser. The check compares variant IDs only, not changes to prices or descriptions. It does not import or overwrite anything.</p>
