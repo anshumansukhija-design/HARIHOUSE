@@ -1,0 +1,68 @@
+"use strict";
+let inventory=[];
+const $=id=>document.getElementById(id);
+const money=n=>new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:0}).format(n);
+const art={
+ seed:'<rect x="33" y="14" width="78" height="104" rx="7" fill="currentColor"/><path d="M34 33h76m-76 66h76" stroke="#fff1d0" stroke-width="2"/><circle cx="72" cy="67" r="24" fill="#fff1d0"/><path d="M72 85V59m0 15Q57 74 56 61q15 1 16 13Zm0-7q0-14 14-15-1 14-14 15Z" stroke="currentColor" stroke-width="2.5" fill="currentColor"/>',
+ pot:'<path d="M29 49h86l-11 61H41z" fill="currentColor"/><rect x="22" y="39" width="100" height="18" rx="4" fill="currentColor"/><path d="M34 51h76m-60 11 5 40m14-40 2 40m14-40-2 40m14-40-5 40" stroke="#fff6dc" stroke-width="2" opacity=".55"/>',
+ soil:'<path d="M32 24h79l12 86H21z" fill="currentColor"/><path d="M33 31h76m-83 69h92" stroke="#fff1d0" stroke-width="2"/><rect x="46" y="45" width="52" height="44" rx="5" fill="#fff1d0"/><path d="M56 72q10-6 16 0t16 0m-32 7q10-6 16 0t16 0m-17-12q-9-13 4-14 6 8-4 14Z" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>',
+ tool:'<g transform="rotate(38 72 69)"><rect x="65" y="11" width="14" height="48" rx="6" fill="#aa683d"/><rect x="68" y="53" width="8" height="16" fill="currentColor"/><path d="M53 65h38v15q0 19-19 37-19-18-19-37z" fill="currentColor"/><path d="M72 69v30" stroke="#edf3e9" stroke-width="2" opacity=".6"/></g>',
+ fork:'<g transform="rotate(38 72 69)"><rect x="65" y="11" width="14" height="48" rx="6" fill="#aa683d"/><path d="M72 55v54m-16 4V81q0-10 16-11 16 1 16 11v32" stroke="currentColor" stroke-width="7" stroke-linecap="round" fill="none"/></g>'
+};
+let category="All";let cart={};let orderAttempt=null;let orderPending=false;
+function select(name){category=name;for(const el of $("filters").children)el.setAttribute("aria-pressed",String(el.dataset.category===name));renderProducts()}
+function renderProducts(){
+ const query=$("query").value.trim().toLowerCase();
+ const matches=inventory.filter(p=>(category==="All"||p.category===category)&&[p.name,p.details,p.category].join(" ").toLowerCase().includes(query));
+ $("results").textContent=matches.length+" products found";
+ $("products").innerHTML=matches.length?matches.map(p=>'<article class="card"><div class="art" style="--tone:'+p.tone+';color:'+p.ink+'" aria-hidden="true"><svg viewBox="0 0 144 130">'+art[p.art]+'</svg></div><div class="card-body"><p class="tag">'+p.category+'</p><h3>'+p.name+'</h3><p class="details">'+p.details+'</p><div class="purchase"><strong>'+money(p.price)+'</strong><button data-add="'+p.id+'" aria-label="Add '+p.name+' to cart">Add to cart</button></div></div></article>').join(""):'<div class="empty"><p>No products match. Try another search or category.</p><button class="pill" id="clearFilters">Clear filters</button></div>';
+}
+function update(id,delta){
+ if(orderPending)return;const p=inventory.find(x=>x.id===id);if(!p)return;orderAttempt=null;const n=Math.max(0,Math.min(99,(cart[id]||0)+delta));if(n)cart[id]=n;else delete cart[id];
+ try{localStorage.setItem("sprig-soil-cart",JSON.stringify(cart))}catch{}
+ $("checkoutStatus").textContent="";renderCart();
+ $("updates").textContent=delta>0?p.name+": "+n+" in cart":p.name+": "+n+" remaining in cart";
+}
+function renderCart(){
+ const items=inventory.filter(p=>cart[p.id]);$("count").textContent=Object.values(cart).reduce((a,b)=>a+b,0);
+ $("cartRows").innerHTML=items.length?items.map(p=>'<div class="cart-row"><div><strong>'+p.name+'</strong><div>'+money(p.price*cart[p.id])+'</div></div><div class="qty"><button data-step="-1" data-id="'+p.id+'" aria-label="Remove one '+p.name+'">−</button><span>'+cart[p.id]+'</span><button data-step="1" data-id="'+p.id+'" aria-label="Add one '+p.name+'" '+(cart[p.id]===99?'disabled':'')+'>+</button></div></div>').join(""):'<p>Your cart is empty. Add a product to try it out.</p>';
+ $("cartFoot").hidden=!items.length;
+ $("total").textContent=money(items.reduce((sum,p)=>sum+cart[p.id]*p.price,0));
+}
+for(const name of ["All","Seeds","Pots","Soil","Tools"]){const b=document.createElement("button");b.textContent=name;b.dataset.category=name;b.addEventListener("click",()=>select(name));$("filters").append(b)}
+$("query").addEventListener("input",renderProducts);
+$("products").addEventListener("click",e=>{if(e.target.dataset.add)update(e.target.dataset.add,1);if(e.target.id==="clearFilters"){$("query").value="";select("All");$("query").focus()}});
+$("cartRows").addEventListener("click",e=>{const {step,id}=e.target.dataset;if(!step)return;update(id,Number(step));const buttons=Array.from($("cartRows").querySelectorAll("button"));(buttons.find(b=>b.dataset.id===id&&b.dataset.step===step&&!b.disabled)||buttons.find(b=>!b.disabled)||$("closeCart")).focus()});
+$("openCart").addEventListener("click",()=>$("cart").showModal());
+$("closeCart").addEventListener("click",()=>$("cart").close());
+$("checkout").addEventListener("click", async ()=>{
+ if(orderPending||!Object.keys(cart).length)return;
+ orderPending=true;
+ $("checkout").disabled=true;
+ if(!orderAttempt)orderAttempt=crypto.randomUUID();
+ try{
+  const response=await fetch("/api/demo-orders",{method:"POST",headers:{"Content-Type":"application/json","Idempotency-Key":orderAttempt},body:JSON.stringify({items:Object.entries(cart).map(([id,quantity])=>({id,quantity}))})});
+  const result=await response.json();
+  if(!response.ok){$("checkoutStatus").textContent=result.error||"Could not save the demo order.";return}
+  $("checkoutStatus").textContent="Demo order "+result.id.slice(0,8).toUpperCase()+" saved. No payment will be taken and nothing will ship.";
+  cart={};orderAttempt=null;
+  try{localStorage.removeItem("sprig-soil-cart")}catch{}
+  renderCart();$("closeCart").focus();
+ }catch{$("checkoutStatus").textContent="Could not confirm the order. Retry to check without creating a duplicate."}
+ finally{$("checkout").disabled=false;orderPending=false}
+});
+async function init(){
+ try{
+  const response=await fetch("/api/products");
+  if(!response.ok)throw Error("Catalogue unavailable");
+  inventory=await response.json();
+  try{const raw=JSON.parse(localStorage.getItem("sprig-soil-cart")||"{}");for(const p of inventory)if(Number.isInteger(raw?.[p.id])&&raw[p.id]>0&&raw[p.id]<=99)cart[p.id]=raw[p.id]}catch{}
+
+  select("All"); renderCart();
+ }catch{
+  $("results").textContent="Catalogue unavailable";
+  $("products").innerHTML='<div class="empty"><p>Couldn’t load products right now.</p><button class="pill" id="retry">Retry</button></div>';
+  $("retry").addEventListener("click",init);
+ }
+}
+init();
