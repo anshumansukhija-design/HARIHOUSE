@@ -1,3 +1,4 @@
+import {changeIntegration,integrationPanel} from './integrations.mjs';
 import {messagesPanel,saveMessage,testMessage} from './messages.mjs';
 import {couponsPanel,saveCoupon} from './coupons.mjs';
 import {editGuide,guideEditor,guidePage,guidesQueue} from './guides.mjs';
@@ -50,7 +51,7 @@ async function readForm(req){
   return new URLSearchParams(Buffer.concat(chunks).toString());
 }
 
-export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,smtpCapturePort=null}={}){
+export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,smtpCapturePort=null,integrationRefs={}}={}){
   const host=req.headers.host??'';
   const local=/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)&&['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
   const reply=(status,html)=>res.writeHead(status,{...headers,'Content-Type':'text/html; charset=utf-8','Referrer-Policy':'same-origin','X-Robots-Tag':'noindex, nofollow'}).end(html);
@@ -85,6 +86,8 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const returnRoute=/^\/admin\/returns\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(path);
     const guideRoute=/^\/admin\/guides\/([a-z][a-z0-9-]{0,59})(?:\/(save|publish|unpublish|preview))?$/.exec(path);
     const messageRoute=/^\/admin\/messages\/([a-z]+)(?:\/(save|test))?$/.exec(path);
+    const integrationRoute=/^\/admin\/integrations\/([a-z0-9-]+)(?:\/(save|check))?$/.exec(path);
+    const integrationContext={origin,refs:integrationRefs,smtpCapturePort};
     if(post){
       if(form.get('csrf')!==user.csrf)throw fail(403,'Invalid form token.');
       if(path==='/admin/logout'){
@@ -109,6 +112,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         return redirect(path);
       }
       const action=parts.at(-1);
+      if(integrationRoute?.[2]){
+        changeIntegration(db,user,integrationRoute[1],form,integrationRoute[2],integrationContext);
+        return redirect('/admin/integrations/'+integrationRoute[1]);
+      }
       if(messageRoute?.[2]==='save'){
         saveMessage(db,user,messageRoute[1],form);
         return redirect('/admin/messages/'+messageRoute[1]);
@@ -155,6 +162,8 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       return res.writeHead(200,{...headers,'Content-Type':'application/xml; charset=utf-8',
         'Content-Disposition':'attachment; filename="'+file.filename+'"','X-Robots-Tag':'noindex, nofollow'}).end(file.xml);
     }
+    if(path==='/admin/integrations')return reply(200,screen('Integration settings',integrationPanel(db,user,null,integrationContext)));
+    if(integrationRoute&&!integrationRoute[2])return reply(200,screen('Integration settings',integrationPanel(db,user,integrationRoute[1],integrationContext)));
     if(path==='/admin/messages')return reply(200,screen('Order-message templates',messagesPanel(db,user,null,smtpCapturePort)));
     if(messageRoute&&!messageRoute[2])return reply(200,screen('Demo message template',messagesPanel(db,user,messageRoute[1],smtpCapturePort)));
     if(path==='/admin/coupons')return reply(200,screen('Demo coupons',couponsPanel(db,user)));
@@ -180,7 +189,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       const rows=db.prepare('SELECT * FROM listings ORDER BY rowid DESC').all();
       const history=db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 40').all();
       return reply(200,screen('Catalogue',`<p>Signed in as ${h(user.name)} · ${h(user.role)}</p>
-        <a href="/admin/storefront">Storefront editor</a> · <a href="/admin/guides">Growing guides</a> · <a href="/admin/sitemap">Sitemap</a> · <a href="/admin/coupons">Coupons</a> · <a href="/admin/messages">Order messages</a> · <a href="/admin/orders">Demo orders</a> · <a href="/admin/support">Order support</a> · <a href="/admin/returns">Return reviews</a> · <a href="/admin/inventory">SKU inventory</a> · <a href="/admin/delivery">Demo delivery rules</a> · <a href="/admin/new">Create draft</a><ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.id)}</a> · ${h(listingState(r))}</li>`).join('')}</ul>
+        <a href="/admin/storefront">Storefront editor</a> · <a href="/admin/guides">Growing guides</a> · <a href="/admin/sitemap">Sitemap</a> · <a href="/admin/coupons">Coupons</a> · <a href="/admin/messages">Order messages</a> · <a href="/admin/integrations">Integrations</a> · <a href="/admin/orders">Demo orders</a> · <a href="/admin/support">Order support</a> · <a href="/admin/returns">Return reviews</a> · <a href="/admin/inventory">SKU inventory</a> · <a href="/admin/delivery">Demo delivery rules</a> · <a href="/admin/new">Create draft</a><ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.id)}</a> · ${h(listingState(r))}</li>`).join('')}</ul>
         <h2>Recent activity</h2><ol>${history.map(r=>`<li>${h(r.at)} UTC · ${h(r.actor)} · ${h(r.action)} · ${h(r.target)}${r.sku?` / ${h(r.sku)}`:''} · v${r.version}</li>`).join('')}</ol>
         <form method="post" action="/admin/logout">${hidden('csrf',user.csrf)}<button>Sign out</button></form>`));
     }

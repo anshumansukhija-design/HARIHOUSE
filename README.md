@@ -183,3 +183,18 @@ fixed reserved sender and recipient, no credentials, and no external relay.
 It does not support production SMTP. The run list shows whether the local
 capture accepted the sample; it is not a record of delivery to a person.
 The SMTP test protocol is scoped to a trusted local capture process.
+
+## Integration settings and readiness
+
+Admin → **Integrations** records non-secret settings for Google sign-in,
+GA4, Search Console, production SMTP and Razorpay test mode. Owners can
+save settings and record an offline readiness check. Dashboard statuses
+distinguish settings present from connected services: a local check does
+not verify a provider account, accept payments, send mail, track customers,
+or enable sign-in. The storefront does not load outbound provider scripts.
+
+Deployment secrets are referenced by a fixed allowlist of environment
+variable names. The application stores neither secret values nor a
+browser-facing copy, and reports presence only. Never paste secrets into the
+Admin forms. Live connectivity and activation are outside this milestone.
+The GA4 event shown is synthetic and is never sent.
