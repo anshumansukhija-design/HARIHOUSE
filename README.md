@@ -256,3 +256,10 @@ Empty fields are hidden. The existing free-form care notes are separate.
 Staff can save and preview drafts, but customers only see changes after the
 owner publishes the listing. These fields are optional and old listings
 are unchanged until edited.
+
+## Add to cart from a product page
+
+Public product pages show **Add to cart** and **View cart**, using the same
+browser cart as the homepage. A sold-out product and an Admin preview cannot
+add to the cart. Adding an item does not hold stock; the demo checkout
+rechecks availability, pricing and delivery rules before confirmation.

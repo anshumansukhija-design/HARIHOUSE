@@ -1,10 +1,10 @@
 import {careDetails} from './plant-care.mjs';
 import {escapeHtml} from '../public/html.mjs';
 
-function page(title, content, canonical = '') {
+function page(title, content, canonical = '', allowAdd = false) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${escapeHtml(title)} | Hari House</title><link rel="stylesheet" href="/shop.css">${canonical}</head>
+<title>${escapeHtml(title)} | Hari House</title><link rel="stylesheet" href="/shop.css">${canonical}${allowAdd?'<script src="/product-cart.js" type="module"></script>':''}</head>
 <body><a class="skip" href="#detail">Skip to product information</a>
 <header class="wrap mast"><a class="brand" href="/">Hari House</a><a href="/#shop">Garden essentials</a></header>
 <main id="detail" class="wrap product-detail">${content}</main></body></html>`;
@@ -19,15 +19,22 @@ export function productPage(product, variants=[], preview=false, recordedBalance
   const noteLabel = product.id === 'pot' ? 'Material and design' : 'Example use';
   const price = new Intl.NumberFormat('en-IN', {style: 'currency', currency: 'INR'}).format(product.price_minor / 100);
   const canonical = `<link rel="canonical" href="/products/${encodeURIComponent(product.id)}">`;
+  const allowAdd=!preview&&recordedBalance!==0;
+  const productAttr=allowAdd?`data-cart-product="${escapeHtml(product.id)}"`:'';
+  const stockAttr=allowAdd&&recordedBalance!=null?`data-available="${recordedBalance}"`:'';
   return page(product.name, `
     <p class="eyebrow">Sample catalogue · ${escapeHtml(product.category)}</p>
     <h1>${escapeHtml(product.name)}</h1>
     <p>Sample price <strong>${price}</strong></p>
-    ${recordedBalance==null?'':`<p>Sample inventory count: ${recordedBalance} units. Demo checkout does not reserve units.</p>`}
+    ${recordedBalance==null?'':`<p>Sample inventory count: ${recordedBalance} units.</p>`}
+    ${preview?'':`<div class="product-actions" ${productAttr} ${stockAttr}>
+      ${allowAdd?'<button type="button" class="pill" hidden>Add to cart</button>':'<p>Currently out of stock.</p>'}
+      <a class="pill outline" href="/#cart">View cart</a>
+      ${allowAdd?'<p role="status"></p><noscript>Enable JavaScript to use the demo cart.</noscript>':''}</div>`}
     <dl><dt>What’s included</dt><dd>${escapeHtml(pack)}</dd>
     ${notes.length ? `<dt>${noteLabel}</dt><dd>${escapeHtml(notes.join(' · '))}</dd>` : ''}</dl>
     ${careDetails(profile)}
     ${product.care ? `<h2>Care notes</h2><p>${escapeHtml(product.care)}</p>` : ''}
     ${variants.length>1 ? `<nav aria-label="Product variants"><h2>Choose a variant</h2><ul>${variants.map(v=>`<li><a href="${preview?'/admin/preview/':'/products/'}${encodeURIComponent(v.id)}">${escapeHtml(v.name)}</a></li>`).join('')}</ul></nav>` : ''}
-    ${preview?'<p>Private catalogue preview</p><a href="/admin">Back to catalogue</a>':'<a class="pill" href="/#shop">Back to shop</a>'}`, preview?'':canonical);
+    ${preview?'<p>Private catalogue preview</p><a href="/admin">Back to catalogue</a>':'<a class="pill" href="/#shop">Back to shop</a>'}`, preview?'':canonical,allowAdd);
 }
