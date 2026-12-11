@@ -426,3 +426,10 @@ quote. The reviewed payment choice is fixed for the stock hold and saved on
 the demo order. Switching the feature off stops new COD simulations but does
 not alter existing orders. This is not live COD, does not collect money or
 ship anything, and has no effect on the separately controlled checkout OTP.
+
+Under **Admin → Checkout OTP**, an enabled policy can cover either all demo
+orders (the existing default) or cash-on-delivery simulation only. The
+server checks the payment choice in the saved hold, not a new choice sent
+when confirming. Changing the scope invalidates existing sample codes.
+Delivery eligibility and the separate Demo payment toggle still apply.
+This does not send SMS, verify a phone number or activate live COD.

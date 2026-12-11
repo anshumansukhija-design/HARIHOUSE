@@ -89,3 +89,56 @@ test('optional checkout OTP is separate, cart-bound, expires and preserves confi
  assert.equal((await order(disabled)).status,201);
  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
 });
+
+test('COD-only checkout OTP follows the held payment choice and leaves ordinary demo orders alone',async t=>{
+ const cap=await openCapture();
+ const dir=await mkdtemp(join(tmpdir(),'hari-cod-otp-')),dbPath=join(dir,'store.sqlite'),db=openDatabase(dbPath);
+ let clock=Date.now();
+ const app=createApp({dbPath,customerOtpEnabled:true,smtpTestPort:cap.port,now:()=>clock});
+ await new Promise(resolve=>app.listen(0,'127.0.0.1',resolve));
+ t.after(async()=>{await new Promise(resolve=>app.close(resolve));await cap.close();db.close();await rm(dir,{recursive:true,force:true});});
+ const base='http://127.0.0.1:'+app.address().port;
+ const post=(path,data,u={})=>fetch(base+path,{method:'POST',redirect:'manual',headers:{origin:base,cookie:u.cookie??''},
+  body:new URLSearchParams({csrf:u.csrf??'',...data})});
+ const login=async(name,role)=>{
+  const r=await post('/admin/login',{code:issueTicket(db,name,role)});
+  const cookie=r.headers.get('set-cookie').split(';')[0];
+  const html=await (await fetch(base+'/admin',{headers:{cookie}})).text();
+  return {cookie,csrf:html.match(/name="csrf" value="([^"]+)"/)[1]};
+ };
+ const owner=await login('otp-owner','owner'),staff=await login('otp-helper','staff');
+ const policy='/admin/checkout-otp/save';
+ const setup=(revision,scope,u=owner)=>post(policy,{enabled:'on',scope,revision},u);
+ assert.equal((await setup(1,'cod',staff)).status,403);
+ assert.equal((await setup(1,'invalid')).status,422);
+ assert.equal((await setup(1,'all')).status,303);
+ assert.equal((await post('/admin/demo-payment/save',{revision:1,cod:'on'},owner)).status,303);
+ const regular={pin:'000000',items:[{id:'pot',quantity:1}]},cod={...regular,paymentDemo:'cod-demo'};
+ const regularKey=randomUUID(),codKey=randomUUID();
+ const api=(path,key,input={})=>fetch(base+path,{method:'POST',headers:{origin:base,
+  'Idempotency-Key':key,'Content-Type':'application/json'},body:JSON.stringify(input)});
+ const check='/api/demo-checkout-otp',hold='/api/demo-holds',order='/api/demo-orders';
+ assert.equal((await (await api(hold,regularKey,regular)).json()).verificationRequired,true);
+ assert.equal((await api(check+'/send',regularKey)).status,200);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM checkout_otp_challenges').get().n,1);
+ assert.equal((await setup(2,'cod')).status,303);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM checkout_otp_challenges').get().n,0);
+ const ordinary=await api(check+'/send',regularKey,{paymentDemo:'cod-demo'});
+ assert.equal(ordinary.status,409);
+ assert.equal((await ordinary.json()).verificationRequired,false);
+ assert.equal(cap.samples.length,1);
+ assert.equal((await (await api(hold,regularKey,regular)).json()).verificationRequired,false);
+ assert.equal((await api(order,regularKey,regular)).status,201);
+ assert.equal((await (await api(hold,codKey,cod)).json()).verificationRequired,true);
+ assert.equal((await api(order,codKey,regular)).status,409);
+ assert.equal((await api(order,codKey,cod)).status,428);
+ clock+=6000;
+ assert.equal((await api(check+'/send',codKey)).status,200);
+ const body=cap.samples.at(-1).split('\r\n\r\n')[1].replace(/\r\n/g,'');
+ const code=Buffer.from(body,'base64').toString().match(/Demo checkout code: (\d{6})/)[1];
+ assert.equal((await api(check+'/verify',codKey,{code})).status,200);
+ const saved=await api(order,codKey,cod);
+ assert.equal(saved.status,201);
+ assert.equal((await saved.json()).paymentDemo,'cod-demo');
+ assert.equal(db.prepare('SELECT count(*) AS n FROM orders').get().n,2);
+});

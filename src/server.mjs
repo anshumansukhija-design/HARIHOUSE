@@ -4,7 +4,7 @@ import {migrateReorderLevels} from './inventory.mjs';
 import {helpPage,migrateHelp} from './help.mjs';
 import {publishedLight} from '../public/catalogue-browse.mjs';
 import {guestOrderSummary} from './order-summary.mjs';
-import {assertCheckoutOtp,checkoutOtpPolicy,migrateCheckoutOtp,sendCheckoutOtp,verifyCheckoutOtp} from './checkout-otp.mjs';
+import {assertCheckoutOtp,checkoutOtpForHold,checkoutOtpPolicy,migrateCheckoutOtp,sendCheckoutOtp,verifyCheckoutOtp} from './checkout-otp.mjs';
 import {customerDemo,customerDemoAllowed,migrateCustomerDemo} from './customer-demo.mjs';
 import {integrationPresence,migrateIntegrations} from './integrations.mjs';
 import {migrateMessages} from './messages.mjs';
@@ -156,7 +156,7 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
  const withShipping=(shipping,subtotalMinor,coupon)=>shipping.pin?{pin:shipping.pin,shippingMinor:shipping.shippingMinor,
   totalMinor:subtotalMinor+shipping.shippingMinor-(coupon?.discountMinor??0),
   ...(coupon?{couponCode:coupon.code,discountMinor:coupon.discountMinor}:{})}:{};
- const createOrder=(items,key,pin,coupon,otpRequired,choice)=>{
+ const createOrder=(items,key,pin,coupon,choice,localCheckout)=>{
    const cart=JSON.stringify(items);
    db.exec('BEGIN IMMEDIATE');
    try{
@@ -176,9 +176,14 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
     const lines=catalogueLines(items);
     const checkedAt=now();
     expireReservations(db,checkedAt);
-    if(otpRequired)assertCheckoutOtp(db,key,checkedAt);
     const subtotalMinor=lines.reduce((sum,item)=>sum+item.quantity*item.unitMinor,0);
     const savedQuote=db.prepare('SELECT quote_json FROM demo_hold_delivery WHERE request_key=?').get(key);
+    const heldChoice=savedQuote?JSON.parse(savedQuote.quote_json).paymentDemo??'none':'none';
+    if(choice!==heldChoice)throw problem(409,'Review the cart before changing its demo payment choice.');
+    if(checkoutOtpPolicy(db,customerOtpEnabled,heldChoice)){
+      if(!localCheckout)throw problem(403,'This demo requires local checkout verification.');
+      assertCheckoutOtp(db,key,checkedAt);
+    }
     let delivery;
     if(savedQuote||pin!==undefined||coupon){
       if(!savedQuote)throw problem(409,'Review the basket and delivery fee before confirming.');
@@ -271,14 +276,17 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
     return json(res,200,quoteDemoCheckout(db,draft.pin,normalize(draft),draft.coupon,now()));
    }
    if((path==='/api/demo-checkout-otp/send'||path==='/api/demo-checkout-otp/verify')&&req.method==='POST'){
-    if(!checkoutOtpPolicy(db,customerOtpEnabled)||!customerDemoAllowed(req,customerOtpEnabled))
-     throw problem(404,'Local checkout verification is off.');
+    if(!customerDemoAllowed(req,customerOtpEnabled))throw problem(404,'Local checkout verification is off.');
     const host=req.headers.host,origin=req.headers.origin;
     if(origin!=='http://'+host&&origin!=='https://'+host)
      throw problem(403,'Open the local checkout to request or verify a code.');
     const key=req.headers['idempotency-key'];
     if(!keyPattern.test(key||''))throw problem(400,'Missing or invalid checkout key.');
+    if(!checkoutOtpPolicy(db,customerOtpEnabled,'cod-demo'))
+     return json(res,404,{verificationRequired:false,error:'Local checkout verification is off.'});
     const data=await body(req);
+    if(!checkoutOtpForHold(db,key.toLowerCase(),now(),customerOtpEnabled).required)
+     return json(res,409,{verificationRequired:false,error:'This demo basket does not require verification.'});
     if(path.endsWith('/send'))await sendCheckoutOtp(db,key.toLowerCase(),smtpCapturePort,now);
     else verifyCheckoutOtp(db,key.toLowerCase(),data?.code,now());
     return json(res,200,{demo:true,verified:path.endsWith('/verify')});
@@ -300,16 +308,15 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
     if(coupon&&draft.pin===undefined)throw problem(422,'Enter a test PIN to use a coupon.');
     const delivery=draft.pin===undefined?undefined:{pin:draft.pin,coupon,choice,quote:()=>({...quoteDemoCheckout(db,draft.pin,items,coupon??'',now()),...paymentFields(choice)})};
     const result=holdBasket(db,key.toLowerCase(),JSON.stringify(items),()=>catalogueLines(items),now(),delivery);
-    return json(res,result.status,{...result.value,verificationRequired:checkoutOtpPolicy(db,customerOtpEnabled)});
+    return json(res,result.status,{...result.value,verificationRequired:checkoutOtpPolicy(db,customerOtpEnabled,choice)});
    }
    if(path==='/api/demo-orders'&&req.method==='POST'){
     if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open the development store to place a demo order.');
     const key=req.headers['idempotency-key'];
     if(!keyPattern.test(key||''))throw problem(400,'Missing or invalid retry key.');
     const draft=await body(req);
-    const otpRequired=checkoutOtpPolicy(db,customerOtpEnabled);
-    if(otpRequired&&!customerDemoAllowed(req,customerOtpEnabled))throw problem(403,'This demo requires local checkout verification.');
-    const {status,...order}=createOrder(normalize(draft),key.toLowerCase(),draft.pin,normalizeCoupon(draft.coupon),otpRequired,paymentChoice(draft.paymentDemo));
+    const {status,...order}=createOrder(normalize(draft),key.toLowerCase(),draft.pin,normalizeCoupon(draft.coupon),
+     paymentChoice(draft.paymentDemo),customerDemoAllowed(req,customerOtpEnabled));
     return json(res,status,{...order,demo:true});
    }
    if(path==='/api/products'||path==='/api/demo-orders'||path==='/api/demo-holds'||path==='/api/demo-delivery'||path==='/api/demo-tracking'||path==='/api/demo-order-summary'||path==='/api/demo-support'||path==='/api/demo-support/create'){
