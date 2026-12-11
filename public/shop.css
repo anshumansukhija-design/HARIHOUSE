@@ -58,3 +58,11 @@ dialog{width:min(450px,100%);height:100dvh;max-height:100dvh;max-width:100%;marg
 .product-detail dd + dt { margin-top: 1rem; }
 .product-detail .pill { margin-top: 1rem; }
 .card h3 a { text-decoration-thickness: 1px; text-underline-offset: .15em; }
+
+.admin { max-width: 52rem; padding-block: 2rem; overflow-wrap: anywhere; }
+.admin h1 { font-size: clamp(2.2rem, 6vw, 4rem); }
+.admin h2, .admin details { margin-block: 1rem; }
+.admin form { display: grid; gap: .75rem; margin-block: 1rem; }
+.admin label { display: grid; gap: .2rem; }
+.admin input, .admin select, .admin button { font: inherit; min-height: 44px; max-width: 100%; }
+.admin button { justify-self: start; background: var(--green); color: white; border: 0; border-radius: .5rem; padding-inline: 1rem; }
