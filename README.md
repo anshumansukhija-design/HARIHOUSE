@@ -292,3 +292,12 @@ The indexing checkbox keeps the product visible to shoppers but adds a
 noindex instruction and omits the URL from both public and downloadable
 sitemaps. Site-wide sitemap and crawl settings still apply. Search engines
 choose what to show and when to update it; the preview is illustrative.
+
+## Help & Contact
+
+The **Help & Contact** footer link gives shoppers instructions for demo
+orders and delivery checks. **Admin → Help & Contact** can save and preview
+an optional business email, international phone number, support hours and
+note. The owner publishes changes. With no published contact details, the
+page only shows help instructions. Publishing blanks removes old details.
+The public page provides contact links, not a sending or calling service.
