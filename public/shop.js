@@ -193,7 +193,10 @@ async function checkoutOtpStep(step){
    body:JSON.stringify(step==="verify"?{code:$("checkoutCode").value.trim()}:{})});
   const result=await reply.json();
   if(!reply.ok){
-   if(reply.status===410){resetReview();$("checkoutStatus").textContent=result.error;}
+   if(result.verificationRequired===false){
+    reviewed.verificationRequired=false;checkoutOtpVerified=false;uncertain=false;persistReview();
+    $("checkoutStatus").textContent="This basket no longer requires a checkout code. You can confirm when ready.";
+   }else if(reply.status===410){resetReview();$("checkoutStatus").textContent=result.error;}
    else $("checkoutOtpStatus").textContent=result.error||"Checkout verification could not be completed.";
    return;
   }

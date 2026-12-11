@@ -18,9 +18,9 @@ function snapshot(db,{origin,smtpCapturePort,customerOtpEnabled}){
    draft<>published AS pending FROM help_content WHERE id=1`).get();
  const rules=deliveryState(db).published.length;
  const sitemap=sitemapReadiness(db,origin);
- const checkoutOtp=db.prepare('SELECT enabled FROM checkout_otp_settings WHERE id=1').get().enabled===1;
+ const otp=db.prepare('SELECT enabled,scope FROM checkout_otp_settings WHERE id=1').get();
  return {catalogue,contact,rules,sitemap,originConfigured:Boolean(origin),captureConfigured:smtpCapturePort!==null,
-  customerOtpEnabled,checkoutOtp};
+  customerOtpEnabled,checkoutOtp:otp.enabled===1,otpScope:otp.scope};
 }
 
 function cards(rows){
@@ -42,7 +42,7 @@ export function launchPanel(db,user,context){
   ['Sitemap',s.sitemap.downloadable?'Current XML available':'Generate XML in Admin',
     `Canonical HTTPS setting: ${s.originConfigured?'present, not verified here':'missing'}. Public sitemap setting: ${s.sitemap.enabled?'on':'off'}. That is not proof of indexing.`,'/admin/sitemap','Open sitemap settings'],
   ['Sign-in and checkout verification','Local samples only',
-    `Local customer OTP mode: ${s.customerOtpEnabled?'on':'off'}. Test email capture: ${s.captureConfigured?'configured, not tested here':'not configured'}. Checkout OTP policy: ${s.checkoutOtp?(s.customerOtpEnabled&&s.captureConfigured?'on for the demo':'selected, but local mode or capture is missing'):'off'}.`,
+    `Local customer OTP mode: ${s.customerOtpEnabled?'on':'off'}. Test email capture: ${s.captureConfigured?'configured, not tested here':'not configured'}. Checkout OTP policy: ${s.checkoutOtp?(s.customerOtpEnabled&&s.captureConfigured?(s.otpScope==='cod'?'on for COD simulation only':'on for all demo orders'):'selected, but local mode or capture is missing'):'off'}.`,
     '/admin/checkout-otp','Open demo checkout OTP']
  ];
  return `<p class="launch-banner"><strong>Not ready for real orders.</strong> This build can take demo orders only. This page cannot enable live selling.</p>
