@@ -1,3 +1,4 @@
+import {lightOptions} from './plant-care.mjs';
 import {randomBytes, createHash} from 'node:crypto';
 
 export const types = {sapling:'Saplings', seeds:'Seeds', pots:'Pots', supplies:'Supplies', soil:'Soil', tools:'Tools', kit:'Kits'};
@@ -91,6 +92,11 @@ export function migrate(db,seedLegacyProducts) {
           UNION ALL SELECT id,listing_id,name,category,details,price_minor,art,tone,ink,care,position FROM published_variants;`);
     }
     if(!cols.some(c=>c.name==='parcel_g'))db.exec('ALTER TABLE published_variants ADD COLUMN parcel_g INTEGER');
+    db.exec(`CREATE TABLE IF NOT EXISTS listing_care_profiles(
+      listing_id TEXT PRIMARY KEY REFERENCES listings(id),
+      draft TEXT NOT NULL CHECK(json_valid(draft)),
+      published TEXT CHECK(published IS NULL OR json_valid(published))
+    ) STRICT;`);
   });
 }
 
@@ -122,6 +128,22 @@ function validatePublication(db,listing) {
   }
 }
 
+
+function freezeListing(db,listing){
+  if(listing?.status==='active' && listing.published_version===null){
+    // Freeze the whole public listing before touching any shared or variant fields.
+    db.prepare(`INSERT INTO published_variants(id,listing_id,name,category,details,price_minor,art,tone,ink,care,position,shipping,parcel_g)
+      SELECT v.*,p.shipping,p.parcel_g FROM public_variants v JOIN products p ON p.id=v.id WHERE v.listing_id=?`).run(listing.id);
+    db.prepare('UPDATE listings SET published_version=version WHERE id=?').run(listing.id);
+  }
+}
+
+export function careProfile(db,id,preview=false){
+  const row=db.prepare('SELECT draft,published FROM listing_care_profiles WHERE listing_id=?').get(id);
+  const profile=preview?row?.draft:row?.published;
+  return profile?JSON.parse(profile):null;
+}
+
 export function listingState(listing){
   if(listing.status==='draft')return listing.retired?'Retired · private':'Draft · private';
   if(listing.published_version!==null)return 'Public v'+listing.published_version+' · unpublished changes v'+listing.version;
@@ -130,7 +152,7 @@ export function listingState(listing){
 export function save(db,user,id,form,action) {
   return transaction(db,()=>{
     const listing=id && db.prepare('SELECT * FROM listings WHERE id=?').get(id);
-    if(id&&!listing)throw fail(404,'Listing not found.');
+    if((id||action==='care-profile')&&!listing)throw fail(404,'Listing not found.');
     if((action==='publish'||action==='unpublish')&&user.role!=='owner')throw fail(403,'Owner access required.');
     if(listing && String(listing.version)!==form.get('version'))throw fail(409,'Another edit was saved. Reopen this listing before trying again.');
     const version=listing?listing.version+1:1;
@@ -139,14 +161,20 @@ export function save(db,user,id,form,action) {
       if((listing.status==='active')===active && !(active && listing.published_version!==null))throw fail(409,'Listing status already changed.');
       if(active)validatePublication(db,listing);
       db.prepare('DELETE FROM published_variants WHERE listing_id=?').run(id);
+      db.prepare('UPDATE listing_care_profiles SET published=CASE WHEN ? THEN draft ELSE NULL END WHERE listing_id=?').run(active?1:0,id);
       db.prepare('UPDATE listings SET status=?, version=?, published_version=NULL, retired=? WHERE id=?').run(active?'active':'draft',version,active?0:1,id);
+    } else if(action==='care-profile'){
+      const light=form.get('light')??'';
+      if(!Object.hasOwn(lightOptions,light))throw fail(422,'Choose a listed light requirement.');
+      const draft={light,water:field(form.get('water'),'watering',180,true),
+        placement:field(form.get('placement'),'where to grow it',180,true),
+        space:field(form.get('space'),'space when mature',180,true)};
+      freezeListing(db,listing);
+      db.prepare(`INSERT INTO listing_care_profiles(listing_id,draft) VALUES(?,?)
+        ON CONFLICT(listing_id) DO UPDATE SET draft=excluded.draft`).run(id,JSON.stringify(draft));
+      db.prepare('UPDATE listings SET version=? WHERE id=?').run(version,id);
     } else {
-      if(listing?.status==='active' && listing.published_version===null){
-        // Freeze the whole public listing before touching any shared or variant fields.
-        db.prepare(`INSERT INTO published_variants(id,listing_id,name,category,details,price_minor,art,tone,ink,care,position,shipping,parcel_g)
-          SELECT v.*,p.shipping,p.parcel_g FROM public_variants v JOIN products p ON p.id=v.id WHERE v.listing_id=?`).run(id);
-        db.prepare('UPDATE listings SET published_version=version WHERE id=?').run(id);
-      }
+      freezeListing(db,listing);
       const sku=field(form.get('sku'),'SKU',40);
       if(!/^[a-z][a-z0-9-]*$/.test(sku)||sku in Object.prototype)throw fail(422,'Use a lowercase SKU starting with a letter.');
       const existing=db.prepare('SELECT listing_id FROM products WHERE id=?').get(sku);

@@ -18,7 +18,7 @@ import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {missingProduct, productPage} from './product-page.mjs';
 import {admin} from './admin.mjs';
-import {migrate} from './catalogue.mjs';
+import {migrate,careProfile} from './catalogue.mjs';
 import {availableStock,expireReservations,holdBasket,migrateReservations,releaseBasket,validateAndConsume} from './reservations.mjs';
 import seed from './seed.mjs';
 import {guestTracking,migrateOrders,trackingPath} from './orders.mjs';
@@ -178,7 +178,7 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
     const match=/^\/products\/([a-z][a-z0-9-]{0,39})$/.exec(path);
     const product=match && getProduct.get(match[1]);
     return res.writeHead(product ? 200 : 404,{...headers,'Content-Type':'text/html; charset=utf-8'})
-      .end(product ? productPage(product,siblings.all(product.listing_id),false,availableStock(db,product.id,now())) : missingProduct());
+      .end(product ? productPage(product,siblings.all(product.listing_id),false,availableStock(db,product.id,now()),careProfile(db,product.listing_id)) : missingProduct());
    }
    if(req.method==='GET'&&path==='/robots.txt')
     return res.writeHead(200,{...headers,'Content-Type':'text/plain; charset=utf-8'}).end(robotsText(db,canonicalOrigin));

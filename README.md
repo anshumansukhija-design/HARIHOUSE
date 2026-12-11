@@ -247,3 +247,12 @@ The summary shows the original item names, quantities, prices, discount and
 saved delivery charge. An order without a saved delivery quote shows no grand
 total. This is a demo summary, not a tax invoice, payment receipt or shipping
 label. It omits customer contact details, delivery PINs and staff notes.
+
+## Growing requirements on product pages
+
+Open a listing in the **Admin catalogue → Growing requirements**. Set the
+light, watering, placement and mature space needs once for all variants.
+Empty fields are hidden. The existing free-form care notes are separate.
+Staff can save and preview drafts, but customers only see changes after the
+owner publishes the listing. These fields are optional and old listings
+are unchanged until edited.

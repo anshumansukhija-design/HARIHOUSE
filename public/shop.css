@@ -110,3 +110,9 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
  .order-summary .order-summary-controls { display:none; }
  .order-summary .summary-lines li, .order-summary .summary-totals { break-inside:avoid; }
 }
+
+.growing-details { padding:1rem; margin-block:1.5rem; border:1px solid #d4ded6; border-radius:.8rem; }
+.growing-details h2 { margin-top:0; }
+.growing-details dl { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr)); gap:1rem; margin-bottom:0; }
+.growing-details dt { font-weight:700; }
+.growing-details dd { margin:0; overflow-wrap:anywhere; }
