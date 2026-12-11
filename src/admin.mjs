@@ -1,3 +1,4 @@
+import {recordMovement,inventoryOverview,stockDetail} from './inventory.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 import {digest,token,transaction,fail,save,listingState,types,shippingClasses,audit} from './catalogue.mjs';
 import {productPage} from './product-page.mjs';
@@ -77,16 +78,22 @@ export async function admin(db,req,res,path,headers){
         res.setHeader('Set-Cookie','__Host-hari=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0');
         return redirect('/admin/login');
       }
+      if(parts.length===2&&parts[0]==='inventory'){
+        recordMovement(db,user,parts[1],form);
+        return redirect(path);
+      }
       const action=parts.at(-1);
       if(!(path==='/admin/create'||(parts.length===2&&/^[a-z][a-z0-9-]{0,39}$/.test(parts[0])&&['edit','variant','publish','unpublish'].includes(action))))throw fail(404,'Action not found.');
       const id=save(db,user,parts.length===2?parts[0]:null,form,action);
       return redirect('/admin/listing/'+id);
     }
+    if(path==='/admin/inventory')return reply(200,screen('SKU inventory',inventoryOverview(db)));
+    if(parts.length===2&&parts[0]==='inventory')return reply(200,screen('Stock for '+parts[1],stockDetail(db,user,parts[1])));
     if(path==='/admin'){
       const rows=db.prepare('SELECT * FROM listings ORDER BY rowid DESC').all();
       const history=db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 40').all();
       return reply(200,screen('Catalogue',`<p>Signed in as ${h(user.name)} · ${h(user.role)}</p>
-        <a href="/admin/new">Create draft</a><ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.id)}</a> · ${h(listingState(r))}</li>`).join('')}</ul>
+        <a href="/admin/inventory">SKU inventory</a> · <a href="/admin/new">Create draft</a><ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.id)}</a> · ${h(listingState(r))}</li>`).join('')}</ul>
         <h2>Recent activity</h2><ol>${history.map(r=>`<li>${h(r.at)} UTC · ${h(r.actor)} · ${h(r.action)} · ${h(r.target)}${r.sku?` / ${h(r.sku)}`:''} · v${r.version}</li>`).join('')}</ol>
         <form method="post" action="/admin/logout">${hidden('csrf',user.csrf)}<button>Sign out</button></form>`));
     }

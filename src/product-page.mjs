@@ -13,7 +13,7 @@ export function missingProduct() {
   return page('Product not found', '<h1>Product not found</h1><p>This link does not match a product in our sample catalogue.</p><a class="pill" href="/#shop">Browse garden essentials</a>');
 }
 
-export function productPage(product, variants=[], preview=false) {
+export function productPage(product, variants=[], preview=false, recordedBalance) {
   const [pack, ...notes] = product.details.split(' · ');
   const noteLabel = product.id === 'pot' ? 'Material and design' : 'Example use';
   const price = new Intl.NumberFormat('en-IN', {style: 'currency', currency: 'INR'}).format(product.price_minor / 100);
@@ -22,6 +22,7 @@ export function productPage(product, variants=[], preview=false) {
     <p class="eyebrow">Sample catalogue · ${escapeHtml(product.category)}</p>
     <h1>${escapeHtml(product.name)}</h1>
     <p>Sample price <strong>${price}</strong></p>
+    ${recordedBalance==null?'':`<p>Sample inventory count: ${recordedBalance} units. Demo checkout does not reserve units.</p>`}
     <dl><dt>What’s included</dt><dd>${escapeHtml(pack)}</dd>
     ${notes.length ? `<dt>${noteLabel}</dt><dd>${escapeHtml(notes.join(' · '))}</dd>` : ''}</dl>
     ${product.care ? `<h2>Care notes</h2><p>${escapeHtml(product.care)}</p>` : ''}
