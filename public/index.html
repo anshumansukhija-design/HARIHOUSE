@@ -1,7 +1,43 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Hari House is a home-gardening store with a mission: help households grow and care for multiple trees where space allows."><title>Hari House | Home Gardening &amp; Trees</title><link rel="stylesheet" href="shop.css"><script src="shop.js" defer></script></head>
 <body><a class="skip" href="#shop">Skip to shop</a><div class="notice">DEVELOPMENT STORE <span>·</span> Sample products and prices</div>
 <header class="wrap mast"><a class="brand" href="./" aria-label="Hari House home"><span class="brand-icon" aria-hidden="true">✿</span><span>Hari House<small>THE GARDEN SHOP</small></span></a><nav aria-label="Main navigation"><a href="#shop">Shop supplies</a></nav><button id="openCart" class="pill outline">Cart <span id="count">0</span></button></header>
-<main><section class="hero"><div class="wrap hero-inner"><div class="hero-copy"><p class="eyebrow"><span></span> GROW A GREENER NEIGHBOURHOOD</p><h1 lang="hi-Latn">Har ghar,<br>kai ped.</h1><p>Our mission is to help households grow and care for multiple trees where there’s suitable space. Find essentials for growing at home.</p><a class="pill hero-link" href="#shop">Shop garden supplies</a></div><div class="hero-art" aria-hidden="true"><svg viewBox="0 0 450 330" fill="none"><circle cx="249" cy="169" r="144" fill="#e9b965"/><circle cx="249" cy="169" r="118" stroke="#f8d591" stroke-width="2"/><path d="M114 264h277m-248 12h216" stroke="#345735" stroke-width="2" opacity=".4"/><path d="M253 211Q248 128 258 62m-3 105q-36-42-85-48m85 30q38-50 70-57m-74 97q-35-37-67-39m72 45q44-46 81-41" stroke="#21462e" stroke-width="5" stroke-linecap="round"/><path d="M256 115q-42-46 17-79 7 58-17 79ZM233 150q-58 12-79-42 60-6 79 42Zm43-19q2-51 65-54-8 47-65 54Zm-46 48q-45 9-59-39 47 4 59 39Zm45 4q24-47 76-29-34 36-76 29Z" fill="#356346"/><path d="M203 208h103l-12 61h-78z" fill="#ac4e38"/><path d="M198 202q0-4 5-4h103q5 0 5 4v12H198z" fill="#d67551"/><path d="M221 226l6 33m13-33 2 33m15-33v33m15-33-2 33m16-33-5 33" stroke="#f09e73" stroke-width="2" opacity=".7"/><path d="M136 261l12-34h28l12 34z" fill="#527e75"/><path d="M140 238q-12-14-24-1l20 13m40-17q31-30 34-4 1 17-24 22" stroke="#527e75" stroke-width="6"/><path d="M115 233l-10-7m217 30 15-27 20 6 12 21z" stroke="#527e75" stroke-width="4"/><g fill="#ffedbb"><circle cx="133" cy="87" r="5"/><circle cx="352" cy="198" r="4"/><path d="M361 110h18m-9-9v18m-236 60h14m-7-7v14" stroke="#ffedbb" stroke-width="3" stroke-linecap="round"/></g></svg></div></div></section>
+<main><section class="hero"><div class="wrap hero-inner"><div class="hero-copy"><p class="eyebrow"><span></span> GROW A GREENER NEIGHBOURHOOD</p><h1 lang="hi-Latn">Har ghar,<br>kai ped.</h1><p>Our mission is to help households grow and care for multiple trees where there’s suitable space. Find essentials for growing at home.</p><a class="pill hero-link" href="#tree-planner">Plan your trees</a> <a class="pill hero-link shop-link" href="#shop">Shop garden supplies</a></div><div class="hero-art" aria-hidden="true"><svg viewBox="0 0 450 330" fill="none"><circle cx="249" cy="169" r="144" fill="#e9b965"/><circle cx="249" cy="169" r="118" stroke="#f8d591" stroke-width="2"/><path d="M114 264h277m-248 12h216" stroke="#345735" stroke-width="2" opacity=".4"/><path d="M253 211Q248 128 258 62m-3 105q-36-42-85-48m85 30q38-50 70-57m-74 97q-35-37-67-39m72 45q44-46 81-41" stroke="#21462e" stroke-width="5" stroke-linecap="round"/><path d="M256 115q-42-46 17-79 7 58-17 79ZM233 150q-58 12-79-42 60-6 79 42Zm43-19q2-51 65-54-8 47-65 54Zm-46 48q-45 9-59-39 47 4 59 39Zm45 4q24-47 76-29-34 36-76 29Z" fill="#356346"/><path d="M203 208h103l-12 61h-78z" fill="#ac4e38"/><path d="M198 202q0-4 5-4h103q5 0 5 4v12H198z" fill="#d67551"/><path d="M221 226l6 33m13-33 2 33m15-33v33m15-33-2 33m16-33-5 33" stroke="#f09e73" stroke-width="2" opacity=".7"/><path d="M136 261l12-34h28l12 34z" fill="#527e75"/><path d="M140 238q-12-14-24-1l20 13m40-17q31-30 34-4 1 17-24 22" stroke="#527e75" stroke-width="6"/><path d="M115 233l-10-7m217 30 15-27 20 6 12 21z" stroke="#527e75" stroke-width="4"/><g fill="#ffedbb"><circle cx="133" cy="87" r="5"/><circle cx="352" cy="198" r="4"/><path d="M361 110h18m-9-9v18m-236 60h14m-7-7v14" stroke="#ffedbb" stroke-width="3" stroke-linecap="round"/></g></svg></div></div></section>
+<section class="planner" aria-labelledby="tree-planner">
+  <div class="wrap planner-layout">
+    <div>
+      <h2 id="tree-planner" tabindex="-1">Plan your trees</h2>
+      <p>What space do you have? Choose an option for your first steps.</p>
+    </div>
+    <div class="space-choices">
+      <details name="space">
+        <summary>A yard with planting ground</summary>
+        <ol>
+          <li>Sketch your yard to scale. Mark paths, walls, existing trees and overhead lines. Check with your local utility service about buried lines before digging.</li>
+          <li>Ask a local nursery for the mature height and canopy width of trees suited to your site. Draw each full-grown canopy on your sketch and check room for roots, paths and buildings.</li>
+          <li>Use the sketch to decide how many trees fit. If only one has room, start there. Decide who will water it before bringing it home.</li>
+        </ol>
+        <a href="https://www.arborday.org/perspectives/planting-right-tree-right-place">Arbor Day Foundation guide to choosing a site</a>
+      </details>
+      <details name="space">
+        <summary>A terrace or balcony</summary>
+        <ol>
+          <li>Ask the building owner or manager which containers are permitted. Before planning a heavy planter or tree, have a qualified structural professional confirm what the space can carry, including wet soil and water.</li>
+          <li>Within the confirmed limits, try a small container garden with herbs or flowers. Check where water will drain and keep the doorway and walking route clear.</li>
+          <li>If you want to grow several trees, look for suitable ground where you have permission to plant.</li>
+        </ol>
+        <a href="https://www.rhs.org.uk/garden-design/roof-gardens-balconies">Royal Horticultural Society guide to roof and balcony gardens</a>
+      </details>
+      <details name="space">
+        <summary>No private planting space</summary>
+        <ol>
+          <li>Ask a residents’ association, community garden or local parks team who manages a nearby planting area.</li>
+          <li>Get the land manager’s permission for the site and planting plan before digging. Ask how many mature trees the space can support and who will supply water.</li>
+          <li>If planting is unavailable, ask whether you can help care for existing trees. Agree on a task and schedule with the people responsible.</li>
+        </ol>
+      </details>
+    </div>
+  </div>
+</section>
 <section class="wrap catalogue" id="shop"><p class="eyebrow section-label"><span></span> STOCK THE POTTING BENCH</p><div class="section-top"><div><h2>Garden essentials</h2><p>Shop by category or search the sample catalogue.</p></div><label class="search"><span class="sr">Search products</span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="query" type="search" placeholder="Search the shop"></label></div>
 <div class="filters" id="filters" aria-label="Filter products"></div><p id="results" class="sr" role="status"></p><div class="grid" id="products"></div><noscript>Enable JavaScript to browse products and try the demo cart.</noscript></section></main>
 <footer><div class="wrap foot"><span>Hari House <span class="muted">· Home gardening and more trees</span></span><a href="#shop">Back to products</a></div></footer>
