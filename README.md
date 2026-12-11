@@ -263,3 +263,12 @@ Public product pages show **Add to cart** and **View cart**, using the same
 browser cart as the homepage. A sold-out product and an Admin preview cannot
 add to the cart. Adding an item does not hold stock; the demo checkout
 rechecks availability, pricing and delivery rules before confirmation.
+
+## Check demo delivery from a product page
+
+Public product pages include **Check demo delivery** for one unit of the
+selected variant. Use a synthetic PIN such as 000000, not a real postal PIN.
+The form uses the same published demo rules as the cart, explains ineligible
+routes and shows an estimated delivery fee for eligible items. It does not
+save the entered PIN, add items or reserve stock. The cart checks the whole
+order and recalculates the fee. The private catalogue preview has no checker.
