@@ -1,3 +1,4 @@
+import {readCheckout,writeCheckout,clearCheckout} from './checkout-recovery.mjs';
 import {browseProducts,lightChoices,lightOptions,publishedLight} from "./catalogue-browse.mjs";
 import {CART_KEY,readCart,writeCart,withoutOrderedItems,MAX_PRODUCTS,MAX_QUANTITY} from "./cart-store.mjs";
 import {escapeHtml} from "./html.mjs";
@@ -15,7 +16,7 @@ const art={
  tool:'<g transform="rotate(38 72 69)"><rect x="65" y="11" width="14" height="48" rx="6" fill="#aa683d"/><rect x="68" y="53" width="8" height="16" fill="currentColor"/><path d="M53 65h38v15q0 19-19 37-19-18-19-37z" fill="currentColor"/><path d="M72 69v30" stroke="#edf3e9" stroke-width="2" opacity=".6"/></g>',
  fork:'<g transform="rotate(38 72 69)"><rect x="65" y="11" width="14" height="48" rx="6" fill="#aa683d"/><path d="M72 55v54m-16 4V81q0-10 16-11 16 1 16 11v32" stroke="currentColor" stroke-width="7" stroke-linecap="round" fill="none"/></g>'
 };
-let category="All";let cart=Object.create(null);let orderAttempt=null;let reviewed=null;let orderPending=false;let uncertain=false;let checkoutOtpVerified=false;
+let category="All";let cart=Object.create(null);let orderAttempt=null;let reviewed=null;let reviewedBasket=null;let orderPending=false;let uncertain=false;let checkoutOtpVerified=false;
 function select(name){category=name;for(const el of $("filters").children)el.setAttribute("aria-pressed",String(el.dataset.category===name));renderProducts()}
 function renderProducts(){
  const matches=browseProducts(inventory,{category,query:$("query").value,light:$("shopLight").value,sort:$("shopSort").value});
@@ -59,14 +60,17 @@ function update(id,delta){
  $("updates").textContent=delta>0?p.name+": "+n+" in cart":p.name+": "+n+" remaining in cart";
 }
 function renderCart(){
- const items=inventory.filter(p=>cart[p.id]);$("count").textContent=Object.values(cart).reduce((a,b)=>a+b,0);
- $("cartRows").innerHTML=items.length?items.map(p=>'<div class="cart-row"><div><strong>'+escapeHtml(p.name)+'</strong><div>'+money(p.price*cart[p.id])+'</div></div><div class="qty"><button data-step="-1" data-id="'+escapeHtml(p.id)+'" aria-label="Remove one '+escapeHtml(p.name)+'">−</button><span>'+cart[p.id]+'</span><button data-step="1" data-id="'+escapeHtml(p.id)+'" aria-label="Add one '+escapeHtml(p.name)+'" '+(cart[p.id]===MAX_QUANTITY?'disabled':'')+'>+</button></div></div>').join(""):'<p>Your cart is empty. Add a product to try it out.</p>';
+ const products=new Map(inventory.map(p=>[p.id,p]));
+ const items=reviewed?Object.keys(cart).map(id=>products.get(id)??{id,name:'Previously reviewed SKU '+id,price:null}):
+  inventory.filter(p=>cart[p.id]);
+ $("count").textContent=Object.values(cart).reduce((a,b)=>a+b,0);
+ $("cartRows").innerHTML=items.length?items.map(p=>'<div class="cart-row"><div><strong>'+escapeHtml(p.name)+'</strong><div>'+(p.price===null?'Price will be rechecked':money(p.price*cart[p.id]))+'</div></div><div class="qty"><button data-step="-1" data-id="'+escapeHtml(p.id)+'" aria-label="Remove one '+escapeHtml(p.name)+'">−</button><span>'+cart[p.id]+'</span><button data-step="1" data-id="'+escapeHtml(p.id)+'" aria-label="Add one '+escapeHtml(p.name)+'" '+(cart[p.id]===MAX_QUANTITY?'disabled':'')+'>+</button></div></div>').join(""):'<p>Your cart is empty. Add a product to try it out.</p>';
  $("cartFoot").hidden=!items.length;
  $("total").textContent=reviewed?money(reviewed.subtotalMinor/100):money(items.reduce((sum,p)=>sum+cart[p.id]*p.price,0));
  const verification=Boolean(reviewed?.verificationRequired);
  $("checkoutOtp").hidden=!verification||checkoutOtpVerified;
  $("checkout").disabled=orderPending||(verification&&!checkoutOtpVerified);
- $("checkout").textContent=reviewed?"Confirm demo order":"Review demo checkout";
+ $("checkout").textContent=reviewed?(uncertain?"Retry demo confirmation":"Confirm demo order"):"Review demo checkout";
  $("releaseHold").hidden=!reviewed||uncertain;
  $("demoPin").readOnly=Boolean(reviewed);$("demoCoupon").readOnly=Boolean(reviewed);
  $("deliveryQuote").disabled=Boolean(reviewed);
@@ -89,9 +93,37 @@ $("products").addEventListener("click",e=>{if(e.target.dataset.add)update(e.targ
 $("cartRows").addEventListener("click",e=>{const {step,id}=e.target.dataset;if(!step)return;update(id,Number(step));const buttons=Array.from($("cartRows").querySelectorAll("button"));(buttons.find(b=>b.dataset.id===id&&b.dataset.step===step&&!b.disabled)||buttons.find(b=>!b.disabled)||$("closeCart")).focus()});
 $("openCart").addEventListener("click",()=>{if(!previewMode)$("cart").showModal()});
 $("closeCart").addEventListener("click",()=>$("cart").close());
+function persistReview(){
+ if(!reviewed||!reviewedBasket)return;
+ try{writeCheckout(sessionStorage,{orderKey:orderAttempt,basket:reviewedBasket,quote:reviewed,uncertain,verifiedHint:checkoutOtpVerified})}catch{}
+}
+function reviewText(result){
+ return "Review subtotal "+money(result.subtotalMinor/100)+", demo delivery "+money(result.shippingMinor/100)+
+   (result.discountMinor?", coupon −"+money(result.discountMinor/100):"")+", total "+money(result.totalMinor/100)+".";
+}
+function restoreReview(){
+ if(previewMode)return;
+ let snapshot;
+ try{snapshot=readCheckout(sessionStorage)}catch{return;}
+ if(!snapshot)return;
+ orderAttempt=snapshot.orderKey;
+ reviewed=snapshot.quote;
+ reviewedBasket=snapshot.basket;
+ uncertain=snapshot.uncertain;
+ checkoutOtpVerified=snapshot.verifiedHint;
+ cart=Object.fromEntries(reviewedBasket.items.map(line=>[line.id,line.quantity]));
+ $("demoPin").value=reviewedBasket.pin;
+ $("demoCoupon").value=reviewedBasket.coupon;
+ $("checkoutStatus").textContent=uncertain?
+   "A previous confirmation may have gone through. Retry to check the same demo order.":
+   reviewText(reviewed)+" Resumed in this tab. The store will recheck your hold when you confirm.";
+ if(!$("cart").open)$("cart").showModal();
+}
 function resetReview(){
+ try{clearCheckout(sessionStorage)}catch{}
  orderAttempt=null;
  reviewed=null;
+ reviewedBasket=null;
  uncertain=false;
  checkoutOtpVerified=false;
  $("checkoutOtpStatus").textContent="";
@@ -116,7 +148,7 @@ $("releaseHold").addEventListener("click",async()=>{
  finally{orderPending=false;syncCart();$("checkout").disabled=false;$("releaseHold").disabled=false}
 });
 function basket(){
- return {pin:$("demoPin").value,coupon:$("demoCoupon").value,items:Object.entries(cart).map(([id,quantity])=>({id,quantity}))};
+ return reviewedBasket??{pin:$("demoPin").value,coupon:$("demoCoupon").value,items:Object.entries(cart).map(([id,quantity])=>({id,quantity}))};
 }
 function deliveryResult(result){
  const list=document.createElement("ul");
@@ -165,6 +197,7 @@ async function checkoutOtpStep(step){
   if(step==="send"){$("checkoutOtpStatus").textContent="Checkout code sent to the local test inbox.";$("checkoutCode").focus();}
   else if(result.verified){
    checkoutOtpVerified=true;
+   persistReview();
    $("checkoutCode").value="";
    $("checkoutStatus").textContent="This basket is verified. Confirm the demo order when ready.";
   }
@@ -186,17 +219,18 @@ $("checkout").addEventListener("click", async ()=>{
  $("checkout").disabled=true;
  $("releaseHold").disabled=true;
  if(!orderAttempt)orderAttempt=crypto.randomUUID();
- const confirming=Boolean(reviewed);
+ const confirming=Boolean(reviewed),requestBasket=basket();
+ if(confirming){uncertain=true;persistReview();}
  $("demoPin").readOnly=true;$("demoCoupon").readOnly=true;
  $("deliveryQuote").disabled=true;
  try{
   const response=await fetch(confirming?"/api/demo-orders":"/api/demo-holds",
    {method:"POST",headers:{"Content-Type":"application/json","Idempotency-Key":orderAttempt},
-    body:JSON.stringify(basket())});
+    body:JSON.stringify(requestBasket)});
   const result=await response.json();
   if(!response.ok){
    if(response.status===428&&reviewed){
-    reviewed.verificationRequired=true;checkoutOtpVerified=false;renderCart();
+    reviewed.verificationRequired=true;checkoutOtpVerified=false;uncertain=false;persistReview();renderCart();
     $("checkoutStatus").textContent=result.error;
     return;
    }
@@ -210,9 +244,11 @@ $("checkout").addEventListener("click", async ()=>{
   }
   if(!confirming){
    reviewed=result;
+   reviewedBasket=requestBasket;
+   persistReview();
    renderCart();
    $("quoteResult").textContent="";
-   $("checkoutStatus").textContent="Review subtotal "+money(result.subtotalMinor/100)+", demo delivery "+money(result.shippingMinor/100)+(result.discountMinor?", coupon −"+money(result.discountMinor/100):"")+", total "+money(result.totalMinor/100)+". This sample stock hold lasts up to five minutes.";
+   $("checkoutStatus").textContent=reviewText(result)+" This sample stock hold lasts up to five minutes.";
    return;
   }
   $("checkoutStatus").textContent="Demo order "+result.id.slice(0,8).toUpperCase()+" saved. No payment will be taken and nothing will ship.";
@@ -243,6 +279,7 @@ async function init(){
   catalogueReady=true;
   refreshBrowseControls();
   syncCart(true);
+  restoreReview();
   select("All"); renderCart();openRequestedCart();
  }catch{
   $("results").textContent="Catalogue unavailable";
