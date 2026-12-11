@@ -1,5 +1,5 @@
 import {editGuide,guideEditor,guidePage,guidesQueue} from './guides.mjs';
-import {saveSitemapSettings,sitemapDocument,sitemapPanel} from './sitemap.mjs';
+import {adminSitemapDownload,generateAdminSitemap,saveSitemapSettings,sitemapPanel} from './sitemap.mjs';
 import {changeStorefront,renderHome,storefrontPanel} from './storefront.mjs';
 import {returnDecision,returnPanel,returnsQueue} from './returns.mjs';
 import {supportDetail,supportQueue,updateSupport} from './support.mjs';
@@ -115,9 +115,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now}={
         return redirect('/admin/sitemap');
       }
       if(path==='/admin/sitemap-rebuild'){
-        if(user.role!=='owner')throw fail(403,'Only the owner can regenerate the sitemap.');
-        const result=sitemapDocument(db,origin,now(),{force:true});
-        if(result.status===404)throw fail(422,'Enable the configured sitemap before regeneration.');
+        generateAdminSitemap(db,user,form,origin,now());
         return redirect('/admin/sitemap');
       }
       if(parts.length===1&&['storefront-save','storefront-publish','storefront-restore'].includes(action)){
@@ -136,6 +134,11 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now}={
       if(!(path==='/admin/create'||(parts.length===2&&/^[a-z][a-z0-9-]{0,39}$/.test(parts[0])&&['edit','variant','publish','unpublish'].includes(action))))throw fail(404,'Action not found.');
       const id=save(db,user,parts.length===2?parts[0]:null,form,action);
       return redirect('/admin/listing/'+id);
+    }
+    if(path==='/admin/sitemap/download'){
+      const file=adminSitemapDownload(db,origin);
+      return res.writeHead(200,{...headers,'Content-Type':'application/xml; charset=utf-8',
+        'Content-Disposition':'attachment; filename="'+file.filename+'"','X-Robots-Tag':'noindex, nofollow'}).end(file.xml);
     }
     if(path==='/admin/sitemap')return reply(200,screen('Automatic sitemap',sitemapPanel(db,user,origin)));
     if(path==='/admin/guides')return reply(200,screen('Growing guide editor',guidesQueue(db)));
