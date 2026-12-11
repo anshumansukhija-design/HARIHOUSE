@@ -1,3 +1,4 @@
+import {migrateReorderLevels} from './inventory.mjs';
 import {helpPage,migrateHelp} from './help.mjs';
 import {publishedLight} from '../public/catalogue-browse.mjs';
 import {guestOrderSummary} from './order-summary.mjs';
@@ -100,6 +101,7 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
    for(const p of seed)insertSeed.run(p.id,p.name,p.category,p.price*100,p.details,p.art,p.tone,p.ink);
  });
  migrateReservations(db);
+ migrateReorderLevels(db);
  migrateDelivery(db);
  migrateOrders(db);
  migrateSupport(db);

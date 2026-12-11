@@ -348,3 +348,15 @@ terminal. The check alone reads the file in the browser. The separate
 rehearsal button sends it to the local app for temporary processing. The app
 does not save it, overwrite the store, or display the contents. Only the
 owner can run the rehearsal. There is still no Admin restore or import.
+
+## Low-stock thresholds and restock view
+
+Under **Admin → SKU inventory**, open a SKU to set its low-stock threshold.
+The owner can set a whole number from zero upward, or leave it blank to use
+the default of five. Staff can view thresholds and the **Needs restock**
+list, which shows published variants with tracked stock at or below their
+threshold, including zero. Untracked and unpublished variants are excluded.
+Demo orders reduce recorded on-hand stock; temporary holds do not affect
+this list. This feature does not send alerts, create purchase orders, or
+alter checkout availability.
+Restock thresholds are not part of the version-one catalogue backup.

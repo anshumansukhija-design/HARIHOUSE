@@ -1,13 +1,38 @@
 import {escapeHtml as h} from '../public/html.mjs';
-import {fail,transaction} from './catalogue.mjs';
+import {audit,fail,transaction} from './catalogue.mjs';
 import {physicalStock,reservedUnits} from './reservations.mjs';
 
-const lowThreshold=5;
+const defaultThreshold=5;
+
+export function migrateReorderLevels(db){
+ db.exec(`CREATE TABLE IF NOT EXISTS sku_reorder_levels(
+  sku TEXT PRIMARY KEY REFERENCES products(id),
+  units INTEGER CHECK(units BETWEEN 0 AND 1000000000),
+  revision INTEGER NOT NULL CHECK(revision>=1)
+ ) STRICT`);
+}
+
+export function saveReorderLevel(db,user,sku,form){
+ if(user.role!=='owner')throw fail(403,'Only the owner can change low-stock thresholds.');
+ return transaction(db,()=>{
+  if(!db.prepare('SELECT 1 FROM products WHERE id=?').get(sku))throw fail(404,'SKU not found.');
+  const previous=db.prepare('SELECT units,revision FROM sku_reorder_levels WHERE sku=?').get(sku);
+  const revision=previous?.revision??0;
+  if(form.get('threshold_revision')!==String(revision))throw fail(409,'The low-stock threshold changed. Reopen this SKU before saving.');
+  const raw=(form.get('threshold')??'').trim();
+  if((raw&&!/^\d{1,10}$/.test(raw))||Number(raw)>1000000000)throw fail(422,'Use a whole number between 0 and 1,000,000,000 or leave the field blank.');
+  const units=raw===''?null:Number(raw);
+  const next=revision+1;
+  db.prepare(`INSERT INTO sku_reorder_levels(sku,units,revision) VALUES(?,?,?)
+    ON CONFLICT(sku) DO UPDATE SET units=excluded.units,revision=excluded.revision`).run(sku,units,next);
+  audit(db,user.name,'inventory-threshold',sku,next,sku);
+ });
+}
 const marker=row=>row?.checks?row.revision+':'+row.checks:String(row?.revision??0);
-export function stockLabel(balance){
+export function stockLabel(balance,threshold=defaultThreshold){
   if(balance==null)return 'Untracked';
   if(balance===0)return 'Zero recorded';
-  return balance<=lowThreshold?'Low stock':'Above low-stock threshold';
+  return balance<=threshold?'Low stock':'Above low-stock threshold';
 }
 
 export function recordMovement(db,user,sku,form){
@@ -36,16 +61,33 @@ export function recordMovement(db,user,sku,form){
   });
 }
 
-export function inventoryOverview(db){
-  const rows=db.prepare('SELECT id,name FROM products ORDER BY name,id').all()
-    .map(p=>({...p,balance:physicalStock(db,p.id)?.balance}));
-  return `<p>Low stock means 1–${lowThreshold} recorded units. Start tracking a SKU with an opening count.</p>
-    <ul>${rows.map(r=>`<li><a href="/admin/inventory/${encodeURIComponent(r.id)}">${h(r.name)} (${h(r.id)})</a> · ${stockLabel(r.balance)}${r.balance==null?'':' · '+r.balance+' units'}</li>`).join('')}</ul>`;
+export function inventoryOverview(db,req){
+  const view=new URL(req?.url??'/admin/inventory','http://localhost').searchParams.get('view')??'all';
+  if(view!=='all'&&view!=='restock')throw fail(422,'Choose All balances or Needs restock.');
+  const rows=db.prepare(`SELECT p.id,p.name,
+    m.balance-(SELECT coalesce(sum(c.units),0) FROM demo_stock_consumptions c WHERE c.sku=m.sku AND c.stock_revision=m.revision) AS balance,
+    coalesce(r.units,?) AS threshold, v.id IS NOT NULL AS published
+    FROM products p LEFT JOIN stock_movements m ON m.sku=p.id AND m.revision=(
+      SELECT max(latest.revision) FROM stock_movements latest WHERE latest.sku=p.id
+    ) LEFT JOIN sku_reorder_levels r ON r.sku=p.id LEFT JOIN public_variants v ON v.id=p.id
+    ORDER BY p.name,p.id`).all(defaultThreshold);
+  const needsRestock=rows.filter(r=>r.published&&r.balance!==null&&r.balance<=r.threshold)
+    .sort((a,b)=>a.balance-b.balance);
+  const matching=view==='restock'?needsRestock:rows;
+  return `<p>Default low-stock threshold: ${defaultThreshold} units. Start tracking a SKU with an opening count.</p>
+    <nav aria-label="Inventory views"><a href="/admin/inventory" ${view==='all'?'aria-current="page"':''}>All balances</a> ·
+    <a href="/admin/inventory?view=restock" ${view==='restock'?'aria-current="page"':''}>Needs restock (${needsRestock.length})</a></nav>
+    ${view==='restock'?'<p>Published variants at or below their threshold. Uses recorded on-hand stock after demo orders, excluding temporary cart holds.</p>':''}
+    ${matching.length?`<ul>${matching.map(r=>`<li><a href="/admin/inventory/${encodeURIComponent(r.id)}">${h(r.name)} (${h(r.id)})</a>
+     · ${stockLabel(r.balance,r.threshold)}${r.balance==null?'':' · '+r.balance+' units'} · Threshold ${r.threshold}${r.published?'':' · Not published'}</li>`).join('')}</ul>`:
+     '<p>No SKUs match this view.</p>'}`;
 }
 
 export function stockDetail(db,user,sku){
   const product=db.prepare('SELECT name FROM products WHERE id=?').get(sku);
   if(!product)throw fail(404,'SKU not found.');
+  const thresholdRow=db.prepare('SELECT units,revision FROM sku_reorder_levels WHERE sku=?').get(sku);
+  const threshold=thresholdRow?.units??defaultThreshold;
   const history=db.prepare('SELECT * FROM stock_movements WHERE sku=? ORDER BY revision DESC').all(sku);
   const last=physicalStock(db,sku);
   const holds=reservedUnits(db,sku,Date.now());
@@ -60,9 +102,15 @@ export function stockDetail(db,user,sku){
     ${kind==='receipt'?'<label>Batch reference (optional)<input maxlength="64" name="batch"></label>':''}
     <button>Record ${kind}</button></form></details>`).join('');
   return `<a href="/admin/inventory">All SKU balances</a><h2>${h(product.name)}</h2>
-    <p>${stockLabel(last?.balance)}${last?' · '+last.balance+' units':''}</p>
+    <p>${stockLabel(last?.balance,threshold)}${last?' · '+last.balance+' units':''}</p>
     ${holds?'<p>'+holds+' units currently held for demo checkout.</p>':''}
-    ${user.role==='owner'?forms:''}
+    <p>Low-stock threshold: ${threshold} units (${thresholdRow?.units==null?'default':'custom'}).</p>
+    ${user.role==='owner'?`<details><summary>Set low-stock threshold</summary><form method="post" action="/admin/inventory/${h(sku)}/threshold">
+      <input type="hidden" name="csrf" value="${h(user.csrf)}">
+      <input type="hidden" name="threshold_revision" value="${thresholdRow?.revision??0}">
+      <label>Low-stock threshold (units)<input type="number" min="0" max="1000000000" step="1" name="threshold" value="${thresholdRow?.units??''}"></label>
+      <p>Leave blank to use the default. Set 0 to show this SKU only when there is no stock.</p>
+      <button>Save threshold</button></form></details>`+forms:''}
     <h2>Stock ledger</h2>${history.length?`<ol>${history.map(m=>`<li><strong>#${m.revision} ${h(m.kind)}</strong> · ${m.delta>0?'+':''}${m.delta} → ${m.balance} units<br>${h(m.reason)} · ${h(m.actor)} · ${h(m.at)} UTC${m.batch?' · Batch '+h(m.batch):''}</li>`).join('')}</ol>`:'<p>No movements recorded.</p>'}
     <h2>Demo checkout consumption</h2>${consumed.length?'<ol>'+consumed.map(row=>'<li>'+row.units+' units · Demo order '+h(row.order_id)+' · '+h(row.at)+' UTC</li>').join('')+'</ol>':'<p>No consumption recorded.</p>'}`;
 }

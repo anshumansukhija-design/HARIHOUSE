@@ -17,7 +17,7 @@ import {returnDecision,returnPanel,returnsQueue} from './returns.mjs';
 import {supportDetail,supportQueue,updateSupport} from './support.mjs';
 import {advanceOrder,orderDetails,ordersPanel} from './orders.mjs';
 import {deliveryPanel,deliveryLines,quoteDelivery,updateDelivery} from './delivery.mjs';
-import {recordMovement,inventoryOverview,stockDetail} from './inventory.mjs';
+import {recordMovement,inventoryOverview,stockDetail,saveReorderLevel} from './inventory.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 import {digest,token,transaction,fail,save,careProfile,productSeo,listingState,types,shippingClasses,audit} from './catalogue.mjs';
 import {productPage} from './product-page.mjs';
@@ -104,6 +104,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         db.prepare('DELETE FROM sessions WHERE hash=?').run(digest(cookie[1]));
         res.setHeader('Set-Cookie','__Host-hari=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0');
         return redirect('/admin/login');
+      }
+      if(parts.length===3&&parts[0]==='inventory'&&parts[2]==='threshold'){
+        saveReorderLevel(db,user,parts[1],form);
+        return redirect('/admin/inventory/'+encodeURIComponent(parts[1]));
       }
       if(parts.length===2&&parts[0]==='inventory'){
         recordMovement(db,user,parts[1],form);
@@ -223,7 +227,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(orderRoute?.[2]==='/summary')return reply(200,adminOrderSummary(db,orderRoute[1]));
     if(orderRoute)return reply(200,screen(orderRoute[2]?'Packing slip':'Order '+orderRoute[1].slice(0,8).toUpperCase(),orderDetails(db,user,orderRoute[1],!!orderRoute[2])));
     if(path==='/admin/delivery')return reply(200,screen('Demo delivery',deliveryPanel(db,user)));
-    if(path==='/admin/inventory')return reply(200,screen('SKU inventory',inventoryOverview(db)));
+    if(path==='/admin/inventory')return reply(200,screen('SKU inventory',inventoryOverview(db,req)));
     if(parts.length===2&&parts[0]==='inventory')return reply(200,screen('Stock for '+parts[1],stockDetail(db,user,parts[1])));
     if(path==='/admin'){
       const rows=db.prepare('SELECT * FROM listings ORDER BY rowid DESC').all();
