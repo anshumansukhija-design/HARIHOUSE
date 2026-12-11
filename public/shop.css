@@ -171,3 +171,7 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
 .publish-draft-row { border-top:1px solid var(--line); padding:.5rem 0; }
 .admin .publish-draft-row label,.admin .publish-confirm { display:flex; align-items:center; gap:.6rem; }
 .publish-draft-row a { margin-left:1.6rem; }
+
+.policy-links { display:flex; flex-wrap:wrap; gap:.5rem 1rem; margin-block:.6rem; }
+.policy-text p { white-space:pre-line; margin-bottom:1rem; }
+.admin .policy-confirm { display:flex; align-items:center; gap:.6rem; }

@@ -1,0 +1,65 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createApp,openDatabase} from '../src/server.mjs';
+import {issueTicket} from '../src/access.mjs';
+
+test('policy drafts stay private; owner publication updates links and XML, and withdrawal removes them',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'hari-policy-')),dbPath=join(dir,'demo.sqlite');
+ const db=openDatabase(dbPath),server=createApp({dbPath,origin:'https://harihouse.example'});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(async()=>{await new Promise(resolve=>server.close(resolve));db.close();await rm(dir,{recursive:true,force:true});});
+ const base='http://127.0.0.1:'+server.address().port;
+ const get=(path,u={})=>fetch(base+path,{headers:{cookie:u.cookie??''}});
+ const read=async(path,u)=>await (await get(path,u)).text();
+ const post=(path,data,u={})=>fetch(base+path,{method:'POST',redirect:'manual',headers:{origin:base,cookie:u.cookie??''},
+   body:new URLSearchParams({csrf:u.csrf??'',...data})});
+ const login=async(name,role)=>{
+  const r=await post('/admin/login',{code:issueTicket(db,name,role)});
+  assert.equal(r.status,303);
+  const cookie=r.headers.get('set-cookie').split(';')[0];
+  return {cookie,csrf:(await read('/admin',{cookie})).match(/name="csrf" value="([^"]+)"/)[1]};
+ };
+ const owner=await login('policy-owner','owner'),staff=await login('policy-staff','staff');
+ const delivery='/policies/delivery',admin='/admin/policies/delivery';
+ assert.match(await read('/admin/policies',owner),/Privacy policy/);
+ assert.equal((await get(admin)).status,401);
+ assert.equal((await get(delivery)).status,404);
+ assert.doesNotMatch(await read('/'),/href="\/policies\//);
+ assert.doesNotMatch(await read('/help'),/href="\/policies\//);
+ assert.equal((await post('/admin/sitemap-save',{version:1,enabled:'on',products:'on'},owner)).status,303);
+ assert.doesNotMatch(await read('/sitemap.xml'),/\/policies\//);
+ assert.equal((await post(admin+'/publish',{version:1,reviewed:'on'},owner)).status,422);
+ const draft='Demo wording & notes\n\nSecond paragraph';
+ assert.equal((await post(admin+'/save',{version:1,body:'x'.repeat(3001)},staff)).status,422);
+ assert.equal((await post(admin+'/save',{version:1,body:draft},staff)).status,303);
+ assert.equal((await post(admin+'/save',{version:1,body:'Stale copy'},staff)).status,409);
+ assert.equal((await get(admin+'/preview')).status,401);
+ const privatePage=await get(admin+'/preview',staff);
+ assert.equal(privatePage.headers.get('x-robots-tag'),'noindex, nofollow');
+ assert.match(await privatePage.text(),/<p>Demo wording &amp; notes<\/p><p>Second paragraph<\/p>/);
+ assert.equal((await get(delivery)).status,404);
+ assert.equal((await post(admin+'/publish',{version:2,reviewed:'on'},staff)).status,403);
+ assert.equal((await post(admin+'/publish',{version:2},owner)).status,422);
+ assert.equal((await post(admin+'/publish',{version:2,reviewed:'on'},owner)).status,303);
+ assert.match(await read(delivery),/No live orders are accepted/);
+ assert.match(await read(delivery),/Demo wording &amp; notes/);
+ assert.match(await read('/'),/href="\/policies\/delivery"/);
+ assert.match(await read('/help'),/href="\/policies\/delivery"/);
+ assert.match(await read('/sitemap.xml'),/<loc>https:\/\/harihouse\.example\/policies\/delivery<\/loc><lastmod>/);
+ assert.equal((await get('/policies/privacy')).status,404);
+ assert.equal((await get('/policies/private-payout')).status,404);
+
+ assert.equal((await post(admin+'/save',{version:3,body:'New private wording'},staff)).status,303);
+ assert.doesNotMatch(await read(delivery),/New private wording/);
+ assert.match(await read(delivery),/Demo wording &amp; notes/);
+ assert.equal((await post(admin+'/unpublish',{version:4,reviewed:'on'},staff)).status,403);
+ assert.equal((await post(admin+'/unpublish',{version:4,reviewed:'on'},owner)).status,303);
+ assert.equal((await get(delivery)).status,404);
+ assert.doesNotMatch(await read('/'),/href="\/policies\/delivery"/);
+ assert.doesNotMatch(await read('/help'),/href="\/policies\/delivery"/);
+ assert.doesNotMatch(await read('/sitemap.xml'),/\/policies\/delivery/);
+ assert.match(await read(admin+'/preview',owner),/New private wording/);
+});
