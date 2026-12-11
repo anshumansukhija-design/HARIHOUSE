@@ -1,5 +1,5 @@
 import {escapeHtml as h} from '../public/html.mjs';
-import {digest,token,transaction,fail,save,types,shippingClasses,audit} from './catalogue.mjs';
+import {digest,token,transaction,fail,save,listingState,types,shippingClasses,audit} from './catalogue.mjs';
 import {productPage} from './product-page.mjs';
 
 function screen(title,content){
@@ -86,7 +86,7 @@ export async function admin(db,req,res,path,headers){
       const rows=db.prepare('SELECT * FROM listings ORDER BY rowid DESC').all();
       const history=db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 40').all();
       return reply(200,screen('Catalogue',`<p>Signed in as ${h(user.name)} · ${h(user.role)}</p>
-        <a href="/admin/new">Create draft</a><ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.id)}</a> · ${h(r.status)}</li>`).join('')}</ul>
+        <a href="/admin/new">Create draft</a><ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.id)}</a> · ${h(listingState(r))}</li>`).join('')}</ul>
         <h2>Recent activity</h2><ol>${history.map(r=>`<li>${h(r.at)} UTC · ${h(r.actor)} · ${h(r.action)} · ${h(r.target)}${r.sku?` / ${h(r.sku)}`:''} · v${r.version}</li>`).join('')}</ol>
         <form method="post" action="/admin/logout">${hidden('csrf',user.csrf)}<button>Sign out</button></form>`));
     }
@@ -100,11 +100,13 @@ export async function admin(db,req,res,path,headers){
     const l=db.prepare('SELECT * FROM listings WHERE id=?').get(parts[1]);
     if(!l)throw fail(404,'Listing not found.');
     const variants=db.prepare('SELECT * FROM products WHERE listing_id=? ORDER BY rowid').all(l.id);
-    const action=l.status==='draft'?'publish':'unpublish';
-    return reply(200,screen(l.id,`<p>${l.status} · Revision ${l.version}</p>
-      ${variants.map(v=>`<section><h2>${h(v.name)}</h2><a href="/admin/preview/${h(v.id)}">Preview ${h(v.id)}</a>${l.status==='draft'?editor(user,l,v):''}</section>`).join('')}
-      ${l.status==='draft'?`<details><summary>Add variant</summary>${editor(user,l)}</details>`:''}
-      ${user.role==='owner'?`<form method="post" action="/admin/${h(l.id)}/${action}">${hidden('csrf',user.csrf)}${hidden('version',l.version)}<button>${action==='publish'?'Publish listing':'Unpublish listing'}</button></form>`:''}`));
+    const actions=l.status==='active'?['unpublish']:['publish'];
+    if(l.published_version!==null)actions.unshift('publish');
+    const actionLabel={publish:l.retired?'Restore and publish':l.status==='active'?'Publish revision':'Publish listing',unpublish:'Retire listing'};
+    return reply(200,screen(l.id,`<p>${h(listingState(l))} · Working revision ${l.version}</p>
+      ${variants.map(v=>`<section><h2>${h(v.name)}</h2><a href="/admin/preview/${h(v.id)}">Preview ${h(v.id)}</a>${editor(user,l,v)}</section>`).join('')}
+      <details><summary>Add variant</summary>${editor(user,l)}</details>
+      ${user.role==='owner'?actions.map(action=>`<form method="post" action="/admin/${h(l.id)}/${action}">${hidden('csrf',user.csrf)}${hidden('version',l.version)}<button>${actionLabel[action]}</button></form>`).join(''):''}`));
   }catch(error){
     if(!error.status)throw error;
     return reply(error.status,screen('Request could not be completed',`<p>${h(error.message)}</p><a href="/admin">Reopen catalogue</a>`));

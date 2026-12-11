@@ -75,10 +75,9 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
 
 export function createApp({dbPath}={}){
  const db=openDatabase(dbPath);
- const visible="SELECT p.*,l.care FROM products p JOIN listings l ON l.id=p.listing_id WHERE l.status='active'";
- const products=db.prepare('SELECT id,name,category,price_minor,details,art,tone,ink FROM ('+visible+' ORDER BY p.rowid)');
- const getProduct=db.prepare(visible+' AND p.id=?');
- const siblings=db.prepare('SELECT id,name FROM products WHERE listing_id=? ORDER BY rowid');
+ const products=db.prepare('SELECT id,name,category,price_minor,details,art,tone,ink FROM public_variants ORDER BY position');
+ const getProduct=db.prepare('SELECT * FROM public_variants WHERE id=?');
+ const siblings=db.prepare('SELECT id,name FROM public_variants WHERE listing_id=? ORDER BY position');
  const findOrder=db.prepare('SELECT id,cart_json,subtotal_minor,currency FROM orders WHERE request_key=?');
  const addOrder=db.prepare('INSERT INTO orders(id,request_key,cart_json,currency,subtotal_minor) VALUES(?,?,?,?,?)');
  const addLine=db.prepare('INSERT INTO order_items VALUES(?,?,?,?,?)');

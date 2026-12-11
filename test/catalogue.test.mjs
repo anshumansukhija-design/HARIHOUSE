@@ -65,7 +65,7 @@ test('private drafts, operator boundaries, variant publishing and historical pri
   assert.equal((await apply('edit',{...item,version:'2',price:'12445'})).status,303);
   assert.equal((await apply('publish',{version:3})).status,403);
   assert.equal((await apply('publish',{version:3},owner)).status,303);
-  assert.equal((await apply('edit',{...item,version:4})).status,409);
+
   const html=await (await get('/products/garden-kit')).text();
   assert.match(html,/href="\/products\/kit-two"/);
   assert.ok((await listed()).includes('kit-two'));
@@ -73,16 +73,41 @@ test('private drafts, operator boundaries, variant publishing and historical pri
   const created=await order('kit-two',key);
   assert.equal(created.status,201);
   assert.equal((await created.json()).subtotalMinor,23456);
-  assert.equal((await apply('unpublish',{version:4},owner)).status,303);
+  assert.equal((await apply('edit',{...variant,price:'34050',name:'Revised kit',version:4})).status,303);
+  assert.equal((await apply('variant',{...variant,sku:'kit-three',version:5})).status,303);
+  assert.equal((await get('/products/kit-three')).status,404);
+  assert.ok(!(await listed()).includes('kit-three'));
+  assert.doesNotMatch(await (await get('/products/kit-two')).text(),/Revised kit|kit-three/);
+  assert.match(await (await get('/admin/preview/kit-two',staff.cookie)).text(),/Revised kit/);
+  assert.equal((await get('/admin/preview/kit-two')).status,401);
+  assert.match(await (await get('/admin',owner.cookie)).text(),/Public v4 · unpublished changes v6/);
+  assert.equal((await apply('publish',{version:5},owner)).status,409);
+  assert.equal((await apply('publish',{version:6},staff)).status,403);
+  // A bad persisted working variant must not partially publish the other variants.
+  db.prepare("UPDATE products SET shipping='invalid' WHERE id='kit-three'").run();
+  assert.equal((await apply('publish',{version:6},owner)).status,422);
+  const oldPrice=await order('kit-two');
+  assert.equal((await oldPrice.json()).subtotalMinor,23456);
+  assert.equal((await get('/products/kit-three')).status,404);
+  assert.equal((await apply('edit',{...variant,sku:'kit-three',version:6})).status,303);
+  assert.equal((await apply('publish',{version:7},owner)).status,303);
+  assert.match(await (await get('/products/kit-two')).text(),/Revised kit/);
+  assert.ok((await listed()).includes('kit-three'));
+  assert.equal((await (await order('kit-two')).json()).subtotalMinor,34050);
+  assert.equal((await (await order('kit-two',key)).json()).subtotalMinor,23456);
+  assert.equal((await apply('unpublish',{version:8},owner)).status,303);
+  assert.match(await (await get('/admin',owner.cookie)).text(),/Retired · private/);
   assert.equal((await get('/products/kit-two')).status,404);
   assert.equal((await order('kit-two')).status,404);
   assert.equal((await order('kit-two',key)).status,200);
   assert.equal(db.prepare("SELECT unit_minor FROM order_items WHERE product_id='kit-two'").get().unit_minor,23456);
   assert.deepEqual(db.prepare("SELECT action FROM audit WHERE target='garden-kit' ORDER BY id").all().map(r=>r.action),
-    ['create','variant','edit','publish','unpublish']);
+    ['create','variant','edit','publish','edit','variant','edit','publish','unpublish']);
   const again=openDatabase(path);
   assert.equal(again.prepare("SELECT status FROM listings WHERE id='garden-kit'").get().status,'draft');
   again.close();
+  assert.equal((await apply('publish',{version:9},owner)).status,303);
+  assert.equal((await get('/products/kit-two')).status,200);
   assert.equal((await post('/admin/logout',{csrf:staff.csrf},staff.cookie)).status,303);
   assert.equal((await get(preview,staff.cookie)).status,401);
 });

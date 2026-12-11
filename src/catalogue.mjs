@@ -21,7 +21,7 @@ export function transaction(db, work) {
 export function migrate(db,seedLegacyProducts) {
   transaction(db,()=>{
     const version=db.prepare('PRAGMA user_version').get().user_version;
-    if(version===1)return;
+    if(version===1||version===2)return;
     if(version!==0)throw Error('Unsupported catalogue schema');
     seedLegacyProducts();
     db.exec(`
@@ -42,6 +42,27 @@ export function migrate(db,seedLegacyProducts) {
       PRAGMA user_version=1;
     `);
   });
+  transaction(db,()=>{
+    if(db.prepare('PRAGMA user_version').get().user_version===2)return;
+    db.exec(`
+      ALTER TABLE listings ADD COLUMN published_version INTEGER;
+      ALTER TABLE listings ADD COLUMN retired INTEGER NOT NULL DEFAULT 0 CHECK(retired IN (0,1));
+      UPDATE listings SET retired=1 WHERE status='draft' AND EXISTS(
+        SELECT 1 FROM audit WHERE target=listings.id AND action='unpublish');
+      CREATE TABLE published_variants(
+        id TEXT PRIMARY KEY REFERENCES products(id), listing_id TEXT NOT NULL REFERENCES listings(id),
+        name TEXT NOT NULL, category TEXT NOT NULL, details TEXT NOT NULL, price_minor INTEGER NOT NULL,
+        art TEXT NOT NULL, tone TEXT NOT NULL, ink TEXT NOT NULL, care TEXT NOT NULL, position INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX published_listing ON published_variants(listing_id);
+      CREATE VIEW public_variants AS
+        SELECT p.id,p.listing_id,p.name,p.category,p.details,p.price_minor,p.art,p.tone,p.ink,l.care,p.rowid AS position
+        FROM products p JOIN listings l ON l.id=p.listing_id
+        WHERE l.status='active' AND l.published_version IS NULL
+        UNION ALL SELECT * FROM published_variants;
+      PRAGMA user_version=2;
+    `);
+  });
 }
 
 export function audit(db,actor,action,target,version,sku=null) {
@@ -57,6 +78,26 @@ function integer(value,label,max,min=0) {
   if(!/^\d+$/.test(value)||Number(value)>max||Number(value)<min)throw fail(422,'Check '+label+'.');
   return Number(value);
 }
+function validatePublication(db,listing) {
+  const rows=db.prepare('SELECT * FROM products WHERE listing_id=?').all(listing.id);
+  if(!rows.length || !Object.hasOwn(types,listing.type))throw fail(422,'Check the listing type and variants.');
+  field(listing.care,'care notes',400,true);
+  for(const row of rows){
+    field(row.name,'variant name',100);
+    const [pack,...notes]=row.details.split(' · ');
+    field(pack,'unit or pack',100);
+    field(notes.join(' · '),'use or material',200,true);
+    integer(row.price_minor,'price in paise',100000000);
+    if(row.parcel_g!==null)integer(row.parcel_g,'parcel weight',1000000,1);
+    if(!shippingClasses.includes(row.shipping)||row.category!==types[listing.type])throw fail(422,'Check variant classification.');
+  }
+}
+
+export function listingState(listing){
+  if(listing.status==='draft')return listing.retired?'Retired · private':'Draft · private';
+  if(listing.published_version!==null)return 'Public v'+listing.published_version+' · unpublished changes v'+listing.version;
+  return 'Public v'+listing.version;
+}
 export function save(db,user,id,form,action) {
   return transaction(db,()=>{
     const listing=id && db.prepare('SELECT * FROM listings WHERE id=?').get(id);
@@ -66,10 +107,16 @@ export function save(db,user,id,form,action) {
     const version=listing?listing.version+1:1;
     if(action==='publish'||action==='unpublish'){
       const active=action==='publish';
-      if((listing.status==='active')===active)throw fail(409,'Listing status already changed.');
-      db.prepare('UPDATE listings SET status=?, version=? WHERE id=?').run(active?'active':'draft',version,id);
+      if((listing.status==='active')===active && !(active && listing.published_version!==null))throw fail(409,'Listing status already changed.');
+      if(active)validatePublication(db,listing);
+      db.prepare('DELETE FROM published_variants WHERE listing_id=?').run(id);
+      db.prepare('UPDATE listings SET status=?, version=?, published_version=NULL, retired=? WHERE id=?').run(active?'active':'draft',version,active?0:1,id);
     } else {
-      if(listing?.status==='active')throw fail(409,'Unpublish before editing.');
+      if(listing?.status==='active' && listing.published_version===null){
+        // Freeze the whole public listing before touching any shared or variant fields.
+        db.prepare('INSERT INTO published_variants SELECT * FROM public_variants WHERE listing_id=?').run(id);
+        db.prepare('UPDATE listings SET published_version=version WHERE id=?').run(id);
+      }
       const sku=field(form.get('sku'),'SKU',40);
       if(!/^[a-z][a-z0-9-]*$/.test(sku)||sku in Object.prototype)throw fail(422,'Use a lowercase SKU starting with a letter.');
       const existing=db.prepare('SELECT listing_id FROM products WHERE id=?').get(sku);
