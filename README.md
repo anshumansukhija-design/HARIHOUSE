@@ -47,3 +47,20 @@ Schema version 3 adds an empty ledger. Existing SKUs start untracked; no opening
 Reviewing a demo cart holds its tracked units for five minutes. The review shows a server-calculated subtotal. The shopper can confirm or release the hold and edit the cart. If the price or listing changes before confirmation, the shopper must review again. Expired holds no longer reduce availability; review, confirmation or release can mark expired records without a background worker. Untracked SKUs remain synthetic and are not presented as physical stock.
 
 Confirming a tracked demo purchase records stock consumption and the order in the same SQLite transaction. Repeating an order request with its original key returns the saved order without consuming stock again. Staff can see recorded demo consumption in SKU inventory. Rows are additive and preserve the operator ledger and historical orders. Do not expose this local demo to the public: real reservations require an authenticated or abuse-controlled checkout, operational stock, and approved fulfilment and payment policies.
+
+## Synthetic PIN delivery rules
+
+From local admin, open **Demo delivery rules**. An owner can set a flat rate,
+allowed shipping classes, and an optional basket parcel-weight limit per
+synthetic prefix. The most specific match wins. Staff can test a draft without
+publishing. The demo quote starts at 000000; it does not accept real postal PINs.
+Only approved test settings affect the public demo basket. Restricted lines
+are identified without removing them. Demo checkout binds and rechecks the
+same quote before saving a sample order, and a successful retry returns the
+saved fee even when the rules later change. Pack sizes are not parcel weights;
+a weight-limited rule blocks items without published parcel measurements.
+
+Legacy programmatic demo-order tests without a PIN do not use delivery quotes.
+The shopper UI always uses the test PIN. Old drafts saved before this migration
+may need to be republished if their previously published shipping fields were
+not recorded. No real service area, carriers, tax or payment is configured.
