@@ -35,6 +35,16 @@ test('staff order queue, guarded packing updates, and expiring private tracking'
  const tracking=async token=>json('/api/demo-tracking',{token});
  assert.equal((await tracking(order.id)).status,404);
  assert.equal((await tracking('0'.repeat(64))).status,404);
+ const privateSummary=()=>json('/api/demo-order-summary',{token});
+ assert.equal((await get('/api/demo-order-summary')).status,405);
+ assert.equal((await json('/api/demo-order-summary',{token:order.id})).status,404);
+ assert.equal((await fetch(base+'/api/demo-order-summary',{
+  method:'POST',headers:{'Content-Type':'application/json','Sec-Fetch-Site':'cross-site'},body:JSON.stringify({token})
+ })).status,403);
+ const summaryShell=await get('/order-summary?order='+order.id);
+ assert.equal(summaryShell.headers.get('x-robots-tag'),'noindex, nofollow');
+ assert.equal(summaryShell.headers.get('referrer-policy'),'no-referrer');
+ assert.doesNotMatch(await summaryShell.text(),/Terracotta Grow Pot/);
  const shell=await get('/track');
  assert.equal(shell.status,200);
  assert.equal(shell.headers.get('x-robots-tag'),'noindex, nofollow');
@@ -42,6 +52,7 @@ test('staff order queue, guarded packing updates, and expiring private tracking'
  assert.equal((await get(orderPath)).status,401);
  assert.equal((await post(orderPath,{state:'packing',version:1})).status,401);
  assert.equal((await get(orderPath+'/packing-slip')).status,401);
+ assert.equal((await get(orderPath+'/summary')).status,401);
  issueTicket(db,'owner-demo','owner');
  const login=await post('/admin/login',{code:issueTicket(db,'packing-staff','staff')});
  assert.equal(login.status,303);
@@ -70,6 +81,24 @@ test('staff order queue, guarded packing updates, and expiring private tracking'
  assert.equal(payload.dispatchReference,'DEMO-'+suffix);
  assert.deepEqual(payload.events.map(e=>e.state),['placed','packing','packed','dispatched']);
  assert.doesNotMatch(JSON.stringify(payload),/packing-staff|Internal staff note|subtotal|synthetic_pin|stock|24900/);
+ db.exec("UPDATE products SET name='Changed catalogue name',price_minor=90000 WHERE id='pot'");
+ const summaryResponse=await privateSummary();
+ assert.equal(summaryResponse.status,200);
+ assert.equal(summaryResponse.headers.get('cache-control'),'no-store');
+ assert.equal(summaryResponse.headers.get('x-robots-tag'),'noindex, nofollow');
+ const summary=await summaryResponse.json();
+ assert.equal(summary.reference,'DEMO-'+suffix);
+ assert.equal(summary.subtotalMinor,24900);
+ assert.equal(summary.discountMinor,0);
+ assert.equal(summary.shippingMinor,4900);
+ assert.equal(summary.totalMinor,29800);
+ assert.deepEqual(summary.items,[{sku:'pot',name:'Terracotta Grow Pot',quantity:1,unitMinor:24900}]);
+ assert.doesNotMatch(JSON.stringify(summary),/packing-staff|Internal staff note|synthetic_pin|Changed catalogue name/);
+ const printed=await (await get(orderPath+'/summary',cookie)).text();
+ assert.match(printed,/No payment taken/);
+ assert.match(printed,/Terracotta Grow Pot/);
+ assert.match(printed,/₹298\.00/);
+ assert.doesNotMatch(printed,/packing-staff|Internal staff note|000000|Changed catalogue name/);
  assert.equal((await advance('delivered',4)).status,303);
  assert.equal((await advance('placed',5)).status,422);
  assert.deepEqual(await (await json('/api/demo-orders',basket)).json(),order);
@@ -78,6 +107,8 @@ test('staff order queue, guarded packing updates, and expiring private tracking'
  assert.equal(db.prepare('SELECT shipping_minor FROM demo_order_delivery').get().shipping_minor,4900);
  assert.equal(db.prepare('SELECT count(*) AS n FROM stock_movements').get().n,0);
  clock=stored.expires_ms;
+ assert.equal((await privateSummary()).status,404);
+ assert.equal((await get(orderPath+'/summary',cookie)).status,200);
  assert.equal((await tracking(token)).status,404);
  assert.deepEqual(await (await json('/api/demo-orders',basket)).json(),order);
  assert.equal((await tracking(token)).status,404);

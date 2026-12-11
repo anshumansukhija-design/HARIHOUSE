@@ -234,3 +234,16 @@ range or filter by status for larger exports. Staff and guests cannot open or
 download the report. The export includes order references, not PINs, customer
 details, tracking secrets or staff notes. These amounts are not settlements,
 revenues, returns or evidence of payments.
+
+## Printable demo order summaries
+
+Buyers can open **View printable order summary** from their private tracking
+page. Admin users can reopen the same summary from the order details page,
+separate from the packing slip. **Print or save as PDF** opens the browser's
+print dialog. The guest view uses the same expiring private tracking token; no
+order details are exposed by the page URL alone.
+
+The summary shows the original item names, quantities, prices, discount and
+saved delivery charge. An order without a saved delivery quote shows no grand
+total. This is a demo summary, not a tax invoice, payment receipt or shipping
+label. It omits customer contact details, delivery PINs and staff notes.

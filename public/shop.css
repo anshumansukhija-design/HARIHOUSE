@@ -94,3 +94,19 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
 #checkoutOtp{margin:.65rem 0;padding:.7rem;border:1px solid var(--line);border-radius:.5rem}
 #checkoutOtp label{display:block;margin-top:.5rem}
 #checkoutCode{display:block;width:100%;margin:.25rem 0 .5rem;padding:.45rem}
+
+.order-summary .wrap { max-width: 43rem; }
+.order-summary-controls { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:1rem; margin-bottom:1.5rem; }
+.order-summary-controls button[hidden] { display:none; }
+.summary-notice { padding:.8rem; border:1px solid currentColor; border-radius:.5rem; }
+.summary-meta,.summary-totals { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.6rem 1rem; }
+.summary-meta dd,.summary-totals dd { margin:0; text-align:right; }
+.summary-lines { padding:0; list-style:none; }
+.summary-lines li { display:flex; justify-content:space-between; gap:.8rem; padding:.8rem 0; border-bottom:1px solid #d4ded6; }
+.summary-lines li span { display:block; }
+@media print {
+ .order-summary { background:#fff; color:#000; }
+ .order-summary .wrap { width:100%; max-width:none; margin:0; padding:0; }
+ .order-summary .order-summary-controls { display:none; }
+ .order-summary .summary-lines li, .order-summary .summary-totals { break-inside:avoid; }
+}

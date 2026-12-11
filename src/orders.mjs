@@ -136,7 +136,7 @@ export function orderDetails(db,user,id,slip=false){
  <h2>Original order items</h2><ul>${cards}</ul>
  <p>Items ${money(order.subtotal_minor)}${order.shipping_minor===null?' · No delivery quote saved':' · Delivery '+money(order.shipping_minor)+' · Total '+money(order.subtotal_minor+order.shipping_minor-(coupon?.discountMinor??0))}</p>
  ${coupon?`<p>Coupon ${h(coupon.code)} · Discount ${money(coupon.discountMinor)}</p>`:''}
- <p><a href="/admin/orders/${h(id)}/packing-slip">Open demo packing slip</a> · <a href="/admin/support?order=${h(id)}">Cases for this order</a></p>
+ <p><a href="/admin/orders/${h(id)}/packing-slip">Open demo packing slip</a> · <a href="/admin/orders/${h(id)}/summary">Printable order summary</a> · <a href="/admin/support?order=${h(id)}">Cases for this order</a></p>
  <h2>Packing and delivery updates</h2>
  ${next?`<form method="post">
  <input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="state" value="${next}">
