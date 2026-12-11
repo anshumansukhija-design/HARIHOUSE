@@ -34,9 +34,7 @@ export function currentCatalogueSkus(db,user){
  return selected(db,'SELECT id FROM products ORDER BY id').map(r=>r.id);
 }
 
-export function exportCatalogue(db,user,now){
- owner(user);
- return transaction(db,()=>{
+export function catalogueSnapshot(db,now){
   const listings=selected(db,`SELECT id,type,care,status,version,published_version,retired FROM listings ORDER BY id`);
   const workingVariants=selected(db,`SELECT id,listing_id,name,category,details,price_minor,art,tone,ink,parcel_g,shipping,rowid AS position
     FROM products ORDER BY id`);
@@ -55,10 +53,17 @@ export function exportCatalogue(db,user,now){
       SELECT max(last.revision) FROM stock_movements last WHERE last.sku=p.id
     ) ORDER BY p.id`);
   const generatedAt=new Date(now).toISOString();
-  const content=JSON.stringify({format,version,generatedAt,currency:'INR',demo:true,listings,workingVariants,
-    publishedVariants,growingRequirements,searchSettings,onHand},null,2)+'\n';
+  return {format,version,generatedAt,currency:'INR',demo:true,listings,workingVariants,
+    publishedVariants,growingRequirements,searchSettings,onHand};
+}
+
+export function exportCatalogue(db,user,now){
+ owner(user);
+ return transaction(db,()=>{
+  const snapshot=catalogueSnapshot(db,now);
+  const content=JSON.stringify(snapshot,null,2)+'\n';
   if(Buffer.byteLength(content)>maxBytes)throw fail(413,'The catalogue is too large for a single local backup.');
   audit(db,user.name,'catalogue-backup-download','catalogue-backup',version);
-  return {filename:'hari-house-catalogue-backup-'+generatedAt.slice(0,10)+'.json',content};
+  return {filename:'hari-house-catalogue-backup-'+snapshot.generatedAt.slice(0,10)+'.json',content};
  });
 }
