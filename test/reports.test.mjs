@@ -31,6 +31,7 @@ test('owner order report filters by IST dates and current stage; CSV omits priva
    return id;
  };
  const first=order('aaaaaaaa','2026-12-10 18:30:00',24900,4900,'packed');
+ db.prepare('INSERT INTO demo_order_cod VALUES(?)').run(first);
  order('bbbbbbbb','2026-12-11 18:29:59',8900,null,null);
  order('cccccccc','2026-12-10 18:29:59',12300,0,null);
  order('dddddddd','2026-12-11 18:30:00',12300,0,null);
@@ -45,6 +46,7 @@ test('owner order report filters by IST dates and current stage; CSV omits priva
  }
  const page=await (await get(report+range,owner)).text();
  assert.match(page,/<dt>Orders<\/dt><dd>2<\/dd>/);
+ assert.match(page,/<dt>Simulated cash-on-delivery orders<\/dt><dd>1<\/dd>/);
  assert.match(page,/<dt>Items before discounts<\/dt><dd>₹338.00<\/dd>/);
  assert.match(page,/<dt>Discounts<\/dt><dd>₹10.00<\/dd>/);
  assert.match(page,/<dt>Saved delivery charges<\/dt><dd>₹49.00<\/dd>/);
@@ -59,20 +61,32 @@ test('owner order report filters by IST dates and current stage; CSV omits priva
  assert.equal(file.headers.get('cache-control'),'no-store');
  assert.equal(file.headers.get('x-robots-tag'),'noindex, nofollow');
  const csv=await file.text();
- assert.match(csv,/"DEMO-AAAAAAAA","2026-12-11 00:00:00","Packed",INR,249\.00,10\.00,49\.00,288\.00\r\n/);
- assert.match(csv,/"DEMO-BBBBBBBB","2026-12-11 23:59:59","Placed",INR,89\.00,0\.00,,\r\n/);
+ assert.match(csv,/"DEMO-AAAAAAAA","2026-12-11 00:00:00","Packed",INR,249\.00,10\.00,49\.00,288\.00,"Cash-on-delivery simulation"\r\n/);
+ assert.match(csv,/"DEMO-BBBBBBBB","2026-12-11 23:59:59","Placed",INR,89\.00,0\.00,,,"No payment \(demo\)"\r\n/);
  assert.doesNotMatch(csv,/CCCCCCCC|DDDDDDDD|not-for-export|SAVE-TEST|000000/);
  const filtered=await (await get(report+'/download'+range+'&state=packed',owner)).text();
  assert.match(filtered,/AAAAAAAA/);
  assert.doesNotMatch(filtered,/BBBBBBBB/);
+ const onlyCod=await (await get(report+'/download'+range+'&payment=cod-demo&state=packed',owner)).text();
+ assert.match(onlyCod,/Demo payment choice/);
+ assert.match(onlyCod,/AAAAAAAA/);
+ assert.doesNotMatch(onlyCod,/BBBBBBBB/);
+ const onlyRegular=await (await get(report+'/download'+range+'&payment=none',owner)).text();
+ assert.match(onlyRegular,/BBBBBBBB/);
+ assert.doesNotMatch(onlyRegular,/AAAAAAAA|Cash-on-delivery simulation/);
+ const queue=await (await get('/admin/orders?payment=cod-demo&state=packed',staff)).text();
+ assert.match(queue,/Demo AAAAAAAA/);
+ assert.doesNotMatch(queue,/Demo BBBBBBBB|Demo CCCCCCCC|Demo DDDDDDDD/);
+ assert.equal((await get('/admin/orders?payment=paid',staff)).status,422);
+
  assert.match(await (await get(report+range+'&state=delivered',owner)).text(),/No orders match these filters/);
 
  for(const q of ['?from=2026-02-29&to=2026-03-01','?from=2026-12-12&to=2026-12-11',
-   '?from=2024-01-01&to=2026-12-11',range+'&state=paid']){
+   '?from=2024-01-01&to=2026-12-11',range+'&state=paid',range+'&payment=paid']){
    assert.equal((await get(report+q,owner)).status,422);
    assert.equal((await get(report+'/download'+q,owner)).status,422);
  }
  db.exec("WITH RECURSIVE ids(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM ids WHERE x<5000) INSERT INTO orders SELECT printf('%08x-0000-0000-0000-000000000000',x), 'bulk-'||x,'[]','INR',100,'2026-12-11 12:00:00' FROM ids");
- assert.match(await (await get(report+range,owner)).text(),/Narrow the date range or status to export/);
+ assert.match(await (await get(report+range,owner)).text(),/Narrow the date range, status or payment choice to export/);
  assert.equal((await get(report+'/download'+range,owner)).status,422);
 });

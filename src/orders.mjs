@@ -1,4 +1,4 @@
-import {orderPaymentChoice} from './demo-payment.mjs';
+import {orderPaymentChoice,orderPaymentFilter,orderPaymentLabel,orderPaymentModeSql,readOrderPaymentFilter} from './demo-payment.mjs';
 import {savedCouponUse} from './coupons.mjs';
 import {createHash,createHmac,randomBytes} from 'node:crypto';
 import {fail,transaction} from './catalogue.mjs';
@@ -101,25 +101,28 @@ function queryFor(req){
  if(term&&!/^(?:[a-f0-9]{1,8}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(term))
    throw fail(422,'Search using the order reference or full order ID.');
  if(!Number.isInteger(page)||page<1||page>100000)throw fail(422,'Choose a valid order page.');
- return {state,term,page};
+ return {state,term,page,payment:readOrderPaymentFilter(parsed)};
 }
 export function ordersPanel(db,req){
- const {state,term,page}=queryFor(req);
- const q=`FROM orders o LEFT JOIN order_progress p ON p.order_id=o.id
-   WHERE (?='' OR coalesce(p.state,'placed')=?) AND (?='' OR substr(o.id,1,length(?))=?)`;
- const params=[state,state,term,term,term];
- const rows=db.prepare(`SELECT o.id,o.created_at,o.subtotal_minor,coalesce(p.state,'placed') AS state ${q}
-   ORDER BY o.created_at DESC,o.id DESC LIMIT 21 OFFSET ?`).all(...params,(page-1)*20);
+ const {state,term,page,payment}=queryFor(req);
+ const clauses=`FROM orders o LEFT JOIN order_progress p ON p.order_id=o.id
+   LEFT JOIN demo_order_cod pay ON pay.order_id=o.id
+   WHERE (?='' OR substr(o.id,1,length(?))=?) AND (?='' OR (${orderPaymentModeSql})=?)`;
+ const params=[term,term,term,payment,payment];
+ const rows=db.prepare(`SELECT o.id,o.created_at,o.subtotal_minor,coalesce(p.state,'placed') AS state,
+   (${orderPaymentModeSql}) AS payment ${clauses} AND (?='' OR coalesce(p.state,'placed')=?)
+   ORDER BY o.created_at DESC,o.id DESC LIMIT 21 OFFSET ?`).all(...params,state,state,(page-1)*20);
  const stats=db.prepare(`SELECT coalesce(p.state,'placed') AS state,count(*) AS count
-   FROM orders o LEFT JOIN order_progress p ON p.order_id=o.id GROUP BY coalesce(p.state,'placed')`).all();
- const url=n=>'/admin/orders?'+new URLSearchParams({state,q:term,page:String(n)}).toString();
+   ${clauses} GROUP BY coalesce(p.state,'placed')`).all(...params);
+ const url=(n,current=state)=>'/admin/orders?'+new URLSearchParams({state:current,q:term,payment,page:String(n)});
  return `<p>Local demo orders only. No payment is taken and nothing ships.</p>
- <ul>${stages.map(s=>`<li><a href="/admin/orders?state=${s}">${labels[s]} · ${stats.find(r=>r.state===s)?.count??0}</a></li>`).join('')}</ul>
+ <ul>${stages.map(s=>`<li><a href="${h(url(1,s))}">${labels[s]} · ${stats.find(r=>r.state===s)?.count??0}</a></li>`).join('')}</ul>
  <form method="get" action="/admin/orders">
   <label>Packing or delivery status<select name="state"><option value="">All statuses</option>${stages.map(s=>`<option value="${s}" ${s===state?'selected':''}>${labels[s]}</option>`).join('')}</select></label>
+  ${orderPaymentFilter(payment)}
   <label>Order reference<input name="q" value="${h(term)}" maxlength="36"></label><button>Filter orders</button>
  </form>
- ${rows.length?`<ul>${rows.slice(0,20).map(r=>`<li><a href="/admin/orders/${h(r.id)}">Demo ${short(r.id)}</a> · ${h(r.created_at)} UTC · ${labels[r.state]} · Items ${money(r.subtotal_minor)}</li>`).join('')}</ul>`:'<p>No orders match.</p>'}
+ ${rows.length?`<ul>${rows.slice(0,20).map(r=>`<li><a href="/admin/orders/${h(r.id)}">Demo ${short(r.id)}</a> · ${h(r.created_at)} UTC · ${labels[r.state]} · ${orderPaymentLabel(r.payment)} · Items ${money(r.subtotal_minor)}</li>`).join('')}</ul>`:'<p>No orders match.</p>'}
  <nav aria-label="Order pages">${page>1?`<a href="${h(url(page-1))}">Previous page</a> · `:''}Page ${page}${rows.length>20?` · <a href="${h(url(page+1))}">Next page</a>`:''}</nav>`;
 }
 
