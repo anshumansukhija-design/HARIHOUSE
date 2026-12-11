@@ -83,3 +83,18 @@ internal identities, customer details or order amounts. Repeating the same
 checkout request returns the original order and tracking link without sending
 a message. This is not real dispatch or a carrier integration. Cancellation,
 returns, refunds and actual fulfilment are not enabled.
+
+## Demo order support
+
+The private tracking page can open and read cases for items from the matching
+demo order. It validates quantity against the saved order line and only
+allows damage, wrong-item and missing-item reports after demo dispatch.
+Case retries with the same details do not open duplicates. Cases inherit the
+original tracking link's expiry. Use synthetic descriptions only.
+
+Staff can filter the local **Order support** queue, start review, post a
+shopper-visible reply, and resolve with an explanation. Internal notes and
+staff identities stay in the staff view. A case does not cancel an order,
+move inventory, approve a return or execute a refund. Nothing is sent by email
+or to outside services. A real support launch still needs retention policy,
+abuse controls and the approved returns workflow.

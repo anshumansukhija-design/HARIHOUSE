@@ -1,3 +1,4 @@
+import {connectSupport,loadSupport} from './support.js';
 const token=location.hash.slice(1);
 const by=id=>document.getElementById(id);
 const status=by('track-status');
@@ -30,9 +31,11 @@ async function check(){
   }));
   details.hidden=false;
   status.textContent='Current status: '+data.status;
+  void loadSupport(token);
  }catch{
   status.textContent='Could not refresh tracking. Reload this page or try again.';
  }finally{refresh.disabled=false}
 }
+connectSupport(token);
 refresh.addEventListener('click',check);
 check();
