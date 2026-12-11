@@ -1,3 +1,4 @@
+import {guestSupport,migrateSupport,openSupportCase} from './support.mjs';
 import {createServer} from 'node:http';
 import {randomUUID} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
@@ -19,6 +20,7 @@ const assets = new Map([
   ['/shop.js', ['shop.js','text/javascript; charset=utf-8']],
   ['/track', ['track.html','text/html; charset=utf-8']],
   ['/tracking.js', ['tracking.js','text/javascript; charset=utf-8']],
+  ['/support.js', ['support.js','text/javascript; charset=utf-8']],
 ]);
 const headers = {
   'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
@@ -78,6 +80,7 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
  migrateReservations(db);
  migrateDelivery(db);
  migrateOrders(db);
+ migrateSupport(db);
  return db;
 }
 
@@ -151,6 +154,13 @@ export function createApp({dbPath,now=Date.now}={}){
    if(path==='/api/products'&&req.method==='GET'){
     return json(res,200,products.all().map(({price_minor,...p})=>({...p,price:price_minor/100,priceMinor:price_minor,currency:'INR'})));
    }
+   if((path==='/api/demo-support'||path==='/api/demo-support/create')&&req.method==='POST'){
+    if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open order support from the private tracking link.');
+    const data=await body(req);
+    if(path==='/api/demo-support')return json(res,200,guestSupport(db,data?.token,now()));
+    const result=openSupportCase(db,data,now());
+    return json(res,result.status,result.data);
+   }
    if(path==='/api/demo-tracking'&&req.method==='POST'){
     if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open the private tracking link in this store.');
     return json(res,200,guestTracking(db,(await body(req))?.token,now()));
@@ -182,7 +192,7 @@ export function createApp({dbPath,now=Date.now}={}){
     const {status,...order}=createOrder(normalize(draft),key.toLowerCase(),draft.pin);
     return json(res,status,{...order,demo:true});
    }
-   if(path==='/api/products'||path==='/api/demo-orders'||path==='/api/demo-holds'||path==='/api/demo-delivery'||path==='/api/demo-tracking'){
+   if(path==='/api/products'||path==='/api/demo-orders'||path==='/api/demo-holds'||path==='/api/demo-delivery'||path==='/api/demo-tracking'||path==='/api/demo-support'||path==='/api/demo-support/create'){
     res.setHeader('Allow',path==='/api/products'?'GET':path==='/api/demo-holds'?'POST, DELETE':'POST');
     return json(res,405,{error:'Method not allowed.'});
    }

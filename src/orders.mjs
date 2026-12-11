@@ -58,11 +58,15 @@ function adminOrder(db,id){
  return row;
 }
 
-export function guestTracking(db,token,now){
+export function guestOrderId(db,token,now){
  if(typeof token!=='string'||!tokenPattern.test(token))throw fail(404,'Tracking link is invalid or expired.');
  const access=db.prepare('SELECT order_id FROM order_tracking_links WHERE token_hash=? AND expires_ms>?').get(hash(token),now);
  if(!access)throw fail(404,'Tracking link is invalid or expired.');
- const order=adminOrder(db,access.order_id);
+ return access.order_id;
+}
+
+export function guestTracking(db,token,now){
+ const order=adminOrder(db,guestOrderId(db,token,now));
  const events=db.prepare('SELECT state,at FROM order_progress_events WHERE order_id=? ORDER BY version').all(order.id);
  return {demo:true,reference:short(order.id),state:order.state,status:labels[order.state],
    events:[{state:'placed',label:'Placed',at:order.created_at},...events.map(e=>({state:e.state,label:labels[e.state],at:e.at}))],
@@ -129,7 +133,7 @@ export function orderDetails(db,user,id,slip=false){
  <p>Placed ${h(order.created_at)} UTC</p><p>Synthetic PIN: ${h(order.synthetic_pin??'not supplied')}${stages.indexOf(order.state)>=3?' · Test dispatch reference '+trackingRef(id):''}</p>
  <h2>Original order items</h2><ul>${cards}</ul>
  <p>Items ${money(order.subtotal_minor)}${order.shipping_minor===null?' · No delivery quote saved':' · Delivery '+money(order.shipping_minor)+' · Total '+money(order.subtotal_minor+order.shipping_minor)}</p>
- <p><a href="/admin/orders/${h(id)}/packing-slip">Open demo packing slip</a></p>
+ <p><a href="/admin/orders/${h(id)}/packing-slip">Open demo packing slip</a> · <a href="/admin/support?order=${h(id)}">Cases for this order</a></p>
  <h2>Packing and delivery updates</h2>
  ${next?`<form method="post">
  <input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="state" value="${next}">

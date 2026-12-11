@@ -19,6 +19,19 @@
 <p id="track-dispatch"></p>
 <ol id="track-events"></ol>
 <button id="track-refresh" class="pill" type="button">Refresh status</button>
+<section class="support-area" aria-labelledby="support-title">
+<h2 id="support-title">Order support</h2>
+<p>Demo only. Do not enter addresses, account numbers or other personal information.</p>
+<form id="support-form" hidden>
+<label>Item<select id="support-sku" name="sku" required></select></label>
+<label>Issue reason<select id="support-reason" name="reason" required></select></label>
+<label>Affected quantity<input type="number" id="support-qty" name="quantity" min="1" required value="1"></label>
+<label>What happened?<textarea id="support-message" name="message" maxlength="500" rows="4" required></textarea></label>
+<button id="support-submit" class="pill" type="submit">Report demo issue</button>
+</form>
+<p id="support-status" role="status"></p>
+<div id="support-cases" aria-live="polite"></div>
+</section>
 </section>
 <noscript>JavaScript is required to read your private tracking link.</noscript>
 </main>
