@@ -1,3 +1,4 @@
+import {csvCell} from './csv.mjs';
 import {fail} from './catalogue.mjs';
 import {labels,stages} from './orders.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
@@ -72,11 +73,6 @@ export function reportPanel(db,req,user,now){
  ${recent.length?`<ul>${recent.map(r=>`<li><a href="/admin/orders/${h(r.id)}">Demo ${h(reference(r.id))}</a> · ${labels[r.state]} · ${money(r.total)}</li>`).join('')}</ul>
  <p>Showing up to 20 latest orders. The CSV uses the same filters.</p>`:'<p>No orders match these filters.</p>'}`;
 }
-
-const csvCell=value=>{
- const text=String(value);
- return '"'+(/^[\s]*[=+@-]|^[\t\r\n]/u.test(text)?"'":"")+text.replaceAll('"','""')+'"';
-};
 
 export function reportDownload(db,req,user,now){
  const f=filters(req,now,user);
