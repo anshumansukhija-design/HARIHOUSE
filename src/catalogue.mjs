@@ -164,6 +164,56 @@ export function listingState(listing){
   if(listing.published_version!==null)return 'Public v'+listing.published_version+' · unpublished changes v'+listing.version;
   return 'Public v'+listing.version;
 }
+function variantFields(form){
+  const sku=field(form.get('sku'),'SKU',40);
+  if(!/^[a-z][a-z0-9-]*$/.test(sku)||sku in Object.prototype)throw fail(422,'Use a lowercase SKU starting with a letter.');
+  const type=form.get('type');
+  if(!Object.hasOwn(types,type))throw fail(422,'Choose a product type.');
+  const care=field(form.get('care'),'care notes',400,true);
+  const name=field(form.get('name'),'variant name',100);
+  const pack=field(form.get('pack'),'unit or pack',100);
+  const note=field(form.get('note'),'use or material',200,true);
+  if(pack.includes(' · '))throw fail(422,'Use a single pack description.');
+  const details=note?pack+' · '+note:pack;
+  const price=integer(form.get('price'),'price in paise',100000000);
+  const weight=form.get('weight')?integer(form.get('weight'),'parcel weight',1000000,1):null;
+  const shipping=form.get('shipping');
+  if(!shippingClasses.includes(shipping))throw fail(422,'Choose a shipping class.');
+  return {sku,type,care,name,pack,note,details,price,weight,shipping};
+}
+function addVariant(db,id,v){
+  db.prepare("INSERT INTO products(id,name,category,price_minor,details,art,tone,ink,listing_id,parcel_g,shipping) VALUES(?,?,?,?,?,'seed','#e5edda','#4d7c50',?,?,?)")
+    .run(v.sku,v.name,types[v.type],v.price,v.details,id,v.weight,v.shipping);
+}
+function addDraft(db,v){
+  db.prepare("INSERT INTO listings(id,type,care,status) VALUES(?,?,?,'draft')").run(v.sku,v.type,v.care);
+  addVariant(db,v.sku,v);
+}
+
+export function createCatalogueDrafts(db,user,forms,{preview=false}={}){
+  if(user.role!=='owner')throw fail(403,'Only the owner can import draft products.');
+  return transaction(db,()=>{
+    const seen=new Set(),product=db.prepare('SELECT 1 FROM products WHERE id=?'),listing=db.prepare('SELECT 1 FROM listings WHERE id=?');
+    const rows=forms.map((form,index)=>{
+      try{
+        const row=variantFields(form);
+        if(seen.has(row.sku))throw fail(422,'A SKU occurs more than once in the file.');
+        if(product.get(row.sku)||listing.get(row.sku))throw fail(409,'That SKU or listing already exists.');
+        seen.add(row.sku);
+        return row;
+      }catch(error){
+        if(!error.status)throw error;
+        throw fail(error.status,'Product row '+(index+1)+': '+error.message);
+      }
+    });
+    if(!preview)for(const row of rows){
+      addDraft(db,row);
+      audit(db,user.name,'bulk-create',row.sku,1,row.sku);
+    }
+    return rows;
+  });
+}
+
 export function save(db,user,id,form,action) {
   return transaction(db,()=>{
     const listing=id && db.prepare('SELECT * FROM listings WHERE id=?').get(id);
@@ -207,35 +257,19 @@ export function save(db,user,id,form,action) {
       db.prepare('UPDATE listings SET version=? WHERE id=?').run(version,id);
     } else {
       freezeListing(db,listing);
-      const sku=field(form.get('sku'),'SKU',40);
-      if(!/^[a-z][a-z0-9-]*$/.test(sku)||sku in Object.prototype)throw fail(422,'Use a lowercase SKU starting with a letter.');
-      const existing=db.prepare('SELECT listing_id FROM products WHERE id=?').get(sku);
+      const v=variantFields(form);
+      const existing=db.prepare('SELECT listing_id FROM products WHERE id=?').get(v.sku);
       if(action==='edit' ? !existing||existing.listing_id!==id : !!existing)throw fail(409,'SKU conflict.');
-      const type=form.get('type');
-      if(!Object.hasOwn(types,type))throw fail(422,'Choose a product type.');
-      const care=field(form.get('care'),'care notes',400,true);
-      const name=field(form.get('name'),'variant name',100);
-      const pack=field(form.get('pack'),'unit or pack',100);
-      const note=field(form.get('note'),'use or material',200,true);
-      if(pack.includes(' · '))throw fail(422,'Use a single pack description.');
-      const details=note?pack+' · '+note:pack;
-      const price=integer(form.get('price'),'price in paise',100000000);
-      const weight=form.get('weight')?integer(form.get('weight'),'parcel weight',1000000,1):null;
-      const shipping=form.get('shipping');
-      if(!shippingClasses.includes(shipping))throw fail(422,'Choose a shipping class.');
       if(!listing){
-        id=sku;
-        db.prepare("INSERT INTO listings(id,type,care,status) VALUES(?,?,?,'draft')").run(id,type,care);
+        id=v.sku;
+        addDraft(db,v);
       }else{
-        db.prepare('UPDATE listings SET type=?,care=?,version=? WHERE id=?').run(type,care,version,id);
-        db.prepare('UPDATE products SET category=? WHERE listing_id=?').run(types[type],id);
-      }
-      if(action==='edit'){
-        db.prepare('UPDATE products SET name=?,details=?,price_minor=?,parcel_g=?,shipping=? WHERE id=?')
-          .run(name,details,price,weight,shipping,sku);
-      }else{
-        db.prepare("INSERT INTO products(id,name,category,price_minor,details,art,tone,ink,listing_id,parcel_g,shipping) VALUES(?,?,?,?,?,'seed','#e5edda','#4d7c50',?,?,?)")
-          .run(sku,name,types[type],price,details,id,weight,shipping);
+        db.prepare('UPDATE listings SET type=?,care=?,version=? WHERE id=?').run(v.type,v.care,version,id);
+        db.prepare('UPDATE products SET category=? WHERE listing_id=?').run(types[v.type],id);
+        if(action==='edit'){
+          db.prepare('UPDATE products SET name=?,details=?,price_minor=?,parcel_g=?,shipping=? WHERE id=?')
+            .run(v.name,v.details,v.price,v.weight,v.shipping,v.sku);
+        }else addVariant(db,id,v);
       }
     }
     audit(db,user.name,action,id,version,['create','edit','variant','product-seo'].includes(action)?form.get('sku'):null);
