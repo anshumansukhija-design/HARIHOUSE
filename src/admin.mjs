@@ -1,3 +1,4 @@
+import {packingList,pickListPanel} from './pick-list.mjs';
 import {demoPaymentPanel,saveDemoPaymentSettings} from './demo-payment.mjs';
 import {changePolicy,policyPage,policyPanel} from './policies.mjs';
 import {confirmDraftPublication,draftPublicationPanel,previewDraftPublication} from './publish-drafts.mjs';
@@ -126,6 +127,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         updateSupport(db,user,caseRoute[1],form);
         return redirect(path);
       }
+      if(path==='/admin/orders/pick-list')return reply(200,packingList(db,user,form));
       if(orderRoute&&!orderRoute[2]){
         advanceOrder(db,user,orderRoute[1],form);
         return redirect(path);
@@ -246,6 +248,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(returnRoute)return reply(200,screen('Demo return review',returnPanel(db,user,returnRoute[1])));
     if(path==='/admin/support')return reply(200,screen('Demo order support',supportQueue(db,req)));
     if(caseRoute)return reply(200,screen('Demo support case',supportDetail(db,user,caseRoute[1])));
+    if(path==='/admin/orders/pick-list')return reply(200,screen('Build a packing list',pickListPanel(db,req,user)));
     if(path==='/admin/orders')return reply(200,screen('Demo orders',ordersPanel(db,req)));
     if(orderRoute?.[2]==='/summary')return reply(200,adminOrderSummary(db,orderRoute[1]));
     if(orderRoute)return reply(200,screen(orderRoute[2]?'Packing slip':'Order '+orderRoute[1].slice(0,8).toUpperCase(),orderDetails(db,user,orderRoute[1],!!orderRoute[2])));

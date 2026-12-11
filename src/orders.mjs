@@ -116,6 +116,7 @@ export function ordersPanel(db,req){
    ${clauses} GROUP BY coalesce(p.state,'placed')`).all(...params);
  const url=(n,current=state)=>'/admin/orders?'+new URLSearchParams({state:current,q:term,payment,page:String(n)});
  return `<p>Local demo orders only. No payment is taken and nothing ships.</p>
+ <p><a href="/admin/orders/pick-list">Build a batch packing list</a></p>
  <ul>${stages.map(s=>`<li><a href="${h(url(1,s))}">${labels[s]} · ${stats.find(r=>r.state===s)?.count??0}</a></li>`).join('')}</ul>
  <form method="get" action="/admin/orders">
   <label>Packing or delivery status<select name="state"><option value="">All statuses</option>${stages.map(s=>`<option value="${s}" ${s===state?'selected':''}>${labels[s]}</option>`).join('')}</select></label>

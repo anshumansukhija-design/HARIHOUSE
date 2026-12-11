@@ -199,3 +199,17 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
 #demo-payment-choice[hidden] { display:none; }
 #demo-payment-choice { margin:.65rem 0; padding:.65rem; border:1px solid var(--line); border-radius:.5rem; }
 #demo-payment-choice select { display:block; width:100%; min-height:44px; margin:.25rem 0; font:inherit; }
+
+.admin .pick-order { display:flex; flex-wrap:wrap; justify-content:space-between; gap:.25rem .65rem; align-items:center; border-bottom:1px solid var(--line); }
+.admin .pick-order input { vertical-align:middle; }
+.pick-sheet table { width:100%; table-layout:fixed; border-collapse:collapse; text-align:left; }
+.pick-sheet th,.pick-sheet td { padding:.4rem .25rem; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+.pick-sheet th:nth-child(1) { width:24%; }
+.pick-sheet th:nth-child(2) { width:42%; }
+.pick-sheet th:nth-child(3),.pick-sheet th:nth-child(4) { width:17%; }
+.pick-blank { display:inline-block; width:1rem; height:1rem; border:1px solid currentColor; }
+.pick-split { margin-bottom:.75rem; }
+@media print {
+ .pick-sheet thead { display:table-header-group; }
+ .pick-sheet tr,.pick-split { break-inside:avoid; }
+}
