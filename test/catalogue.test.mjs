@@ -1,3 +1,4 @@
+import {get as httpGet} from 'node:http';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
@@ -33,6 +34,10 @@ test('private drafts, operator boundaries, variant publishing and historical pri
     headers:{'Content-Type':'application/json','Idempotency-Key':key},body:JSON.stringify({items:[{id,quantity:1}]})});
   assert.equal((await get('/admin')).status,401);
   assert.throws(()=>issueTicket(db,'editor','staff'));
+  const remoteHostStatus=await new Promise((resolve,reject)=>httpGet(base+'/admin/login',{headers:{host:'shop.example'}},res=>{res.resume();resolve(res.statusCode);}).on('error',reject));
+  assert.equal(remoteHostStatus,404);
+  const publicRows=await (await get('/api/products')).json();
+  assert.ok(publicRows.every(row=>!('parcel_g' in row)&&!('shipping' in row)));
   const owner=await login('operator','owner');
   const staff=await login('editor','staff');
   const item={sku:'garden-kit',name:'Sample kit',type:'kit',pack:'1 kit',care:'Sample notes',price:'12345',weight:'600',shipping:'standard',csrf:staff.csrf};

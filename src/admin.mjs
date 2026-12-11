@@ -66,11 +66,11 @@ export async function admin(db,req,res,path,headers){
       return redirect('/admin');
     }
     const cookie=/(?:^|;\s*)__Host-hari=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie??'');
+    const form=post ? await readForm(req) : null;
     const user=cookie&&db.prepare('SELECT o.*,s.csrf FROM sessions s JOIN operators o ON o.name=s.actor WHERE s.hash=? AND s.expires>?').get(digest(cookie[1]),Date.now());
     if(!user) return reply(401,screen('Sign-in required','<a href="/admin/login">Sign in locally</a>'));
     const parts=path.split('/').slice(2);
     if(post){
-      const form=await readForm(req);
       if(form.get('csrf')!==user.csrf)throw fail(403,'Invalid form token.');
       if(path==='/admin/logout'){
         db.prepare('DELETE FROM sessions WHERE hash=?').run(digest(cookie[1]));
