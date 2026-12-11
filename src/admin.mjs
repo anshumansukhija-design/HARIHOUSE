@@ -1,3 +1,4 @@
+import {seoEditor} from './product-seo.mjs';
 import {careEditor} from './plant-care.mjs';
 import {adminOrderSummary} from './order-summary.mjs';
 import {reportPanel,reportDownload} from './reports.mjs';
@@ -14,7 +15,7 @@ import {advanceOrder,orderDetails,ordersPanel} from './orders.mjs';
 import {deliveryPanel,deliveryLines,quoteDelivery,updateDelivery} from './delivery.mjs';
 import {recordMovement,inventoryOverview,stockDetail} from './inventory.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
-import {digest,token,transaction,fail,save,careProfile,listingState,types,shippingClasses,audit} from './catalogue.mjs';
+import {digest,token,transaction,fail,save,careProfile,productSeo,listingState,types,shippingClasses,audit} from './catalogue.mjs';
 import {productPage} from './product-page.mjs';
 
 function screen(title,content){
@@ -161,9 +162,9 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         updateDelivery(db,user,form,action);
         return redirect('/admin/delivery');
       }
-      if(!(path==='/admin/create'||(parts.length===2&&/^[a-z][a-z0-9-]{0,39}$/.test(parts[0])&&['edit','variant','publish','unpublish','care-profile'].includes(action))))throw fail(404,'Action not found.');
+      if(!(path==='/admin/create'||(parts.length===2&&/^[a-z][a-z0-9-]{0,39}$/.test(parts[0])&&['edit','variant','publish','unpublish','care-profile','product-seo'].includes(action))))throw fail(404,'Action not found.');
       const id=save(db,user,parts.length===2?parts[0]:null,form,action);
-      return redirect('/admin/listing/'+id+(action==='care-profile'?'#growing-requirements':''));
+      return redirect('/admin/listing/'+id+(action==='care-profile'?'#growing-requirements':action==='product-seo'?'?seo='+encodeURIComponent(form.get('sku'))+'#seo-'+encodeURIComponent(form.get('sku')):''));
     }
     if(path==='/admin/reports/orders/download'){
       const file=reportDownload(db,req,user,now());
@@ -213,7 +214,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(parts.length===2&&parts[0]==='preview'){
       const p=db.prepare('SELECT p.*,l.care FROM products p JOIN listings l ON l.id=p.listing_id WHERE p.id=?').get(parts[1]);
       if(!p)throw fail(404,'Variant not found.');
-      return reply(200,productPage(p,db.prepare('SELECT id,name FROM products WHERE listing_id=?').all(p.listing_id),true,null,careProfile(db,p.listing_id,true)));
+      return reply(200,productPage(p,db.prepare('SELECT id,name FROM products WHERE listing_id=?').all(p.listing_id),true,null,careProfile(db,p.listing_id,true),productSeo(db,p.id,true)));
     }
     if(parts.length!==2||parts[0]!=='listing')throw fail(404,'Page not found.');
     const l=db.prepare('SELECT * FROM listings WHERE id=?').get(parts[1]);
@@ -221,9 +222,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const variants=db.prepare('SELECT * FROM products WHERE listing_id=? ORDER BY rowid').all(l.id);
     const actions=l.status==='active'?['unpublish']:['publish'];
     if(l.published_version!==null)actions.unshift('publish');
+    const openedSeo=new URL(req.url,'http://localhost').searchParams.get('seo');
     const actionLabel={publish:l.retired?'Restore and publish':l.status==='active'?'Publish revision':'Publish listing',unpublish:'Retire listing'};
     return reply(200,screen(l.id,`<p>${h(listingState(l))} · Working revision ${l.version}</p>
-      ${variants.map(v=>`<section><h2>${h(v.name)}</h2><a href="/admin/preview/${h(v.id)}">Preview ${h(v.id)}</a>${editor(user,l,v)}</section>`).join('')}
+      ${variants.map(v=>`<section><h2>${h(v.name)}</h2><a href="/admin/preview/${h(v.id)}">Preview ${h(v.id)}</a>${editor(user,l,v)}${seoEditor(l,v,user,productSeo(db,v.id,true),v.id===openedSeo)}</section>`).join('')}
       ${careEditor(l,user,careProfile(db,l.id,true))}
       <details><summary>Add variant</summary>${editor(user,l)}</details>
       ${user.role==='owner'?actions.map(action=>`<form method="post" action="/admin/${h(l.id)}/${action}">${hidden('csrf',user.csrf)}${hidden('version',l.version)}<button>${actionLabel[action]}</button></form>`).join(''):''}`));
