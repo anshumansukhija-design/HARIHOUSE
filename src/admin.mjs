@@ -1,3 +1,4 @@
+import {photoBytes,photoPanel,receivePhoto} from './product-photo.mjs';
 import {packingList,pickListPanel} from './pick-list.mjs';
 import {demoPaymentPanel,saveDemoPaymentSettings} from './demo-payment.mjs';
 import {changePolicy,policyPage,policyPanel} from './policies.mjs';
@@ -24,7 +25,7 @@ import {advanceOrder,orderDetails,ordersPanel} from './orders.mjs';
 import {deliveryPanel,deliveryLines,quoteDelivery,updateDelivery} from './delivery.mjs';
 import {recordMovement,inventoryOverview,stockDetail,saveReorderLevel,restockDownload} from './inventory.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
-import {digest,token,transaction,fail,save,careProfile,productSeo,listingState,types,shippingClasses,audit} from './catalogue.mjs';
+import {digest,token,transaction,fail,save,careProfile,productSeo,variantPhotoInfo,saveVariantPhoto,listingState,types,shippingClasses,audit} from './catalogue.mjs';
 import {productPage} from './product-page.mjs';
 
 function screen(title,content){
@@ -94,6 +95,17 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const user=cookie&&db.prepare('SELECT o.*,s.csrf FROM sessions s JOIN operators o ON o.name=s.actor WHERE s.hash=? AND s.expires>?').get(digest(cookie[1]),Date.now());
     if(!user) return reply(401,screen('Sign-in required','<a href="/admin/login">Sign in locally</a>'));
     if(path==='/admin/catalogue-backup/rehearse')return await adminRehearsal(req,res,headers,user);
+    const photo=/^\/admin\/photos\/([a-z][a-z0-9-]{0,39})(?:\/(upload|remove))?$/.exec(path);
+    if(photo&&post&&photo[2]==='upload'){
+      const listing=await receivePhoto(db,req,user,photo[1]);
+      return res.writeHead(200,{...headers,'Content-Type':'application/json; charset=utf-8','X-Robots-Tag':'noindex'})
+        .end(JSON.stringify({location:'/admin/listing/'+listing}));
+    }
+    if(photo&&!post&&!photo[2]){
+      const image=photoBytes(db,photo[1],true);
+      if(!image)throw fail(404,'Draft photo not found.');
+      return res.writeHead(200,{...headers,'Content-Type':'image/jpeg','X-Robots-Tag':'noindex'}).end(image);
+    }
     const form=post ? await readForm(req) : null;
     const parts=path.split('/').slice(2);
     const orderRoute=/^\/admin\/orders\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(\/(?:packing-slip|summary))?$/.exec(path);
@@ -106,6 +118,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const integrationContext={origin,refs:integrationRefs,smtpCapturePort};
     if(post){
       if(form.get('csrf')!==user.csrf)throw fail(403,'Invalid form token.');
+      if(photo?.[2]==='remove'){
+        const listing=saveVariantPhoto(db,user,photo[1],form.get('version'),null,null);
+        return redirect('/admin/listing/'+listing);
+      }
       if(path==='/admin/logout'){
         db.prepare('DELETE FROM sessions WHERE hash=?').run(digest(cookie[1]));
         res.setHeader('Set-Cookie','__Host-hari=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0');
@@ -272,7 +288,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(parts.length===2&&parts[0]==='preview'){
       const p=db.prepare('SELECT p.*,l.care FROM products p JOIN listings l ON l.id=p.listing_id WHERE p.id=?').get(parts[1]);
       if(!p)throw fail(404,'Variant not found.');
-      return reply(200,productPage(p,db.prepare('SELECT id,name FROM products WHERE listing_id=?').all(p.listing_id),true,null,careProfile(db,p.listing_id,true),productSeo(db,p.id,true)));
+      return reply(200,productPage(p,db.prepare('SELECT id,name FROM products WHERE listing_id=?').all(p.listing_id),true,null,careProfile(db,p.listing_id,true),productSeo(db,p.id,true),variantPhotoInfo(db,p.id,true)));
     }
     if(parts.length!==2||parts[0]!=='listing')throw fail(404,'Page not found.');
     const l=db.prepare('SELECT * FROM listings WHERE id=?').get(parts[1]);
@@ -283,8 +299,9 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const openedSeo=new URL(req.url,'http://localhost').searchParams.get('seo');
     const actionLabel={publish:l.retired?'Restore and publish':l.status==='active'?'Publish revision':'Publish listing',unpublish:'Retire listing'};
     return reply(200,screen(l.id,`<p>${h(listingState(l))} · Working revision ${l.version}</p>
-      ${variants.map(v=>`<section><h2>${h(v.name)}</h2><a href="/admin/preview/${h(v.id)}">Preview ${h(v.id)}</a>${editor(user,l,v)}${seoEditor(l,v,user,productSeo(db,v.id,true),v.id===openedSeo)}</section>`).join('')}
+      ${variants.map(v=>`<section><h2>${h(v.name)}</h2><a href="/admin/preview/${h(v.id)}">Preview ${h(v.id)}</a>${editor(user,l,v)}${photoPanel(db,l,v,user)}${seoEditor(l,v,user,productSeo(db,v.id,true),v.id===openedSeo)}</section>`).join('')}
       ${careEditor(l,user,careProfile(db,l.id,true))}
+      <script src="/product-photo.js" type="module"></script>
       <details><summary>Add variant</summary>${editor(user,l)}</details>
       ${user.role==='owner'?actions.map(action=>`<form method="post" action="/admin/${h(l.id)}/${action}">${hidden('csrf',user.csrf)}${hidden('version',l.version)}<button>${actionLabel[action]}</button></form>`).join(''):''}`));
   }catch(error){

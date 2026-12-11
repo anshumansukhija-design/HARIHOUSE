@@ -213,3 +213,9 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
  .pick-sheet thead { display:table-header-group; }
  .pick-sheet tr,.pick-split { break-inside:avoid; }
 }
+
+.product-photo { display:block; max-width:100%; width:27rem; max-height:25rem; object-fit:contain; object-position:left; border-radius:.75rem; margin-block:1rem; }
+.card-photo { display:block; width:100%; aspect-ratio:1.5; object-fit:cover; }
+.photo-panel { border:1px solid var(--line); padding:.75rem; border-radius:.6rem; }
+.admin .photo-panel form[hidden] { display:none; }
+.admin .photo-panel input[type="file"] { min-width:0; width:100%; }

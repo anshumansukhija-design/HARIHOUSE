@@ -1,3 +1,4 @@
+import {photoBytes} from './product-photo.mjs';
 import {demoCodEnabled,migrateDemoPayment,orderPaymentChoice,paymentChoice,paymentFields,saveOrderPaymentChoice} from './demo-payment.mjs';
 import {migratePolicies,policyPage} from './policies.mjs';
 import {migrateReorderLevels} from './inventory.mjs';
@@ -23,7 +24,7 @@ import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {missingProduct, productPage} from './product-page.mjs';
 import {admin} from './admin.mjs';
-import {migrate,careProfile,productSeo} from './catalogue.mjs';
+import {migrate,careProfile,productSeo,variantPhotoInfo} from './catalogue.mjs';
 import {availableStock,expireReservations,holdBasket,migrateReservations,releaseBasket,validateAndConsume} from './reservations.mjs';
 import seed from './seed.mjs';
 import {guestTracking,migrateOrders,trackingPath} from './orders.mjs';
@@ -40,6 +41,7 @@ const assets = new Map([
   ['/catalogue-browse.mjs', ['catalogue-browse.mjs','text/javascript; charset=utf-8']],
   ['/bulk-products.js', ['bulk-products.js','text/javascript; charset=utf-8']],
   ['/checkout-recovery.mjs', ['checkout-recovery.mjs','text/javascript; charset=utf-8']],
+  ['/product-photo.js', ['product-photo.js','text/javascript; charset=utf-8']],
   ['/shop.js', ['shop.js','text/javascript; charset=utf-8']],
   ['/order-summary', ['order-summary.html','text/html; charset=utf-8']],
   ['/print-order.js', ['print-order.js','text/javascript; charset=utf-8']],
@@ -136,8 +138,9 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
  const integrationRefs=integrationPresence(integrationEnv);
  const db=openDatabase(dbPath);
  const products=db.prepare(`SELECT v.id,v.name,v.category,v.price_minor,v.details,v.art,v.tone,v.ink,
-  json_extract(c.published,'$.light') AS light
+  json_extract(c.published,'$.light') AS light, ph.published_alt AS photoAlt
   FROM public_variants v LEFT JOIN listing_care_profiles c ON c.listing_id=v.listing_id
+  LEFT JOIN product_photos ph ON ph.sku=v.id
   ORDER BY v.position`);
  const getProduct=db.prepare('SELECT * FROM public_variants WHERE id=?');
  const siblings=db.prepare('SELECT id,name FROM public_variants WHERE listing_id=? ORDER BY position');
@@ -209,12 +212,18 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
    const path=req.url.split('?',1)[0];
    if(path==='/account'||path.startsWith('/account/'))return await customerDemo(db,req,res,path,headers,{enabled:customerOtpEnabled,port:smtpCapturePort,now});
    if(path==='/admin'||path.startsWith('/admin/'))return await admin(db,req,res,path,headers,{origin:canonicalOrigin,now,smtpCapturePort,integrationRefs,customerOtpEnabled});
+   if(req.method==='GET'&&path.startsWith('/media/products/')){
+    const match=/^\/media\/products\/([a-z][a-z0-9-]{0,39})[.]jpg$/.exec(path);
+    const image=match&&photoBytes(db,match[1]);
+    if(!image)return json(res,404,{error:'Photo not found.'});
+    return res.writeHead(200,{...headers,'Content-Type':'image/jpeg'}).end(image);
+   }
    if(req.method==='GET' && (path==='/products' || path.startsWith('/products/'))){
     const match=/^\/products\/([a-z][a-z0-9-]{0,39})$/.exec(path);
     const product=match && getProduct.get(match[1]);
     const seo=product?productSeo(db,product.id):null;
     return res.writeHead(product ? 200 : 404,{...headers,...(seo?.noindex?{'X-Robots-Tag':'noindex, follow'}:{}),'Content-Type':'text/html; charset=utf-8'})
-      .end(product ? productPage(product,siblings.all(product.listing_id),false,availableStock(db,product.id,now()),careProfile(db,product.listing_id),seo) : missingProduct());
+      .end(product ? productPage(product,siblings.all(product.listing_id),false,availableStock(db,product.id,now()),careProfile(db,product.listing_id),seo,variantPhotoInfo(db,product.id)) : missingProduct());
    }
    if(req.method==='GET'&&path.startsWith('/policies/')){
     try{
