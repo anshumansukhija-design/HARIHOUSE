@@ -98,3 +98,16 @@ staff identities stay in the staff view. A case does not cancel an order,
 move inventory, approve a return or execute a refund. Nothing is sent by email
 or to outside services. A real support launch still needs retention policy,
 abuse controls and the approved returns workflow.
+
+## Demo return decisions and refund previews
+
+For a delivered demo order, staff can propose a return on an in-review
+damaged or wrong-item case. The quantity is limited to the case and the
+unallocated units on that order line. Pending and approved proposals count
+against that limit; declining one frees its allocation. The owner can approve
+or decline with a shopper-visible explanation. Staff notes stay private.
+
+The preview is the proposed quantity times the order's saved item price.
+Delivery and taxes are not included in the preview. No physical return,
+stock change, payment reversal or refund is executed. Cases with a pending
+return decision cannot be closed until the owner decides.

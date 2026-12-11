@@ -1,3 +1,4 @@
+import {migrateReturns} from './returns.mjs';
 import {guestSupport,migrateSupport,openSupportCase} from './support.mjs';
 import {createServer} from 'node:http';
 import {randomUUID} from 'node:crypto';
@@ -81,6 +82,7 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
  migrateDelivery(db);
  migrateOrders(db);
  migrateSupport(db);
+ migrateReturns(db);
  return db;
 }
 

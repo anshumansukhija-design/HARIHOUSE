@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {fail,transaction} from './catalogue.mjs';
 import {guestOrderId} from './orders.mjs';
+import {guestReturn} from './returns.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -46,7 +47,7 @@ function validText(raw,label,max,required=false){
 function guestCase(row,db){
  return {id:row.id,sku:row.sku,reason:kinds[row.reason],quantity:row.quantity,message:row.message,state:row.state,
   status:statusLabel[row.state],createdAt:row.created_at,
-  replies:db.prepare("SELECT reply,created_at AS createdAt FROM support_events WHERE case_id=? AND reply<>'' ORDER BY version").all(row.id)};
+  returnReview:guestReturn(db,row.id),replies:db.prepare("SELECT reply,created_at AS createdAt FROM support_events WHERE case_id=? AND reply<>'' ORDER BY version").all(row.id)};
 }
 export function guestSupport(db,token,now){
  const id=guestOrderId(db,token,now);
@@ -102,6 +103,8 @@ export function updateSupport(db,user,id,form){
    action==='reply'&&row.state==='in_review'?'in_review':
    action==='resolve'&&row.state==='in_review'?'resolved':null;
   if(!state)throw fail(422,'Choose the next action for this case.');
+  if(action==='resolve'&&db.prepare("SELECT 1 FROM demo_return_reviews WHERE case_id=? AND state='pending'").get(id))
+    throw fail(409,'The owner must decide the pending return before this case can be resolved.');
   const reply=validText(form.get('reply')??'','the shopper-visible reply',500,action!=='review');
   const note=validText(form.get('note')??'','the internal note',240);
   const version=row.version+1;
@@ -140,6 +143,7 @@ export function supportDetail(db,user,id){
  return `<p><a href="/admin/support">Back to support</a> · <a href="/admin/orders/${h(row.order_id)}">Open order</a></p>
  <h2>${h(row.name)} · ${kinds[row.reason]}</h2>
  <p>${statusLabel[row.state]} · Quantity ${row.quantity} · Demo only</p>
+ <p><a href="/admin/returns/${h(row.id)}">Open demo return review</a></p>
  <h2>Shopper report</h2><p class="support-message">${h(row.message)}</p>
  <h2>Staff activity</h2>${events.length?`<ol>${events.map(e=>`<li>
  <strong>${statusLabel[e.state]}</strong> · ${h(e.actor)} · ${h(e.created_at)} UTC
