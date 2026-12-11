@@ -1,3 +1,4 @@
+import {advanceOrder,orderDetails,ordersPanel} from './orders.mjs';
 import {deliveryPanel,deliveryLines,quoteDelivery,updateDelivery} from './delivery.mjs';
 import {recordMovement,inventoryOverview,stockDetail} from './inventory.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
@@ -72,6 +73,7 @@ export async function admin(db,req,res,path,headers){
     const user=cookie&&db.prepare('SELECT o.*,s.csrf FROM sessions s JOIN operators o ON o.name=s.actor WHERE s.hash=? AND s.expires>?').get(digest(cookie[1]),Date.now());
     if(!user) return reply(401,screen('Sign-in required','<a href="/admin/login">Sign in locally</a>'));
     const parts=path.split('/').slice(2);
+    const orderRoute=/^\/admin\/orders\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(\/packing-slip)?$/.exec(path);
     if(post){
       if(form.get('csrf')!==user.csrf)throw fail(403,'Invalid form token.');
       if(path==='/admin/logout'){
@@ -81,6 +83,10 @@ export async function admin(db,req,res,path,headers){
       }
       if(parts.length===2&&parts[0]==='inventory'){
         recordMovement(db,user,parts[1],form);
+        return redirect(path);
+      }
+      if(orderRoute&&!orderRoute[2]){
+        advanceOrder(db,user,orderRoute[1],form);
         return redirect(path);
       }
       const action=parts.at(-1);
@@ -97,6 +103,8 @@ export async function admin(db,req,res,path,headers){
       const id=save(db,user,parts.length===2?parts[0]:null,form,action);
       return redirect('/admin/listing/'+id);
     }
+    if(path==='/admin/orders')return reply(200,screen('Demo orders',ordersPanel(db,req)));
+    if(orderRoute)return reply(200,screen(orderRoute[2]?'Packing slip':'Order '+orderRoute[1].slice(0,8).toUpperCase(),orderDetails(db,user,orderRoute[1],!!orderRoute[2])));
     if(path==='/admin/delivery')return reply(200,screen('Demo delivery',deliveryPanel(db,user)));
     if(path==='/admin/inventory')return reply(200,screen('SKU inventory',inventoryOverview(db)));
     if(parts.length===2&&parts[0]==='inventory')return reply(200,screen('Stock for '+parts[1],stockDetail(db,user,parts[1])));
@@ -104,7 +112,7 @@ export async function admin(db,req,res,path,headers){
       const rows=db.prepare('SELECT * FROM listings ORDER BY rowid DESC').all();
       const history=db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 40').all();
       return reply(200,screen('Catalogue',`<p>Signed in as ${h(user.name)} · ${h(user.role)}</p>
-        <a href="/admin/inventory">SKU inventory</a> · <a href="/admin/delivery">Demo delivery rules</a> · <a href="/admin/new">Create draft</a><ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.id)}</a> · ${h(listingState(r))}</li>`).join('')}</ul>
+        <a href="/admin/orders">Demo orders</a> · <a href="/admin/inventory">SKU inventory</a> · <a href="/admin/delivery">Demo delivery rules</a> · <a href="/admin/new">Create draft</a><ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.id)}</a> · ${h(listingState(r))}</li>`).join('')}</ul>
         <h2>Recent activity</h2><ol>${history.map(r=>`<li>${h(r.at)} UTC · ${h(r.actor)} · ${h(r.action)} · ${h(r.target)}${r.sku?` / ${h(r.sku)}`:''} · v${r.version}</li>`).join('')}</ol>
         <form method="post" action="/admin/logout">${hidden('csrf',user.csrf)}<button>Sign out</button></form>`));
     }

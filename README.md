@@ -64,3 +64,22 @@ Legacy programmatic demo-order tests without a PIN do not use delivery quotes.
 The shopper UI always uses the test PIN. Old drafts saved before this migration
 may need to be republished if their previously published shipping fields were
 not recorded. No real service area, carriers, tax or payment is configured.
+
+## Demo packing queue and private guest tracking
+
+From local admin, open **Demo orders** to filter by status or the short order
+reference. Staff and owners can step through placed, packing, packed,
+dispatched, and delivered. The system rejects skipped or stale transitions
+and records the operator, UTC time and optional internal note. Packing slips
+show the saved item names and quantities, not an address or payment record.
+Packing updates never change the stock ledger, delivery fee or price snapshot.
+The queue includes prior synthetic orders as placed.
+
+After checkout, open the private guest tracking link to see demo progress.
+It expires after 30 days and the order number by itself cannot open it. The
+secret part of the link stays in the URL fragment rather than a server URL.
+Track requests are not cached or indexed, and never include staff notes,
+internal identities, customer details or order amounts. Repeating the same
+checkout request returns the original order and tracking link without sending
+a message. This is not real dispatch or a carrier integration. Cancellation,
+returns, refunds and actual fulfilment are not enabled.

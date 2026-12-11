@@ -9,6 +9,7 @@ import {admin} from './admin.mjs';
 import {migrate} from './catalogue.mjs';
 import {availableStock,expireReservations,holdBasket,migrateReservations,releaseBasket,validateAndConsume} from './reservations.mjs';
 import seed from './seed.mjs';
+import {guestTracking,migrateOrders,trackingPath} from './orders.mjs';
 import {deliveryLines,migrateDelivery,quoteDelivery} from './delivery.mjs';
 
 const assets = new Map([
@@ -16,6 +17,8 @@ const assets = new Map([
   ['/shop.css', ['shop.css','text/css; charset=utf-8']],
   ['/html.mjs', ['html.mjs','text/javascript; charset=utf-8']],
   ['/shop.js', ['shop.js','text/javascript; charset=utf-8']],
+  ['/track', ['track.html','text/html; charset=utf-8']],
+  ['/tracking.js', ['tracking.js','text/javascript; charset=utf-8']],
 ]);
 const headers = {
   'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
@@ -74,6 +77,7 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
  });
  migrateReservations(db);
  migrateDelivery(db);
+ migrateOrders(db);
  return db;
 }
 
@@ -104,8 +108,9 @@ export function createApp({dbPath,now=Date.now}={}){
       if(previous.cart_json!==cart)throw problem(409,'That retry key belongs to a different cart.');
       const saved=orderDelivery(previous.id);
       if(pin!==saved.pin)throw problem(409,'That retry key belongs to a different delivery review.');
+      const tracking=trackingPath(db,previous.id,key,now());
       db.exec('COMMIT');
-      return {status:200,id:previous.id,currency:previous.currency,subtotalMinor:previous.subtotal_minor,...withShipping(saved,previous.subtotal_minor)};
+      return {status:200,trackingPath:tracking,id:previous.id,currency:previous.currency,subtotalMinor:previous.subtotal_minor,...withShipping(saved,previous.subtotal_minor)};
     }
     const lines=catalogueLines(items);
     const checkedAt=now();
@@ -124,8 +129,9 @@ export function createApp({dbPath,now=Date.now}={}){
     validateAndConsume(db,key,cart,lines,checkedAt,id);
     for(const line of lines)addLine.run(id,line.id,line.name,line.quantity,line.unitMinor);
     if(delivery)db.prepare('INSERT INTO demo_order_delivery VALUES(?,?,?,?)').run(id,delivery.shippingMinor,delivery.rulesVersion,delivery.pin);
+    const tracking=trackingPath(db,id,key,checkedAt);
     db.exec('COMMIT');
-    return {status:201,id,currency:'INR',subtotalMinor,...withShipping(delivery??{},subtotalMinor)};
+    return {status:201,trackingPath:tracking,id,currency:'INR',subtotalMinor,...withShipping(delivery??{},subtotalMinor)};
    }catch(error){db.exec('ROLLBACK');throw error;}
  };
  const server=createServer(async(req,res)=>{
@@ -140,10 +146,14 @@ export function createApp({dbPath,now=Date.now}={}){
    }
    if(req.method==='GET'&&assets.has(path)){
     const [file,type]=assets.get(path);
-    return res.writeHead(200,{...headers,'Content-Type':type}).end(readFileSync(new URL('../public/'+file,import.meta.url)));
+    return res.writeHead(200,{...headers,...(path==='/track'?{'X-Robots-Tag':'noindex, nofollow'}:{}),'Content-Type':type}).end(readFileSync(new URL('../public/'+file,import.meta.url)));
    }
    if(path==='/api/products'&&req.method==='GET'){
     return json(res,200,products.all().map(({price_minor,...p})=>({...p,price:price_minor/100,priceMinor:price_minor,currency:'INR'})));
+   }
+   if(path==='/api/demo-tracking'&&req.method==='POST'){
+    if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open the private tracking link in this store.');
+    return json(res,200,guestTracking(db,(await body(req))?.token,now()));
    }
    if(path==='/api/demo-delivery'&&req.method==='POST'){
     if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open the development store to check delivery.');
@@ -172,7 +182,7 @@ export function createApp({dbPath,now=Date.now}={}){
     const {status,...order}=createOrder(normalize(draft),key.toLowerCase(),draft.pin);
     return json(res,status,{...order,demo:true});
    }
-   if(path==='/api/products'||path==='/api/demo-orders'||path==='/api/demo-holds'||path==='/api/demo-delivery'){
+   if(path==='/api/products'||path==='/api/demo-orders'||path==='/api/demo-holds'||path==='/api/demo-delivery'||path==='/api/demo-tracking'){
     res.setHeader('Allow',path==='/api/products'?'GET':path==='/api/demo-holds'?'POST, DELETE':'POST');
     return json(res,405,{error:'Method not allowed.'});
    }

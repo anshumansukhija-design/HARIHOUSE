@@ -127,6 +127,10 @@ $("checkout").addEventListener("click", async ()=>{
    return;
   }
   $("checkoutStatus").textContent="Demo order "+result.id.slice(0,8).toUpperCase()+" saved. No payment will be taken and nothing will ship.";
+  if(/^\/track#[a-f0-9]{64}$/.test(result.trackingPath??"")){
+   $("demoTrackingLink").href=result.trackingPath;
+   $("savedTracking").hidden=false;
+  }
   cart={};
   $("quoteResult").textContent="";
   resetReview();
