@@ -210,3 +210,13 @@ is single use and the separate shopper session expires after one hour.
 Signing out revokes the shopper session. This feature is not used for staff
 sign-in, guest checkout or cash-on-delivery verification and does not
 associate prior guest orders with the sample profile.
+
+## Optional local guest checkout OTP
+
+Admin → **Checkout OTP** allows the owner to require a separate sample code
+before a demo order is saved. The local customer demo flag and loopback
+SMTP capture must be configured. Each code is bound to the active stock
+hold, not a customer session. The hold's expiry, five-attempt limit and
+30-second resend cooldown apply. An already confirmed order can still be
+retried safely without a second order or redemption. No phone number,
+customer data, SMS or COD provider is used. The policy is off by default.
