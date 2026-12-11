@@ -1,0 +1,78 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {createApp,openDatabase} from '../src/server.mjs';
+import {issueTicket} from '../src/access.mjs';
+
+test('demo returns reserve only purchased units and never issue a refund',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'hari-returns-')), dbPath=join(dir,'store.sqlite');
+ const db=openDatabase(dbPath), app=createApp({dbPath});
+ await new Promise(resolve=>app.listen(0,'127.0.0.1',resolve));
+ t.after(async()=>{await new Promise(resolve=>app.close(resolve));db.close();await rm(dir,{recursive:true,force:true});});
+ const base='http://127.0.0.1:'+app.address().port;
+ const get=(path,cookie='')=>fetch(base+path,{headers:{cookie}});
+ const post=(path,fields,u={cookie:''})=>fetch(base+path,{method:'POST',redirect:'manual',headers:{origin:base,cookie:u.cookie},body:new URLSearchParams({...fields,csrf:u.csrf??''})});
+ const json=(path,data,key=randomUUID())=>fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':key},body:JSON.stringify(data)});
+ const user=async (name,role)=>{
+  const r=await post('/admin/login',{code:issueTicket(db,name,role)});
+  assert.equal(r.status,303);
+  const cookie=r.headers.get('set-cookie').split(';')[0];
+  const html=await (await get('/admin',cookie)).text();
+  return {cookie,csrf:html.match(/name="csrf" value="([^"]+)"/)[1]};
+ };
+ const owner=await user('test-owner','owner'), staff=await user('return-staff','staff');
+ const create=async ()=>{
+  const items=[{id:'pot',quantity:2}], key=randomUUID(),pin='000000';
+  assert.equal((await json('/api/demo-holds',{pin,items},key)).status,201);
+  const res=await json('/api/demo-orders',{pin,items},key);
+  assert.equal(res.status,201);
+  const o=await res.json();
+  return {...o,token:o.trackingPath.split('#')[1]};
+ };
+ const order=await create(),another=await create();
+ assert.equal((await post('/admin/orders/'+order.id,{state:'packing',version:1},staff)).status,303);
+ assert.equal((await post('/admin/orders/'+order.id,{state:'packed',version:2},staff)).status,303);
+ assert.equal((await post('/admin/orders/'+order.id,{state:'dispatched',version:3},staff)).status,303);
+ const report=async reason=>{
+  const r=await json('/api/demo-support/create',{token:order.token,sku:'pot',quantity:2,reason,message:'Synthetic concern',requestKey:randomUUID()});
+  assert.equal(r.status,201);
+  return (await r.json()).id;
+ };
+ const damaged=await report('damaged'),wrong=await report('wrong-item');
+ const proposal={action:'propose',version:2,quantity:2,note:'Private inspection note'};
+ const caseUpdate=(id,action,version,reply='')=>post('/admin/support/'+id,{action,version,reply},staff);
+ const adjust=(id,args,u=staff)=>post('/admin/returns/'+id,args,u);
+ assert.equal((await get('/admin/returns')).status,401);
+ assert.equal((await get('/admin/returns/'+damaged)).status,401);
+ assert.equal((await caseUpdate(damaged,'review',1)).status,303);
+ assert.equal((await caseUpdate(wrong,'review',1)).status,303);
+ assert.equal((await adjust(damaged,proposal)).status,422);
+ assert.equal((await post('/admin/orders/'+order.id,{state:'delivered',version:4},staff)).status,303);
+ // The live product price can change; previews must use the saved order line.
+ db.prepare("UPDATE products SET price_minor=9900 WHERE id='pot'").run();
+ assert.equal((await adjust(damaged,{...proposal,quantity:3})).status,422);
+ assert.equal((await adjust(damaged,proposal)).status,303);
+ assert.equal((await adjust(wrong,proposal)).status,422);
+ assert.equal((await caseUpdate(damaged,'resolve',3,'Still pending')).status,409);
+ assert.equal((await adjust(damaged,{action:'approve',version:3,note:'Not an owner'})).status,403);
+ assert.equal((await adjust(damaged,{action:'reject',version:3,note:'Insufficient details on this request.'},owner)).status,303);
+ assert.equal((await adjust(wrong,proposal)).status,303);
+ assert.equal((await adjust(wrong,{action:'approve',version:2,note:'Stale'},owner)).status,409);
+ assert.equal((await adjust(wrong,{action:'approve',version:3,note:'Demo return approved; no money paid.'},owner)).status,303);
+ assert.equal((await adjust(wrong,{action:'approve',version:4,note:'Already reviewed'},owner)).status,409);
+ assert.equal((await caseUpdate(wrong,'resolve',4,'Case closed.')).status,303);
+ const guest=await (await json('/api/demo-support',{token:order.token})).json();
+ const approved=guest.cases.find(c=>c.id===wrong).returnReview;
+ assert.deepEqual(approved,{status:'Demo return approved',quantity:2,previewMinor:49800,decision:'Demo return approved; no money paid.',executed:false});
+ assert.equal(guest.cases.find(c=>c.id===damaged).returnReview.previewMinor,null);
+ assert.equal((await (await json('/api/demo-support',{token:another.token})).json()).cases.length,0);
+ assert.doesNotMatch(JSON.stringify(guest),/Private inspection note|test-owner|return-staff/);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM stock_movements').get().n,0);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM demo_stock_consumptions').get().n,0);
+ assert.equal(db.prepare('SELECT shipping_minor FROM demo_order_delivery WHERE order_id=?').get(order.id).shipping_minor,4900);
+ assert.equal(db.prepare('SELECT subtotal_minor FROM orders WHERE id=?').get(order.id).subtotal_minor,49800);
+ assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+});

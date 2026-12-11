@@ -46,6 +46,15 @@ export async function loadSupport(token){
    const name=items.find(i=>i.sku===c.sku)?.name??'Order item';
    box.className='support-case';
    box.append(el('h3',name+' · '+c.reason),el('p',c.status+' · Quantity '+c.quantity),el('p',c.message));
+   if(c.returnReview){
+    const review=c.returnReview;
+    box.append(el('p',review.status+'. No refund has been issued.'));
+    if(review.previewMinor!==null){
+     const amount=new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(review.previewMinor/100);
+     box.append(el('p','Demo refund preview: '+amount+' for '+review.quantity+' item unit(s). Delivery is excluded.'));
+    }
+    if(review.decision)box.append(el('p','Return decision: '+review.decision));
+   }
    for(const reply of c.replies)box.append(el('p','Staff reply: '+reply.reply));
    return box;
   }));
