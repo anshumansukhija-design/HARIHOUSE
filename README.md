@@ -111,3 +111,17 @@ The preview is the proposed quantity times the order's saved item price.
 Delivery and taxes are not included in the preview. No physical return,
 stock change, payment reversal or refund is executed. Cases with a pending
 return decision cannot be closed until the owner decides.
+
+## Storefront draft editor
+
+The local admin **Storefront editor** controls the homepage heading and
+description, search metadata, an optional announcement strip and an optional
+banner. The default homepage starts with the catalogue; both promotions are
+off. The tree planner remains accessible below the catalogue. CTA destinations
+are restricted to existing storefront sections. Text is escaped; arbitrary
+HTML, scripts and external URLs are not accepted.
+
+Staff save drafts and see a protected, non-indexable preview with shopping
+disabled. Only the owner can publish or restore a previous published version
+to the draft. Restoring does not republish. Version checks prevent overwriting
+another edit and the activity log records each action.

@@ -1,3 +1,4 @@
+import {migrateStorefront,renderHome} from './storefront.mjs';
 import {migrateReturns} from './returns.mjs';
 import {guestSupport,migrateSupport,openSupportCase} from './support.mjs';
 import {createServer} from 'node:http';
@@ -15,7 +16,6 @@ import {guestTracking,migrateOrders,trackingPath} from './orders.mjs';
 import {deliveryLines,migrateDelivery,quoteDelivery} from './delivery.mjs';
 
 const assets = new Map([
-  ['/', ['index.html','text/html; charset=utf-8']],
   ['/shop.css', ['shop.css','text/css; charset=utf-8']],
   ['/html.mjs', ['html.mjs','text/javascript; charset=utf-8']],
   ['/shop.js', ['shop.js','text/javascript; charset=utf-8']],
@@ -83,6 +83,7 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
  migrateOrders(db);
  migrateSupport(db);
  migrateReturns(db);
+ migrateStorefront(db);
  return db;
 }
 
@@ -149,6 +150,7 @@ export function createApp({dbPath,now=Date.now}={}){
     return res.writeHead(product ? 200 : 404,{...headers,'Content-Type':'text/html; charset=utf-8'})
       .end(product ? productPage(product,siblings.all(product.listing_id),false,availableStock(db,product.id,now())) : missingProduct());
    }
+   if(req.method==='GET'&&path==='/')return res.writeHead(200,{...headers,'Content-Type':'text/html; charset=utf-8'}).end(renderHome(db));
    if(req.method==='GET'&&assets.has(path)){
     const [file,type]=assets.get(path);
     return res.writeHead(200,{...headers,...(path==='/track'?{'X-Robots-Tag':'noindex, nofollow'}:{}),'Content-Type':type}).end(readFileSync(new URL('../public/'+file,import.meta.url)));
