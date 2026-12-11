@@ -320,3 +320,10 @@ is represented as null. The download is not a full SQLite backup and has no
 restore/import action. It excludes orders, contact or identity records,
 sessions, tokens, provider settings, movement notes and stock history.
 Keep these catalogue files private and out of the public repository.
+
+On **Admin → Catalogue backup**, use **Check a backup file** to check a saved
+JSON backup. The browser checks its version, required record sections,
+duplicate IDs and references, and shows counts plus variant IDs found only
+in the file or only in the current catalogue. Nothing from the file is
+uploaded or restored. This review does not validate a full database restore
+or compare prices and descriptions with their current values.

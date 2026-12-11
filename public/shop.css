@@ -155,3 +155,10 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
 .launch-cards li { padding:1rem; border:1px solid var(--line); border-radius:.75rem; background:var(--paper); }
 .launch-cards p { margin-top:.4rem; }
 .launch-status { font-weight:750; }
+
+#backup-check { margin-top:1.5rem; padding:1rem; border:1px solid var(--line); border-radius:.65rem; }
+#backup-check label { margin-block:.75rem; }
+#backup-check [role="status"] { margin-top:.65rem; font-weight:700; }
+#backup-check dt { font-weight:700; }
+#backup-check dd { margin:0 0 .6rem; }
+#backup-check input[type="file"] { min-width:0; width:100%; }
