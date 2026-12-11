@@ -15,7 +15,7 @@ const open=async(dbPath)=>{
 const order=(base,items,key=randomUUID())=>fetch(base+'/api/demo-orders',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':key},body:JSON.stringify({items})});
 test('serves the storefront, assets, and seeded SQLite products',async(t)=>{
  const app=await open(':memory:');t.after(app.close);
- const html=await fetch(app.base);assert.equal(html.status,200);const page=await html.text();assert.match(page,/Garden essentials/);assert.match(page,/<title>Hari House/);assert.match(page,/Har ghar,<br>kai ped\./);
+ const html=await fetch(app.base);assert.equal(html.status,200);const page=await html.text();assert.match(page,/Garden essentials/);assert.match(page,/<title>Hari House/);assert.match(page,/Har ghar, kai ped\./);assert.doesNotMatch(page,/class="home-banner"/);assert.ok(page.indexOf("Garden essentials")<page.indexOf("Plan your trees"));
  assert.equal((await fetch(app.base+'/shop.js')).status,200);
  const data=await (await fetch(app.base+'/api/products')).json();
  assert.equal(data.length,8);assert.equal(data.find(p=>p.id==='basil').priceMinor,8900);

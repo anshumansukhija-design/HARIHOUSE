@@ -1,3 +1,4 @@
+import {changeStorefront,renderHome,storefrontPanel} from './storefront.mjs';
 import {returnDecision,returnPanel,returnsQueue} from './returns.mjs';
 import {supportDetail,supportQueue,updateSupport} from './support.mjs';
 import {advanceOrder,orderDetails,ordersPanel} from './orders.mjs';
@@ -102,6 +103,10 @@ export async function admin(db,req,res,path,headers){
         return redirect(path);
       }
       const action=parts.at(-1);
+      if(parts.length===1&&['storefront-save','storefront-publish','storefront-restore'].includes(action)){
+        changeStorefront(db,user,form,action);
+        return redirect('/admin/storefront');
+      }
       if(action==='delivery-test'&&parts.length===1){
         const items=[...form].filter(([k,v])=>k.startsWith('q-')&&v&&v!=='0').map(([k,v])=>({id:k.slice(2),quantity:Number(v)})).sort((a,b)=>a.id.localeCompare(b.id));
         if(!items.length||items.length>12||new Set(items.map(i=>i.id)).size!==items.length||items.some(i=>!Number.isInteger(i.quantity)||i.quantity<1||i.quantity>99))throw fail(422,'Choose up to 12 different SKUs and quantities from 1 to 99.');
@@ -115,6 +120,8 @@ export async function admin(db,req,res,path,headers){
       const id=save(db,user,parts.length===2?parts[0]:null,form,action);
       return redirect('/admin/listing/'+id);
     }
+    if(path==='/admin/storefront')return reply(200,screen('Storefront editor',storefrontPanel(db,user)));
+    if(path==='/admin/storefront/preview')return reply(200,renderHome(db,{preview:true}));
     if(path==='/admin/returns')return reply(200,screen('Demo return reviews',returnsQueue(db,req)));
     if(returnRoute)return reply(200,screen('Demo return review',returnPanel(db,user,returnRoute[1])));
     if(path==='/admin/support')return reply(200,screen('Demo order support',supportQueue(db,req)));
@@ -128,7 +135,7 @@ export async function admin(db,req,res,path,headers){
       const rows=db.prepare('SELECT * FROM listings ORDER BY rowid DESC').all();
       const history=db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 40').all();
       return reply(200,screen('Catalogue',`<p>Signed in as ${h(user.name)} · ${h(user.role)}</p>
-        <a href="/admin/orders">Demo orders</a> · <a href="/admin/support">Order support</a> · <a href="/admin/returns">Return reviews</a> · <a href="/admin/inventory">SKU inventory</a> · <a href="/admin/delivery">Demo delivery rules</a> · <a href="/admin/new">Create draft</a><ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.id)}</a> · ${h(listingState(r))}</li>`).join('')}</ul>
+        <a href="/admin/storefront">Storefront editor</a> · <a href="/admin/orders">Demo orders</a> · <a href="/admin/support">Order support</a> · <a href="/admin/returns">Return reviews</a> · <a href="/admin/inventory">SKU inventory</a> · <a href="/admin/delivery">Demo delivery rules</a> · <a href="/admin/new">Create draft</a><ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.id)}</a> · ${h(listingState(r))}</li>`).join('')}</ul>
         <h2>Recent activity</h2><ol>${history.map(r=>`<li>${h(r.at)} UTC · ${h(r.actor)} · ${h(r.action)} · ${h(r.target)}${r.sku?` / ${h(r.sku)}`:''} · v${r.version}</li>`).join('')}</ol>
         <form method="post" action="/admin/logout">${hidden('csrf',user.csrf)}<button>Sign out</button></form>`));
     }
