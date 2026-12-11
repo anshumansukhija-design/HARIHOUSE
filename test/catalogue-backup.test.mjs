@@ -32,7 +32,7 @@ test('authenticated owner download includes private and public catalogue snapsho
  assert.equal((await get(current)).status,401);
  assert.equal((await get(current,staff)).status,403);
  assert.deepEqual(Object.keys(await (await get(current,owner)).json()),['skus']);
- assert.match(await read(page,owner),/The file stays in your browser/);
+ assert.match(await read(page,owner),/Checking the file here keeps it in your browser/);
  assert.match(await read(page,owner),/not a full database backup/);
  assert.doesNotMatch(await read('/admin',staff),/href="\/admin\/catalogue-backup"/);
  assert.equal((await get(file,owner)).status,404);

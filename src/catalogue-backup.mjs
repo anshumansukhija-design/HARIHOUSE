@@ -20,12 +20,16 @@ export function backupPanel(user){
  <form method="post" action="/admin/catalogue-backup/download">
  <input type="hidden" name="csrf" value="${h(user.csrf)}">
  <button>Download catalogue backup</button></form>
- <section id="backup-check" hidden aria-labelledby="backup-check-title">
+ <section id="backup-check" data-rehearsal-csrf="${h(user.csrf)}" hidden aria-labelledby="backup-check-title">
  <h2 id="backup-check-title">Check a backup file</h2>
- <p>The file stays in your browser. The check compares variant IDs only, not changes to prices or descriptions. It does not import or overwrite anything.</p>
+ <p>Checking the file here keeps it in your browser. The check compares variant IDs only, not changes to prices or descriptions. It does not import or overwrite anything.</p>
  <label>Catalogue JSON file<input type="file" accept=".json,application/json"></label>
  <button type="button" disabled>Check backup file</button>
- <p role="status"></p><dl></dl></section>
+ <p role="status"></p><dl></dl>
+ <h3>Recovery rehearsal</h3>
+ <p>This separate action sends the checked file to your local Hari House server. It rebuilds a temporary copy in memory, then discards it. The store database is never replaced.</p>
+ <button type="button" data-rehearse disabled>Run recovery rehearsal</button>
+ <p id="backup-rehearsal-status" role="status"></p></section>
  <script type="module" src="/catalogue-backup-check.js"></script>`;
 }
 
