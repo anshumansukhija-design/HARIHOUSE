@@ -1,0 +1,78 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createApp,openDatabase} from '../src/server.mjs';
+import {issueTicket} from '../src/access.mjs';
+
+test('owner order report filters by IST dates and current stage; CSV omits private data',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'hari-report-')),dbPath=join(dir,'store.sqlite');
+ const db=openDatabase(dbPath), now=()=>Date.parse('2026-12-10T19:00:00Z');
+ const server=createApp({dbPath,now});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(async()=>{await new Promise(resolve=>server.close(resolve));db.close();await rm(dir,{recursive:true,force:true});});
+ const base='http://127.0.0.1:'+server.address().port;
+ const get=(path,cookie='')=>fetch(base+path,{headers:{cookie}});
+ const login=async(name,role)=>{
+   const r=await fetch(base+'/admin/login',{method:'POST',redirect:'manual',headers:{origin:base},
+     body:new URLSearchParams({code:issueTicket(db,name,role)})});
+   assert.equal(r.status,303);
+   return r.headers.get('set-cookie').split(';')[0];
+ };
+ const owner=await login('finance-owner','owner'), staff=await login('packing-helper','staff');
+ const report='/admin/reports/orders';
+ const range='?from=2026-12-11&to=2026-12-11';
+ const order=(prefix,time,value,shipping,state)=>{
+   const id=prefix+'-0000-0000-0000-000000000000';
+   db.prepare("INSERT INTO orders VALUES(?,?,'[]','INR',?,?)").run(id,'not-for-export-'+prefix,value,time);
+   if(shipping!==null)db.prepare("INSERT INTO demo_order_delivery VALUES(?,?,1,'000000')").run(id,shipping);
+   if(state)db.prepare('INSERT INTO order_progress VALUES(?,?,2)').run(id,state);
+   return id;
+ };
+ const first=order('aaaaaaaa','2026-12-10 18:30:00',24900,4900,'packed');
+ order('bbbbbbbb','2026-12-11 18:29:59',8900,null,null);
+ order('cccccccc','2026-12-10 18:29:59',12300,0,null);
+ order('dddddddd','2026-12-11 18:30:00',12300,0,null);
+ db.exec("INSERT INTO demo_coupons VALUES('SAVE-TEST',1,'Test','fixed',1000,0,NULL,NULL,NULL,'[]','[]',1)");
+ db.prepare("INSERT INTO demo_coupon_uses VALUES(?,'SAVE-TEST',1000,?)").run(first,now());
+
+ assert.match(await (await get('/admin',owner)).text(),/Order report/);
+ assert.doesNotMatch(await (await get('/admin',staff)).text(),/Order report/);
+ for(const path of [report,report+'/download'+range]){
+   assert.equal((await get(path)).status,401);
+   assert.equal((await get(path,staff)).status,403);
+ }
+ const page=await (await get(report+range,owner)).text();
+ assert.match(page,/<dt>Orders<\/dt><dd>2<\/dd>/);
+ assert.match(page,/<dt>Items before discounts<\/dt><dd>₹338.00<\/dd>/);
+ assert.match(page,/<dt>Discounts<\/dt><dd>₹10.00<\/dd>/);
+ assert.match(page,/<dt>Saved delivery charges<\/dt><dd>₹49.00<\/dd>/);
+ assert.match(page,/<dt>Order value with saved delivery quotes<\/dt><dd>₹288.00<\/dd>/);
+ assert.match(page,/1 order\(s\) without a saved delivery quote/);
+ assert.match(page,/Download orders CSV/);
+ assert.match(await (await get(report,owner)).text(),/name="to" required value="2026-12-11"/);
+ const file=await get(report+'/download'+range,owner);
+ assert.equal(file.status,200);
+ assert.equal(file.headers.get('content-type'),'text/csv; charset=utf-8');
+ assert.equal(file.headers.get('content-disposition'),'attachment; filename="hari-house-demo-orders-2026-12-11-to-2026-12-11.csv"');
+ assert.equal(file.headers.get('cache-control'),'no-store');
+ assert.equal(file.headers.get('x-robots-tag'),'noindex, nofollow');
+ const csv=await file.text();
+ assert.match(csv,/"DEMO-AAAAAAAA","2026-12-11 00:00:00","Packed",INR,249\.00,10\.00,49\.00,288\.00\r\n/);
+ assert.match(csv,/"DEMO-BBBBBBBB","2026-12-11 23:59:59","Placed",INR,89\.00,0\.00,,\r\n/);
+ assert.doesNotMatch(csv,/CCCCCCCC|DDDDDDDD|not-for-export|SAVE-TEST|000000/);
+ const filtered=await (await get(report+'/download'+range+'&state=packed',owner)).text();
+ assert.match(filtered,/AAAAAAAA/);
+ assert.doesNotMatch(filtered,/BBBBBBBB/);
+ assert.match(await (await get(report+range+'&state=delivered',owner)).text(),/No orders match these filters/);
+
+ for(const q of ['?from=2026-02-29&to=2026-03-01','?from=2026-12-12&to=2026-12-11',
+   '?from=2024-01-01&to=2026-12-11',range+'&state=paid']){
+   assert.equal((await get(report+q,owner)).status,422);
+   assert.equal((await get(report+'/download'+q,owner)).status,422);
+ }
+ db.exec("WITH RECURSIVE ids(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM ids WHERE x<5000) INSERT INTO orders SELECT printf('%08x-0000-0000-0000-000000000000',x), 'bulk-'||x,'[]','INR',100,'2026-12-11 12:00:00' FROM ids");
+ assert.match(await (await get(report+range,owner)).text(),/Narrow the date range or status to export/);
+ assert.equal((await get(report+'/download'+range,owner)).status,422);
+});
