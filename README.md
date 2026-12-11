@@ -280,3 +280,15 @@ search or category. Only light needs published on active product listings
 are available as filter options. Listings without a published requirement
 remain visible under **Any light**, and the light filter is hidden if no
 published listings specify one. Filtering never changes the cart.
+
+## Product search appearance and sitemap eligibility
+
+In an Admin listing, expand **Search settings** for a variant to set its
+search title and description, and preview the saved draft. Leave the title
+blank to use the product name. The owner publishes changes with the listing;
+unpublished edits do not change the public page or sitemap eligibility.
+
+The indexing checkbox keeps the product visible to shoppers but adds a
+noindex instruction and omits the URL from both public and downloadable
+sitemaps. Site-wide sitemap and crawl settings still apply. Search engines
+choose what to show and when to update it; the preview is illustrative.

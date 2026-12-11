@@ -136,3 +136,9 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
 .browse-controls[hidden] { display:none; }
 .browse-controls label { display:block; font-weight:700; font-size:.9rem; }
 .browse-controls select { min-height:44px; min-width:min(100%,11rem); max-width:100%; font:inherit; color:var(--ink); background:var(--paper); border:1px solid #a5b3a2; border-radius:.55rem; padding:.35rem .65rem; }
+
+.product-seo { padding:1rem; border:1px solid var(--line); border-radius:.75rem; }
+.product-seo summary { cursor:pointer; font-weight:700; min-height:32px; }
+.product-seo .seo-check { display:flex; align-items:center; gap:.65rem; }
+.seo-preview { padding:1rem; background:var(--paper); border:1px solid var(--line); border-radius:.6rem; }
+.seo-preview p { margin-top:.35rem; }

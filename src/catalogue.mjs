@@ -96,6 +96,15 @@ export function migrate(db,seedLegacyProducts) {
       listing_id TEXT PRIMARY KEY REFERENCES listings(id),
       draft TEXT NOT NULL CHECK(json_valid(draft)),
       published TEXT CHECK(published IS NULL OR json_valid(published))
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS product_search_settings(
+      sku TEXT PRIMARY KEY REFERENCES products(id),
+      draft_title TEXT NOT NULL,
+      draft_description TEXT NOT NULL,
+      draft_noindex INTEGER NOT NULL CHECK(draft_noindex IN (0,1)),
+      published_title TEXT,
+      published_description TEXT,
+      published_noindex INTEGER CHECK(published_noindex IN (0,1))
     ) STRICT;`);
   });
 }
@@ -144,6 +153,12 @@ export function careProfile(db,id,preview=false){
   return profile?JSON.parse(profile):null;
 }
 
+export function productSeo(db,sku,preview=false){
+  const r=db.prepare('SELECT * FROM product_search_settings WHERE sku=?').get(sku);
+  return preview?{title:r?.draft_title,description:r?.draft_description,noindex:r?.draft_noindex===1}:
+    {title:r?.published_title,description:r?.published_description,noindex:r?.published_noindex===1};
+}
+
 export function listingState(listing){
   if(listing.status==='draft')return listing.retired?'Retired · private':'Draft · private';
   if(listing.published_version!==null)return 'Public v'+listing.published_version+' · unpublished changes v'+listing.version;
@@ -152,7 +167,7 @@ export function listingState(listing){
 export function save(db,user,id,form,action) {
   return transaction(db,()=>{
     const listing=id && db.prepare('SELECT * FROM listings WHERE id=?').get(id);
-    if((id||action==='care-profile')&&!listing)throw fail(404,'Listing not found.');
+    if((id||['care-profile','product-seo'].includes(action))&&!listing)throw fail(404,'Listing not found.');
     if((action==='publish'||action==='unpublish')&&user.role!=='owner')throw fail(403,'Owner access required.');
     if(listing && String(listing.version)!==form.get('version'))throw fail(409,'Another edit was saved. Reopen this listing before trying again.');
     const version=listing?listing.version+1:1;
@@ -162,7 +177,24 @@ export function save(db,user,id,form,action) {
       if(active)validatePublication(db,listing);
       db.prepare('DELETE FROM published_variants WHERE listing_id=?').run(id);
       db.prepare('UPDATE listing_care_profiles SET published=CASE WHEN ? THEN draft ELSE NULL END WHERE listing_id=?').run(active?1:0,id);
+      db.prepare(`UPDATE product_search_settings SET
+        published_title=CASE WHEN ? THEN draft_title END,
+        published_description=CASE WHEN ? THEN draft_description END,
+        published_noindex=CASE WHEN ? THEN draft_noindex END
+        WHERE sku IN (SELECT id FROM products WHERE listing_id=?)`).run(active?1:0,active?1:0,active?1:0,id);
       db.prepare('UPDATE listings SET status=?, version=?, published_version=NULL, retired=? WHERE id=?').run(active?'active':'draft',version,active?0:1,id);
+    } else if(action==='product-seo'){
+      const sku=field(form.get('sku'),'SKU',40);
+      if(!db.prepare('SELECT 1 FROM products WHERE id=? AND listing_id=?').get(sku,id))throw fail(404,'Variant not found in this listing.');
+      const title=field(form.get('seo_title'),'search title',70,true);
+      const description=field(form.get('seo_description'),'search description',160,true);
+      const noindex=form.get('seo_noindex');
+      if(noindex!==null&&noindex!=='on')throw fail(422,'Choose a valid search indexing setting.');
+      freezeListing(db,listing);
+      db.prepare(`INSERT INTO product_search_settings(sku,draft_title,draft_description,draft_noindex) VALUES(?,?,?,?)
+        ON CONFLICT(sku) DO UPDATE SET draft_title=excluded.draft_title,
+        draft_description=excluded.draft_description,draft_noindex=excluded.draft_noindex`).run(sku,title,description,noindex==='on'?1:0);
+      db.prepare('UPDATE listings SET version=? WHERE id=?').run(version,id);
     } else if(action==='care-profile'){
       const light=form.get('light')??'';
       if(!Object.hasOwn(lightOptions,light))throw fail(422,'Choose a listed light requirement.');
@@ -206,7 +238,7 @@ export function save(db,user,id,form,action) {
           .run(sku,name,types[type],price,details,id,weight,shipping);
       }
     }
-    audit(db,user.name,action,id,version,['create','edit','variant'].includes(action)?form.get('sku'):null);
+    audit(db,user.name,action,id,version,['create','edit','variant','product-seo'].includes(action)?form.get('sku'):null);
     return id;
   });
 }

@@ -65,7 +65,8 @@ function mod(value){
 function canonicalRows(db,s){
  const home=db.prepare('SELECT h.at FROM storefront_content c JOIN storefront_history h ON h.version=c.published_version WHERE c.id=1').get();
  const rows=[{path:'/',date:mod(home?.at)}];
- if(s.products)for(const p of db.prepare('SELECT id FROM public_variants ORDER BY id LIMIT 50001').all()){
+ if(s.products)for(const p of db.prepare(`SELECT v.id FROM public_variants v LEFT JOIN product_search_settings s ON s.sku=v.id
+   WHERE coalesce(s.published_noindex,0)=0 ORDER BY v.id LIMIT 50001`).all()){
   if(/^[a-z][a-z0-9-]{0,39}$/.test(p.id))rows.push({path:'/products/'+encodeURIComponent(p.id),date:null});
  }
  if(s.guides){
@@ -162,7 +163,7 @@ export function sitemapPanel(db,user,origin){
  <h2>Download XML</h2>
  <p>${origin?'The Admin download does not enable public indexing.':'Test files use harihouse.example and are not for submission.'}</p>
  ${ready?'<p><a class="pill" href="/admin/sitemap/download">Download sitemap XML</a></p>':'<p>No current file. Generate it first.</p>'}
- <p>The homepage is included when enabled. Private and transactional routes are always excluded.</p>
+ <p>The homepage is included when enabled. Private, transactional, and product pages marked noindex are excluded.</p>
  <h2>Read-only inclusion preview</h2><p>${rows.length} eligible URLs. Showing up to 50. This preview does not enable indexing.</p>
  <ol>${rows.slice(0,50).map(r=>`<li>${h(r.path)}</li>`).join('')}</ol>
  ${s.enabled&&origin?'<p><a href="/sitemap.xml">Open sitemap XML</a> · <a href="/robots.txt">Open robots.txt</a></p>':''}`;
