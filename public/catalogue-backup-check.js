@@ -24,6 +24,7 @@ button.addEventListener('click',async()=>{
  if(!file)return;
  const mine=++attempt;
  button.disabled=true;
+ clearRehearsal();
  output.replaceChildren();
  status.textContent='Checking this file in your browser…';
  try{
@@ -32,6 +33,7 @@ button.addEventListener('click',async()=>{
   try{raw=await file.text()}catch{throw Error('Could not read the file. Choose it again and retry.')}
   if(mine!==attempt)return;
   const summary=checkCatalogueBackup(raw);
+  checkedFile=file;
   status.textContent='Backup structure passed. Nothing has been restored.';
   for(const [label,value] of [
    ['Backup time (UTC)',summary.generatedAt],['Listings',summary.listingCount],['Working variants',summary.variantCount],
@@ -54,6 +56,54 @@ button.addEventListener('click',async()=>{
  }catch(error){
   if(mine===attempt)status.textContent=error.message;
  }finally{
-  if(mine===attempt)button.disabled=false;
+  if(mine===attempt){button.disabled=false;rehearse.disabled=checkedFile!==file;}
+ }
+});
+
+const rehearse=box.querySelector('[data-rehearse]');
+const rehearsalStatus=box.querySelector('#backup-rehearsal-status');
+let checkedFile=null,busy=false;
+
+function clearRehearsal(){
+ checkedFile=null;
+ rehearse.disabled=true;
+ rehearsalStatus.textContent='';
+}
+picker.addEventListener('change',clearRehearsal);
+
+rehearse.addEventListener('click',async()=>{
+ const file=checkedFile;
+ if(busy||!file||picker.files[0]!==file)return;
+ const mine=attempt;
+ busy=true;
+ rehearse.disabled=true;
+ picker.disabled=true;
+ button.disabled=true;
+ rehearsalStatus.textContent='Rebuilding the catalogue in temporary memory…';
+ try{
+  const response=await fetch('/admin/catalogue-backup/rehearse',{
+   method:'POST',headers:{'Content-Type':'application/json','X-Hari-CSRF':box.dataset.rehearsalCsrf},
+   body:file,signal:AbortSignal.timeout(15000)
+  });
+  const type=response.headers.get('content-type')??'';
+  if(!type.startsWith('application/json')){
+   if(response.status===401)throw Error('Your session expired. Sign in and choose the file again.');
+   throw Error('The rehearsal did not complete. Reopen Admin and try again.');
+  }
+  const data=await response.json();
+  if(!response.ok)throw Error(data.error??'The rehearsal did not complete.');
+  if(!data.report||data.report.storeChanged!==false)throw Error('Could not verify the rehearsal result.');
+  if(mine===attempt)rehearsalStatus.textContent='Recovery rehearsal passed. Rebuilt '+data.report.workingVariants+
+   ' working and '+data.report.publishedVariants+' published variants. The store was not changed.';
+ }catch(error){
+  if(mine===attempt)rehearsalStatus.textContent=error.name==='TimeoutError'?
+   'The rehearsal timed out. No backup was restored.':error.message;
+ }finally{
+  busy=false;
+  picker.disabled=false;
+  if(mine===attempt){
+   button.disabled=false;
+   rehearse.disabled=false;
+  }
  }
 });

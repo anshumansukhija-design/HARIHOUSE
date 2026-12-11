@@ -1,3 +1,4 @@
+import {adminRehearsal} from './admin-rehearsal.mjs';
 import {backupPanel,currentCatalogueSkus,exportCatalogue} from './catalogue-backup.mjs';
 import {launchPanel} from './launch.mjs';
 import {changeHelp,helpPage,helpPanel} from './help.mjs';
@@ -85,9 +86,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       return redirect('/admin');
     }
     const cookie=/(?:^|;\s*)__Host-hari=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie??'');
-    const form=post ? await readForm(req) : null;
     const user=cookie&&db.prepare('SELECT o.*,s.csrf FROM sessions s JOIN operators o ON o.name=s.actor WHERE s.hash=? AND s.expires>?').get(digest(cookie[1]),Date.now());
     if(!user) return reply(401,screen('Sign-in required','<a href="/admin/login">Sign in locally</a>'));
+    if(path==='/admin/catalogue-backup/rehearse')return await adminRehearsal(req,res,headers,user);
+    const form=post ? await readForm(req) : null;
     const parts=path.split('/').slice(2);
     const orderRoute=/^\/admin\/orders\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(\/(?:packing-slip|summary))?$/.exec(path);
     const caseRoute=/^\/admin\/support\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(path);

@@ -341,3 +341,10 @@ It does not start a server, create a persistent database, or use the store's
 database path, even if a path is set in the environment. It cannot restore
 orders, accounts, stock history or settings excluded from catalogue exports.
 Admin still has no restore/import button.
+
+From **Admin → Catalogue backup**, choose and check a JSON backup, then click
+**Run recovery rehearsal** to do the same in-memory rebuild without the
+terminal. The check alone reads the file in the browser. The separate
+rehearsal button sends it to the local app for temporary processing. The app
+does not save it, overwrite the store, or display the contents. Only the
+owner can run the rehearsal. There is still no Admin restore or import.
