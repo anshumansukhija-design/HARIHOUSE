@@ -162,3 +162,8 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
 #backup-check dt { font-weight:700; }
 #backup-check dd { margin:0 0 .6rem; }
 #backup-check input[type="file"] { min-width:0; width:100%; }
+
+.admin #draft-csv-file-label[hidden] { display:none; }
+.admin #draft-csv-file { min-width:0; width:100%; }
+.admin #draft-csv-text { width:100%; }
+.admin .bulk-confirm-csv[hidden] { display:none; }

@@ -365,3 +365,12 @@ Search inventory by SKU or published product name in either view. **Needs
 restock → Download restock CSV** is owner-only and downloads the matching
 published products, recorded on-hand units and thresholds. The CSV does not
 include stock movement notes, staff details or purchase orders.
+
+## Create private drafts from a CSV
+
+Use **Admin → Bulk draft products** to choose or paste a CSV (up to 25 rows
+and 4 KB), preview it, then create the drafts. Each row creates a new
+listing and one SKU. Existing IDs, duplicate rows and invalid fields reject
+the batch before anything is saved. Use the example headings in Admin;
+prices are in paise and optional weights are in grams. The entire batch is
+saved together as private drafts. Publication is a separate owner action.
