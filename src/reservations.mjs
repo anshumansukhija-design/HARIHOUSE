@@ -66,7 +66,8 @@ function quote(h){
   return {subtotalMinor:h.subtotal_minor,currency:'INR',expiresAt:h.expires_ms,demo:true};
 }
 
-export function holdBasket(db,key,cart,linesForCart,now){
+export function holdBasket(db,key,cart,linesForCart,now,deliveryForCart){
+  const withDelivery=(hold,delivery)=>delivery?{...quote(hold),shippingMinor:delivery.shippingMinor,totalMinor:delivery.totalMinor,pin:delivery.pin}:quote(hold);
   return transaction(db,()=>{
     expireReservations(db,now);
     if(db.prepare('SELECT 1 FROM orders WHERE request_key=?').get(key))throw fail(409,'That retry key already has a saved demo order.');
@@ -74,9 +75,14 @@ export function holdBasket(db,key,cart,linesForCart,now){
     if(existing){
       sameCart(existing,cart);
       if(existing.status!=='held')throw fail(410,'This review is no longer active. Start a new review.');
-      return {status:200,value:quote(existing)};
+      const saved=db.prepare('SELECT quote_json FROM demo_hold_delivery WHERE request_key=?').get(key);
+      const delivery=saved?JSON.parse(saved.quote_json):null;
+      if(deliveryForCart&&(!delivery||delivery.pin!==deliveryForCart.pin))throw fail(409,'That retry key belongs to a different delivery review.');
+      return {status:200,value:withDelivery(existing,delivery)};
     }
     const lines=linesForCart();
+    const delivery=deliveryForCart?.quote();
+    if(delivery&&!delivery.allEligible)throw fail(409,'Some items cannot ship to this test PIN. Check delivery and edit the basket before confirming.');
     for(const l of lines){
       const available=availableStock(db,l.id,now);
       if(available!==null&&available<l.quantity)throw fail(409,'Not enough sample stock for '+l.name+'. Adjust your cart and try again.');
@@ -86,7 +92,8 @@ export function holdBasket(db,key,cart,linesForCart,now){
     db.prepare("INSERT INTO demo_holds VALUES(?,?,?,?,?,'held')").run(key,cart,JSON.stringify(lines),subtotalMinor,expiresAt);
     const add=db.prepare('INSERT INTO demo_hold_lines VALUES(?,?,?)');
     for(const l of lines)add.run(key,l.id,l.quantity);
-    return {status:201,value:{subtotalMinor,currency:'INR',expiresAt,demo:true}};
+    if(delivery)db.prepare('INSERT INTO demo_hold_delivery VALUES(?,?)').run(key,JSON.stringify(delivery));
+    return {status:201,value:withDelivery({subtotal_minor:subtotalMinor,expires_ms:expiresAt},delivery)};
   });
 }
 

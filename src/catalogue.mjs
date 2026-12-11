@@ -59,7 +59,7 @@ export function migrate(db,seedLegacyProducts) {
         SELECT p.id,p.listing_id,p.name,p.category,p.details,p.price_minor,p.art,p.tone,p.ink,l.care,p.rowid AS position
         FROM products p JOIN listings l ON l.id=p.listing_id
         WHERE l.status='active' AND l.published_version IS NULL
-        UNION ALL SELECT * FROM published_variants;
+        UNION ALL SELECT id,listing_id,name,category,details,price_minor,art,tone,ink,care,position FROM published_variants;
       PRAGMA user_version=2;
     `);
   });
@@ -79,6 +79,18 @@ export function migrate(db,seedLegacyProducts) {
       ) STRICT;
       PRAGMA user_version=3;
     `);
+  });
+  transaction(db,()=>{
+    const cols=db.prepare('PRAGMA table_info(published_variants)').all();
+    if(!cols.some(c=>c.name==='shipping')){
+      db.exec(`ALTER TABLE published_variants ADD COLUMN shipping TEXT;
+        DROP VIEW public_variants;
+        CREATE VIEW public_variants AS
+          SELECT p.id,p.listing_id,p.name,p.category,p.details,p.price_minor,p.art,p.tone,p.ink,l.care,p.rowid AS position
+          FROM products p JOIN listings l ON l.id=p.listing_id WHERE l.status='active' AND l.published_version IS NULL
+          UNION ALL SELECT id,listing_id,name,category,details,price_minor,art,tone,ink,care,position FROM published_variants;`);
+    }
+    if(!cols.some(c=>c.name==='parcel_g'))db.exec('ALTER TABLE published_variants ADD COLUMN parcel_g INTEGER');
   });
 }
 
@@ -131,7 +143,8 @@ export function save(db,user,id,form,action) {
     } else {
       if(listing?.status==='active' && listing.published_version===null){
         // Freeze the whole public listing before touching any shared or variant fields.
-        db.prepare('INSERT INTO published_variants SELECT * FROM public_variants WHERE listing_id=?').run(id);
+        db.prepare(`INSERT INTO published_variants(id,listing_id,name,category,details,price_minor,art,tone,ink,care,position,shipping,parcel_g)
+          SELECT v.*,p.shipping,p.parcel_g FROM public_variants v JOIN products p ON p.id=v.id WHERE v.listing_id=?`).run(id);
         db.prepare('UPDATE listings SET published_version=version WHERE id=?').run(id);
       }
       const sku=field(form.get('sku'),'SKU',40);

@@ -9,6 +9,7 @@ import {admin} from './admin.mjs';
 import {migrate} from './catalogue.mjs';
 import {availableStock,expireReservations,holdBasket,migrateReservations,releaseBasket,validateAndConsume} from './reservations.mjs';
 import seed from './seed.mjs';
+import {deliveryLines,migrateDelivery,quoteDelivery} from './delivery.mjs';
 
 const assets = new Map([
   ['/', ['index.html','text/html; charset=utf-8']],
@@ -72,6 +73,7 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
    for(const p of seed)insertSeed.run(p.id,p.name,p.category,p.price*100,p.details,p.art,p.tone,p.ink);
  });
  migrateReservations(db);
+ migrateDelivery(db);
  return db;
 }
 
@@ -88,26 +90,42 @@ export function createApp({dbPath,now=Date.now}={}){
    if(!product)throw problem(404,'One of the products is no longer available.');
    return {...item,name:product.name,unitMinor:product.price_minor};
  });
- const createOrder=(items,key)=>{
+ const orderDelivery=id=>{
+   const d=db.prepare('SELECT shipping_minor AS shippingMinor,synthetic_pin AS pin FROM demo_order_delivery WHERE order_id=?').get(id);
+   return d??{};
+ };
+ const withShipping=(shipping,subtotalMinor)=>shipping.pin?{pin:shipping.pin,shippingMinor:shipping.shippingMinor,totalMinor:subtotalMinor+shipping.shippingMinor}:{};
+ const createOrder=(items,key,pin)=>{
    const cart=JSON.stringify(items);
    db.exec('BEGIN IMMEDIATE');
    try{
     const previous=findOrder.get(key);
     if(previous){
       if(previous.cart_json!==cart)throw problem(409,'That retry key belongs to a different cart.');
+      const saved=orderDelivery(previous.id);
+      if(pin!==saved.pin)throw problem(409,'That retry key belongs to a different delivery review.');
       db.exec('COMMIT');
-      return {status:200,id:previous.id,currency:previous.currency,subtotalMinor:previous.subtotal_minor};
+      return {status:200,id:previous.id,currency:previous.currency,subtotalMinor:previous.subtotal_minor,...withShipping(saved,previous.subtotal_minor)};
     }
     const lines=catalogueLines(items);
     const checkedAt=now();
     expireReservations(db,checkedAt);
     const subtotalMinor=lines.reduce((sum,item)=>sum+item.quantity*item.unitMinor,0);
+    const savedQuote=db.prepare('SELECT quote_json FROM demo_hold_delivery WHERE request_key=?').get(key);
+    let delivery;
+    if(savedQuote||pin!==undefined){
+      if(!savedQuote)throw problem(409,'Review the basket and delivery fee before confirming.');
+      delivery=quoteDelivery(db,pin,deliveryLines(db,items));
+      if(!delivery.allEligible||savedQuote.quote_json!==JSON.stringify(delivery))
+        throw problem(409,'Delivery or price changed. Review your cart again.');
+    }
     const id=randomUUID();
     addOrder.run(id,key,cart,'INR',subtotalMinor);
     validateAndConsume(db,key,cart,lines,checkedAt,id);
     for(const line of lines)addLine.run(id,line.id,line.name,line.quantity,line.unitMinor);
+    if(delivery)db.prepare('INSERT INTO demo_order_delivery VALUES(?,?,?,?)').run(id,delivery.shippingMinor,delivery.rulesVersion,delivery.pin);
     db.exec('COMMIT');
-    return {status:201,id,currency:'INR',subtotalMinor};
+    return {status:201,id,currency:'INR',subtotalMinor,...withShipping(delivery??{},subtotalMinor)};
    }catch(error){db.exec('ROLLBACK');throw error;}
  };
  const server=createServer(async(req,res)=>{
@@ -127,6 +145,11 @@ export function createApp({dbPath,now=Date.now}={}){
    if(path==='/api/products'&&req.method==='GET'){
     return json(res,200,products.all().map(({price_minor,...p})=>({...p,price:price_minor/100,priceMinor:price_minor,currency:'INR'})));
    }
+   if(path==='/api/demo-delivery'&&req.method==='POST'){
+    if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open the development store to check delivery.');
+    const draft=await body(req);
+    return json(res,200,quoteDelivery(db,draft.pin,deliveryLines(db,normalize(draft))));
+   }
    if(path==='/api/demo-holds'&&(req.method==='POST'||req.method==='DELETE')){
     if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open the development store to review a demo basket.');
     const key=req.headers['idempotency-key'];
@@ -135,18 +158,21 @@ export function createApp({dbPath,now=Date.now}={}){
      releaseBasket(db,key.toLowerCase(),now());
      return res.writeHead(204,headers).end();
     }
-    const items=normalize(await body(req));
-    const result=holdBasket(db,key.toLowerCase(),JSON.stringify(items),()=>catalogueLines(items),now());
+    const draft=await body(req);
+    const items=normalize(draft);
+    const delivery=draft.pin===undefined?undefined:{pin:draft.pin,quote:()=>quoteDelivery(db,draft.pin,deliveryLines(db,items))};
+    const result=holdBasket(db,key.toLowerCase(),JSON.stringify(items),()=>catalogueLines(items),now(),delivery);
     return json(res,result.status,result.value);
    }
    if(path==='/api/demo-orders'&&req.method==='POST'){
     if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open the development store to place a demo order.');
     const key=req.headers['idempotency-key'];
     if(!keyPattern.test(key||''))throw problem(400,'Missing or invalid retry key.');
-    const {status,...order}=createOrder(normalize(await body(req)),key.toLowerCase());
+    const draft=await body(req);
+    const {status,...order}=createOrder(normalize(draft),key.toLowerCase(),draft.pin);
     return json(res,status,{...order,demo:true});
    }
-   if(path==='/api/products'||path==='/api/demo-orders'||path==='/api/demo-holds'){
+   if(path==='/api/products'||path==='/api/demo-orders'||path==='/api/demo-holds'||path==='/api/demo-delivery'){
     res.setHeader('Allow',path==='/api/products'?'GET':path==='/api/demo-holds'?'POST, DELETE':'POST');
     return json(res,405,{error:'Method not allowed.'});
    }

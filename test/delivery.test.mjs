@@ -1,0 +1,91 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {createApp,openDatabase} from '../src/server.mjs';
+import {issueTicket} from '../src/access.mjs';
+
+test('draft and published PIN rules, mixed basket, and checkout terms',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'hari-delivery-'));
+ const path=join(dir,'store.sqlite'); const db=openDatabase(path);
+ const server=createApp({dbPath:path});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(async()=>{await new Promise(resolve=>server.close(resolve));db.close();await rm(dir,{recursive:true,force:true});});
+ const base='http://127.0.0.1:'+server.address().port;
+ const post=(path,form,cookie='')=>fetch(base+path,{method:'POST',redirect:'manual',
+  headers:{origin:base,cookie},body:form instanceof URLSearchParams?form:new URLSearchParams(form)});
+ async function login(name,role){
+  const r=await post('/admin/login',{code:issueTicket(db,name,role)});
+  assert.equal(r.status,303);
+  const cookie=r.headers.get('set-cookie').split(';')[0];
+  const page=await (await fetch(base+'/admin',{headers:{cookie}})).text();
+  return {cookie,csrf:page.match(/name="csrf" value="([^"]+)"/)[1]};
+ }
+ const owner=await login('owner-demo','owner');
+ const staff=await login('staff-demo','staff');
+ const set=(kind,fields,u=owner)=>{
+  const body=new URLSearchParams({csrf:u.csrf,...fields});
+  if(kind==='save'){body.append('class','standard');body.append('class','fragile');}
+  return post('/admin/delivery-'+kind,body,u.cookie);
+ };
+ const cart=(extra=[])=>[{id:'pot',quantity:1},{id:'basil',quantity:1},...extra];
+ const req=(endpoint,items,pin='000000',key=randomUUID())=>fetch(base+endpoint,{method:'POST',
+  headers:{'Content-Type':'application/json','Idempotency-Key':key},body:JSON.stringify({pin,items})});
+ assert.equal((await fetch(base+'/admin/delivery')).status,401);
+ const fields={version:'1',prefix:'000000',label:'Sample locality',fee:'5900',max:''};
+ assert.equal((await set('save',fields,staff)).status,403);
+ assert.equal((await set('save',{...fields,prefix:'110001'})).status,422);
+ assert.equal((await set('save',fields)).status,303);
+ assert.equal((await set('save',fields)).status,409);
+ const draft=await set('test',{version:'2',pin:'000000','q-pot':1,'q-basil':1},staff);
+ assert.equal(draft.status,200);
+ assert.match(await draft.text(),/₹397\.00/);
+ const pub=await (await req('/api/demo-delivery',cart())).json();
+ assert.deepEqual([pub.subtotalMinor,pub.shippingMinor,pub.totalMinor],[33800,4900,38700]);
+ assert.equal((await req('/api/demo-delivery',cart(),'110001')).status,422);
+ const nozone=await (await req('/api/demo-delivery',cart(),'099999')).json();
+ assert.equal(nozone.allEligible,false);
+ const tree={sku:'tree-demo',name:'Demo tree',type:'sapling',pack:'1 plant',price:'10000',weight:'200',shipping:'live-plant'};
+ const submitted=await post('/admin/create',{...tree,csrf:staff.csrf},staff.cookie);
+ assert.equal(submitted.status,303);
+ assert.equal((await post('/admin/tree-demo/publish',{version:1,csrf:owner.csrf},owner.cookie)).status,303);
+ const orderKey=randomUUID();
+ const hold=()=>req('/api/demo-holds',cart(),'000000',orderKey);
+ const confirm=(pin='000000')=>req('/api/demo-orders',cart(),pin,orderKey);
+ const mixed=cart([{id:'tree-demo',quantity:1}]);
+ const mq=await (await req('/api/demo-delivery',mixed)).json();
+ assert.equal(mq.allEligible,false);
+ assert.equal(mq.lines.find(l=>l.id==='tree-demo').eligible,false);
+ assert.equal(mq.totalMinor,38700);
+ assert.equal((await req('/api/demo-holds',mixed)).status,409);
+ assert.equal((await confirm()).status,409);
+ assert.equal((await hold()).status,201);
+ assert.equal((await set('publish',{version:'2'},staff)).status,403);
+ assert.equal((await set('publish',{version:'2'})).status,303);
+ assert.equal((await confirm()).status,409);
+ const k=randomUUID();
+ const a=await req('/api/demo-holds',cart(),'000000',k);
+ assert.equal((await a.json()).totalMinor,39700);
+ const changed=await req('/api/demo-orders',cart(),'099999',k);
+ assert.equal(changed.status,409);
+ const complete=await req('/api/demo-orders',cart(),'000000',k);
+ assert.equal(complete.status,201);
+ const receipt=await complete.json();
+ assert.equal(receipt.shippingMinor,5900);
+ assert.equal((await set('save',{...fields,version:'3',prefix:'00',fee:'2000'})).status,303);
+ assert.equal((await set('publish',{version:'4'})).status,303);
+ const retry=await req('/api/demo-orders',cart(),'000000',k);
+ assert.equal(retry.status,200);
+ assert.deepEqual(await retry.json(),receipt);
+ const fallback=await (await req('/api/demo-delivery',cart(),'000001')).json();
+ assert.equal(fallback.shippingMinor,2000);
+ assert.equal((await (await req('/api/demo-delivery',cart())).json()).shippingMinor,5900);
+ const stage=await post('/admin/tree-demo/edit',{...tree,version:2,shipping:'standard',csrf:staff.csrf},staff.cookie);
+ assert.equal(stage.status,303);
+ assert.equal((await (await req('/api/demo-delivery',mixed)).json()).allEligible,false);
+ assert.equal((await post('/admin/tree-demo/publish',{version:3,csrf:owner.csrf},owner.cookie)).status,303);
+ assert.equal((await (await req('/api/demo-delivery',mixed)).json()).allEligible,true);
+ assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+});

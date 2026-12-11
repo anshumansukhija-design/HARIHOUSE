@@ -1,3 +1,4 @@
+import {deliveryPanel,deliveryLines,quoteDelivery,updateDelivery} from './delivery.mjs';
 import {recordMovement,inventoryOverview,stockDetail} from './inventory.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 import {digest,token,transaction,fail,save,listingState,types,shippingClasses,audit} from './catalogue.mjs';
@@ -83,17 +84,27 @@ export async function admin(db,req,res,path,headers){
         return redirect(path);
       }
       const action=parts.at(-1);
+      if(action==='delivery-test'&&parts.length===1){
+        const items=[...form].filter(([k,v])=>k.startsWith('q-')&&v&&v!=='0').map(([k,v])=>({id:k.slice(2),quantity:Number(v)})).sort((a,b)=>a.id.localeCompare(b.id));
+        if(!items.length||items.length>12||new Set(items.map(i=>i.id)).size!==items.length||items.some(i=>!Number.isInteger(i.quantity)||i.quantity<1||i.quantity>99))throw fail(422,'Choose up to 12 different SKUs and quantities from 1 to 99.');
+        return reply(200,screen('Demo delivery',deliveryPanel(db,user,quoteDelivery(db,form.get('pin'),deliveryLines(db,items),{draft:true}))));
+      }
+      if(parts.length===1&&['delivery-save','delivery-delete','delivery-publish'].includes(action)){
+        updateDelivery(db,user,form,action);
+        return redirect('/admin/delivery');
+      }
       if(!(path==='/admin/create'||(parts.length===2&&/^[a-z][a-z0-9-]{0,39}$/.test(parts[0])&&['edit','variant','publish','unpublish'].includes(action))))throw fail(404,'Action not found.');
       const id=save(db,user,parts.length===2?parts[0]:null,form,action);
       return redirect('/admin/listing/'+id);
     }
+    if(path==='/admin/delivery')return reply(200,screen('Demo delivery',deliveryPanel(db,user)));
     if(path==='/admin/inventory')return reply(200,screen('SKU inventory',inventoryOverview(db)));
     if(parts.length===2&&parts[0]==='inventory')return reply(200,screen('Stock for '+parts[1],stockDetail(db,user,parts[1])));
     if(path==='/admin'){
       const rows=db.prepare('SELECT * FROM listings ORDER BY rowid DESC').all();
       const history=db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 40').all();
       return reply(200,screen('Catalogue',`<p>Signed in as ${h(user.name)} · ${h(user.role)}</p>
-        <a href="/admin/inventory">SKU inventory</a> · <a href="/admin/new">Create draft</a><ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.id)}</a> · ${h(listingState(r))}</li>`).join('')}</ul>
+        <a href="/admin/inventory">SKU inventory</a> · <a href="/admin/delivery">Demo delivery rules</a> · <a href="/admin/new">Create draft</a><ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.id)}</a> · ${h(listingState(r))}</li>`).join('')}</ul>
         <h2>Recent activity</h2><ol>${history.map(r=>`<li>${h(r.at)} UTC · ${h(r.actor)} · ${h(r.action)} · ${h(r.target)}${r.sku?` / ${h(r.sku)}`:''} · v${r.version}</li>`).join('')}</ol>
         <form method="post" action="/admin/logout">${hidden('csrf',user.csrf)}<button>Sign out</button></form>`));
     }
