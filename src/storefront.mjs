@@ -81,7 +81,7 @@ export function changeStorefront(db,user,form,action){
  });
 }
 
-export function renderHome(db,{preview=false}={}){
+export function renderHome(db,{preview=false,accountLink=false}={}){
  const state=storefrontState(db),v=preview?state.draft:state.published;
  const notices=(preview?'<aside class="notice" aria-label="Preview mode">PRIVATE DRAFT PREVIEW · <a href="/admin/storefront">Back to editor</a></aside>':'')+
   (v.announcementEnabled?`<aside class="home-announcement"><a href="${h(v.announcementLink)}">${h(v.announcement)}</a></aside>`:'');
@@ -89,7 +89,7 @@ export function renderHome(db,{preview=false}={}){
   <h2>${h(v.bannerTitle)}</h2><p>${h(v.bannerCopy)}</p><a class="pill" href="${h(v.bannerLink)}">${h(v.bannerLabel)}</a></section>`:'';
  const tags={TITLE:h(v.title),DESCRIPTION:h(v.description),SHOP_HEADING:h(v.shopHeading),SHOP_INTRO:h(v.shopIntro),
   BODY_MARK:preview?'data-home-preview':'',CART_MARK:preview?'hidden':'',ROBOTS:preview?'<meta name="robots" content="noindex, nofollow">':'',
-  NOTICES:notices,BANNER:banner};
+  NOTICES:notices,BANNER:banner,ACCOUNT_LINK:accountLink?'<a href="/account">Demo account</a>':''};
  return template.replace(/%%([A-Z_]+)%%/g,(raw,key)=>Object.hasOwn(tags,key)?tags[key]:raw);
 }
 

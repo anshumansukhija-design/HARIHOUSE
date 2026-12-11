@@ -131,7 +131,7 @@ export function adminSitemapDownload(db,origin){
 export function robotsText(db,origin){
  const s=settings(db);
  if(!origin||!s.enabled)return 'User-agent: *\nDisallow: /\n';
- return 'User-agent: *\nDisallow: /admin\nDisallow: /track\nDisallow: /api/\nSitemap: '+origin+'/sitemap.xml\n';
+ return 'User-agent: *\nDisallow: /admin\nDisallow: /track\nDisallow: /account\nDisallow: /api/\nSitemap: '+origin+'/sitemap.xml\n';
 }
 
 export function saveSitemapSettings(db,user,form,origin){

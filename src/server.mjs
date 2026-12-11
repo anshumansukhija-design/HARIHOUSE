@@ -1,3 +1,4 @@
+import {customerDemo,customerDemoAllowed,migrateCustomerDemo} from './customer-demo.mjs';
 import {integrationPresence,migrateIntegrations} from './integrations.mjs';
 import {migrateMessages} from './messages.mjs';
 import {smtpPort} from './smtp-sample.mjs';
@@ -95,10 +96,11 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
  migrateSitemap(db);
  migrateMessages(db);
  migrateIntegrations(db);
+ migrateCustomerDemo(db);
  return db;
 }
 
-export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_ORIGIN,smtpTestPort=process.env.HARI_SMTP_TEST_PORT,integrationEnv=process.env}={}){
+export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_ORIGIN,smtpTestPort=process.env.HARI_SMTP_TEST_PORT,integrationEnv=process.env,customerOtpEnabled=process.env.HARI_DEMO_CUSTOMER_OTP==='1'}={}){
  const canonicalOrigin=publicOrigin(origin);
  const smtpCapturePort=smtpPort(smtpTestPort);
  const integrationRefs=integrationPresence(integrationEnv);
@@ -162,6 +164,7 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
  const server=createServer(async(req,res)=>{
   try{
    const path=req.url.split('?',1)[0];
+   if(path==='/account'||path.startsWith('/account/'))return await customerDemo(db,req,res,path,headers,{enabled:customerOtpEnabled,port:smtpCapturePort,now});
    if(path==='/admin'||path.startsWith('/admin/'))return await admin(db,req,res,path,headers,{origin:canonicalOrigin,now,smtpCapturePort,integrationRefs});
    if(req.method==='GET' && (path==='/products' || path.startsWith('/products/'))){
     const match=/^\/products\/([a-z][a-z0-9-]{0,39})$/.exec(path);
@@ -188,7 +191,7 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
      return res.writeHead(404,{...headers,'Content-Type':'text/html; charset=utf-8','X-Robots-Tag':'noindex'}).end('<!doctype html><html lang="en"><meta charset="utf-8"><title>Guide not found</title><link rel="stylesheet" href="/shop.css"><main class="wrap admin"><h1>Guide not found</h1><a href="/guides">Back to growing guides</a></main></html>');
     }
    }
-   if(req.method==='GET'&&path==='/')return res.writeHead(200,{...headers,'Content-Type':'text/html; charset=utf-8'}).end(renderHome(db));
+   if(req.method==='GET'&&path==='/')return res.writeHead(200,{...headers,'Content-Type':'text/html; charset=utf-8'}).end(renderHome(db,{accountLink:customerDemoAllowed(req,customerOtpEnabled)}));
    if(req.method==='GET'&&assets.has(path)){
     const [file,type]=assets.get(path);
     return res.writeHead(200,{...headers,...(path==='/track'?{'X-Robots-Tag':'noindex, nofollow'}:{}),'Content-Type':type}).end(readFileSync(new URL('../public/'+file,import.meta.url)));

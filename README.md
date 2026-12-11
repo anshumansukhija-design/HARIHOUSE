@@ -198,3 +198,15 @@ variable names. The application stores neither secret values nor a
 browser-facing copy, and reports presence only. Never paste secrets into the
 Admin forms. Live connectivity and activation are outside this milestone.
 The GA4 event shown is synthetic and is never sent.
+
+## Local sample customer sign-in
+
+The synthetic OTP flow is off by default. With HARI_DEMO_CUSTOMER_OTP=1,
+a loopback browser can open **Demo account** and request a code to the
+configured local SMTP capture inbox. No actual customer address or phone
+number is accepted. The code expires after five minutes, resends are limited
+to one per 30 seconds, and five wrong guesses exhaust a code. The challenge
+is single use and the separate shopper session expires after one hour.
+Signing out revokes the shopper session. This feature is not used for staff
+sign-in, guest checkout or cash-on-delivery verification and does not
+associate prior guest orders with the sample profile.
