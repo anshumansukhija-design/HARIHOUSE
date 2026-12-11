@@ -1,3 +1,4 @@
+import {helpPage,migrateHelp} from './help.mjs';
 import {publishedLight} from '../public/catalogue-browse.mjs';
 import {guestOrderSummary} from './order-summary.mjs';
 import {assertCheckoutOtp,checkoutOtpPolicy,migrateCheckoutOtp,sendCheckoutOtp,verifyCheckoutOtp} from './checkout-otp.mjs';
@@ -103,6 +104,7 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
  migrateReturns(db);
  migrateCoupons(db);
  migrateStorefront(db);
+ migrateHelp(db);
  migrateGuides(db);
  migrateSitemap(db);
  migrateMessages(db);
@@ -189,6 +191,7 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
     return res.writeHead(product ? 200 : 404,{...headers,...(seo?.noindex?{'X-Robots-Tag':'noindex, follow'}:{}),'Content-Type':'text/html; charset=utf-8'})
       .end(product ? productPage(product,siblings.all(product.listing_id),false,availableStock(db,product.id,now()),careProfile(db,product.listing_id),seo) : missingProduct());
    }
+   if(req.method==='GET'&&path==='/help')return res.writeHead(200,{...headers,'Content-Type':'text/html; charset=utf-8'}).end(helpPage(db));
    if(req.method==='GET'&&path==='/robots.txt')
     return res.writeHead(200,{...headers,'Content-Type':'text/plain; charset=utf-8'}).end(robotsText(db,canonicalOrigin));
    if(req.method==='GET'&&path==='/sitemap.xml'){

@@ -142,3 +142,10 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
 .product-seo .seo-check { display:flex; align-items:center; gap:.65rem; }
 .seo-preview { padding:1rem; background:var(--paper); border:1px solid var(--line); border-radius:.6rem; }
 .seo-preview p { margin-top:.35rem; }
+
+.foot { flex-wrap:wrap; }
+.help-page { max-width:46rem; padding-block:clamp(1.5rem,5vw,3rem); overflow-wrap:anywhere; }
+.help-page h1 { font-size:clamp(2.5rem,7vw,4.8rem); line-height:1; }
+.help-page section { padding:1rem 1.15rem; background:var(--paper); border:1px solid var(--line); border-radius:.8rem; margin-bottom:1rem; }
+.help-page h2 { margin-bottom:.6rem; }
+.help-page ul { padding-left:1.2rem; }
