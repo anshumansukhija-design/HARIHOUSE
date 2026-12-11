@@ -1,0 +1,68 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {createApp,openDatabase} from '../src/server.mjs';
+import {issueTicket} from '../src/access.mjs';
+
+test('cash-on-delivery simulation starts off, binds a synthetic hold, and never changes a saved order',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'hari-cod-')),dbPath=join(dir,'demo.sqlite');
+ const db=openDatabase(dbPath),server=createApp({dbPath,customerOtpEnabled:false});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(async()=>{await new Promise(resolve=>server.close(resolve));db.close();await rm(dir,{recursive:true,force:true});});
+ const base='http://127.0.0.1:'+server.address().port;
+ const get=(path,u={})=>fetch(base+path,{headers:{cookie:u.cookie??''}});
+ const read=async(path,u)=>await (await get(path,u)).text();
+ const post=(path,data,u={})=>fetch(base+path,{method:'POST',redirect:'manual',headers:{origin:base,cookie:u.cookie??''},body:new URLSearchParams({csrf:u.csrf??'',...data})});
+ const login=async(name,role)=>{
+  const r=await post('/admin/login',{code:issueTicket(db,name,role)});
+  assert.equal(r.status,303);
+  const cookie=r.headers.get('set-cookie').split(';')[0];
+  return {cookie,csrf:(await read('/admin',{cookie})).match(/name="csrf" value="([^"]+)"/)[1]};
+ };
+ const owner=await login('cod-owner','owner'),staff=await login('cod-staff','staff');
+ const mode='/admin/demo-payment/save',api=(path,body,key=randomUUID())=>fetch(base+path,{method:'POST',
+  headers:{'Content-Type':'application/json','Idempotency-Key':key},body:JSON.stringify(body)});
+ const hold='/api/demo-holds',confirm='/api/demo-orders',cart={items:[{id:'pot',quantity:1}],pin:'000000'};
+ const demo={...cart,paymentDemo:'cod-demo'};
+ assert.match(await read('/'),/id="demo-payment-choice" hidden/);
+ assert.equal((await api(hold,demo)).status,409);
+ assert.equal((await post(mode,{revision:1,cod:'on'},staff)).status,403);
+ assert.equal((await post(mode,{revision:1,cod:'on'},owner)).status,303);
+ assert.equal((await post(mode,{revision:1,cod:'on'},owner)).status,409);
+ assert.match(await read('/'),/id="demo-payment-choice" >/);
+ assert.match(await read('/admin/storefront/preview',owner),/id="demo-payment-choice" hidden/);
+ assert.equal((await api(hold,{...demo,pin:undefined})).status,422);
+ assert.equal((await api(hold,{...demo,pin:'110001'})).status,422);
+ assert.equal((await api(hold,{...demo,pin:'099999'})).status,409);
+ assert.equal((await api(hold,{...demo,paymentDemo:'live'})).status,422);
+ assert.equal((await api(confirm,demo)).status,409);
+
+ const key=randomUUID(),waiting=randomUUID();
+ const quote=await api(hold,demo,key);
+ assert.equal(quote.status,201);
+ assert.equal((await quote.json()).paymentDemo,'cod-demo');
+ assert.equal((await api(hold,cart,key)).status,409);
+ assert.equal((await api(confirm,cart,key)).status,409);
+ assert.equal((await api(hold,demo,waiting)).status,201);
+ assert.equal((await api(hold,demo,key)).status,200);
+ const confirmed=await api(confirm,demo,key);
+ assert.equal(confirmed.status,201);
+ const order=await confirmed.json();
+ assert.equal(order.paymentDemo,'cod-demo');
+ assert.equal(order.totalMinor,29800);
+ assert.match(await read('/admin/orders/'+order.id,staff),/Cash-on-delivery simulation recorded/);
+ const token=order.trackingPath.split('#')[1];
+ const summary=await (await api('/api/demo-order-summary',{token})).json();
+ assert.equal(summary.paymentDemo,'cod-demo');
+ assert.equal(db.prepare('SELECT count(*) AS n FROM demo_order_cod').get().n,1);
+ assert.equal((await post(mode,{revision:2},owner)).status,303);
+ assert.equal((await api(confirm,demo,waiting)).status,409);
+ const retry=await api(confirm,demo,key);
+ assert.equal(retry.status,200);
+ assert.deepEqual(await retry.json(),order);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM orders').get().n,1);
+ assert.equal((await api(confirm,cart,key)).status,409);
+});

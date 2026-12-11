@@ -46,10 +46,14 @@ test('optional checkout OTP is separate, cart-bound, expires and preserves confi
  assert.equal((await post(path,{enabled:'on',revision:1},staff)).status,403);
  assert.equal((await post(path,{enabled:'on',revision:1},owner)).status,303);
  assert.equal((await post(path,{enabled:'on',revision:1},owner)).status,409);
- const a=randomUUID(),b=randomUUID();
- assert.equal((await (await hold(a)).json()).verificationRequired,true);
+ assert.equal((await post('/admin/demo-payment/save',{revision:1,cod:'on'},owner)).status,303);
+ const a=randomUUID(),b=randomUUID(),codBasket={...basket,paymentDemo:'cod-demo'};
+ const codOrder=()=>api('/api/demo-orders',a,codBasket);
+ const codQuote=await (await api('/api/demo-holds',a,codBasket)).json();
+ assert.equal(codQuote.verificationRequired,true);
+ assert.equal(codQuote.paymentDemo,'cod-demo');
  assert.equal((await hold(b)).status,201);
- assert.equal((await order(a)).status,428);
+ assert.equal((await codOrder()).status,428);
  assert.equal((await send(a,'https://other.example')).status,403);
  assert.equal((await send(randomUUID())).status,410);
  assert.equal((await post('/account/request',{})).status,303);
@@ -63,8 +67,8 @@ test('optional checkout OTP is separate, cart-bound, expires and preserves confi
  assert.equal((await verify(a,checkout)).status,200);
  assert.equal((await verify(a,checkout)).status,200);
  assert.notEqual(db.prepare('SELECT answer FROM checkout_otp_challenges WHERE request_key=?').get(a).answer,checkout);
- const saved=await order(a);assert.equal(saved.status,201);
- assert.deepEqual(await (await order(a)).json(),await saved.json());
+ const saved=await codOrder();assert.equal(saved.status,201);
+ assert.deepEqual(await (await codOrder()).json(),await saved.json());
  assert.equal((await verify(a,checkout)).status,410);
  clock+=31000;
  assert.equal((await send(b)).status,200);

@@ -67,7 +67,7 @@ function quote(h){
 }
 
 export function holdBasket(db,key,cart,linesForCart,now,deliveryForCart){
-  const withDelivery=(hold,delivery)=>delivery?{...quote(hold),shippingMinor:delivery.shippingMinor,totalMinor:delivery.totalMinor,pin:delivery.pin,...(delivery.coupon?{couponCode:delivery.coupon.code,discountMinor:delivery.coupon.discountMinor}:{})}:quote(hold);
+  const withDelivery=(hold,delivery)=>delivery?{...quote(hold),shippingMinor:delivery.shippingMinor,totalMinor:delivery.totalMinor,pin:delivery.pin,...(delivery.paymentDemo?{paymentDemo:delivery.paymentDemo}:{}),...(delivery.coupon?{couponCode:delivery.coupon.code,discountMinor:delivery.coupon.discountMinor}:{})}:quote(hold);
   return transaction(db,()=>{
     expireReservations(db,now);
     if(db.prepare('SELECT 1 FROM orders WHERE request_key=?').get(key))throw fail(409,'That retry key already has a saved demo order.');
@@ -78,6 +78,8 @@ export function holdBasket(db,key,cart,linesForCart,now,deliveryForCart){
       const saved=db.prepare('SELECT quote_json FROM demo_hold_delivery WHERE request_key=?').get(key);
       const delivery=saved?JSON.parse(saved.quote_json):null;
       if(deliveryForCart&&(!delivery||delivery.pin!==deliveryForCart.pin||(delivery.coupon?.code??null)!==deliveryForCart.coupon))throw fail(409,'That retry key belongs to a different delivery review.');
+      if((delivery?.paymentDemo??'none')!==(deliveryForCart?.choice??'none'))
+        throw fail(409,'That retry key belongs to a different demo payment choice.');
       return {status:200,value:withDelivery(existing,delivery)};
     }
     const lines=linesForCart();

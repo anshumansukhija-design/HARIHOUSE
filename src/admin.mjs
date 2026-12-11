@@ -1,3 +1,4 @@
+import {demoPaymentPanel,saveDemoPaymentSettings} from './demo-payment.mjs';
 import {changePolicy,policyPage,policyPanel} from './policies.mjs';
 import {confirmDraftPublication,draftPublicationPanel,previewDraftPublication} from './publish-drafts.mjs';
 import {bulkCreate,bulkPreview,importPanel} from './bulk-products.mjs';
@@ -130,6 +131,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         return redirect(path);
       }
       const action=parts.at(-1);
+      if(path==='/admin/demo-payment/save'){
+        saveDemoPaymentSettings(db,user,form);
+        return redirect('/admin/demo-payment');
+      }
       if(path==='/admin/checkout-otp/save'){
         saveCheckoutOtp(db,user,form,customerOtpEnabled&&smtpCapturePort!==null);
         return redirect('/admin/checkout-otp');
@@ -221,6 +226,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(policyRoute&&!policyRoute[2])return reply(200,screen('Edit store policy',policyPanel(db,user,policyRoute[1])));
     if(path==='/admin/help')return reply(200,screen('Help & Contact settings',helpPanel(db,user)));
     if(path==='/admin/help/preview')return reply(200,helpPage(db,true));
+    if(path==='/admin/demo-payment')return reply(200,screen('Demo payment settings',demoPaymentPanel(db,user)));
     if(path==='/admin/checkout-otp')return reply(200,screen('Demo checkout OTP policy',checkoutOtpPanel(db,user,customerOtpEnabled&&smtpCapturePort!==null,customerOtpEnabled)));
     if(path==='/admin/integrations')return reply(200,screen('Integration settings',integrationPanel(db,user,null,integrationContext)));
     if(integrationRoute&&!integrationRoute[2])return reply(200,screen('Integration settings',integrationPanel(db,user,integrationRoute[1],integrationContext)));
@@ -255,7 +261,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       const rows=db.prepare('SELECT * FROM listings ORDER BY rowid DESC').all();
       const history=db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 40').all();
       return reply(200,screen('Catalogue',`<p>Signed in as ${h(user.name)} · ${h(user.role)}</p>
-        ${user.role==='owner'?'<a href="/admin/launch">Launch readiness</a> · <a href="/admin/catalogue-backup">Catalogue backup</a> · <a href="/admin/bulk-products">Bulk draft products</a> · <a href="/admin/publish-drafts">Publish draft listings</a> · ':''}<a href="/admin/storefront">Storefront editor</a> · <a href="/admin/help">Help &amp; Contact</a> · <a href="/admin/policies">Store policies</a> · <a href="/admin/guides">Growing guides</a> · <a href="/admin/sitemap">Sitemap</a> · <a href="/admin/coupons">Coupons</a> · <a href="/admin/messages">Order messages</a> · <a href="/admin/integrations">Integrations</a> · <a href="/admin/checkout-otp">Checkout OTP</a> · <a href="/admin/orders">Demo orders</a>${user.role==='owner'?' · <a href="/admin/reports/orders">Order report</a>':''} · <a href="/admin/support">Order support</a> · <a href="/admin/returns">Return reviews</a> · <a href="/admin/inventory">SKU inventory</a> · <a href="/admin/delivery">Demo delivery rules</a> · <a href="/admin/new">Create draft</a><ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.id)}</a> · ${h(listingState(r))}</li>`).join('')}</ul>
+        ${user.role==='owner'?'<a href="/admin/launch">Launch readiness</a> · <a href="/admin/catalogue-backup">Catalogue backup</a> · <a href="/admin/bulk-products">Bulk draft products</a> · <a href="/admin/publish-drafts">Publish draft listings</a> · ':''}<a href="/admin/storefront">Storefront editor</a> · <a href="/admin/help">Help &amp; Contact</a> · <a href="/admin/policies">Store policies</a> · <a href="/admin/guides">Growing guides</a> · <a href="/admin/sitemap">Sitemap</a> · <a href="/admin/coupons">Coupons</a> · <a href="/admin/messages">Order messages</a> · <a href="/admin/integrations">Integrations</a> · <a href="/admin/checkout-otp">Checkout OTP</a> · <a href="/admin/demo-payment">Demo payment</a> · <a href="/admin/orders">Demo orders</a>${user.role==='owner'?' · <a href="/admin/reports/orders">Order report</a>':''} · <a href="/admin/support">Order support</a> · <a href="/admin/returns">Return reviews</a> · <a href="/admin/inventory">SKU inventory</a> · <a href="/admin/delivery">Demo delivery rules</a> · <a href="/admin/new">Create draft</a><ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.id)}</a> · ${h(listingState(r))}</li>`).join('')}</ul>
         <h2>Recent activity</h2><ol>${history.map(r=>`<li>${h(r.at)} UTC · ${h(r.actor)} · ${h(r.action)} · ${h(r.target)}${r.sku?` / ${h(r.sku)}`:''} · v${r.version}</li>`).join('')}</ol>
         <form method="post" action="/admin/logout">${hidden('csrf',user.csrf)}<button>Sign out</button></form>`));
     }

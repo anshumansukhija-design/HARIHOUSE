@@ -1,3 +1,4 @@
+import {orderPaymentChoice,paymentFields} from './demo-payment.mjs';
 import {fail} from './catalogue.mjs';
 import {guestOrderId} from './orders.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
@@ -12,7 +13,7 @@ function readSummary(db,id){
  const items=db.prepare(`SELECT product_id AS sku,name,quantity,unit_minor AS unitMinor
   FROM order_items WHERE order_id=? ORDER BY product_id`).all(id);
  return {reference:'DEMO-'+order.id.slice(0,8).toUpperCase(),placedAt:order.created_at,subtotalMinor,shippingMinor,discountMinor,
-  totalMinor:shippingMinor===null?null:subtotalMinor+shippingMinor-discountMinor,items};
+  totalMinor:shippingMinor===null?null:subtotalMinor+shippingMinor-discountMinor,...paymentFields(orderPaymentChoice(db,id)),items};
 }
 
 export function guestOrderSummary(db,token,now){
