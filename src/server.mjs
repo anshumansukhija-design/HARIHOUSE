@@ -1,0 +1,129 @@
+import {createServer} from 'node:http';
+import {randomUUID} from 'node:crypto';
+import {DatabaseSync} from 'node:sqlite';
+import {mkdirSync, readFileSync} from 'node:fs';
+import {dirname, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import seed from './seed.mjs';
+
+const assets = new Map([
+  ['/', ['index.html','text/html; charset=utf-8']],
+  ['/shop.css', ['shop.css','text/css; charset=utf-8']],
+  ['/shop.js', ['shop.js','text/javascript; charset=utf-8']],
+]);
+const headers = {
+  'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+  'X-Content-Type-Options':'nosniff',
+  'Referrer-Policy':'no-referrer',
+  'Cache-Control':'no-store',
+};
+const json = (res,status,value)=>res.writeHead(status,{...headers,'Content-Type':'application/json; charset=utf-8'}).end(JSON.stringify(value));
+const problem=(status,message)=>Object.assign(new Error(message),{status});
+const keyPattern=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+async function body(req){
+ if(!/^application\/json(?:\s*;|\s*$)/i.test(req.headers['content-type']||''))throw problem(415,'Expected JSON.');
+ const chunks=[];let length=0;
+ for await(const chunk of req){
+  length+=chunk.length;
+  if(length>8192)throw problem(413,'Order is too large.');
+  chunks.push(chunk);
+ }
+ try{return JSON.parse(Buffer.concat(chunks).toString('utf8'))}
+ catch{throw problem(400,'Invalid JSON.')}
+}
+function normalize(input){
+ if(!input||!Array.isArray(input.items)||input.items.length<1||input.items.length>12)throw problem(400,'Choose 1 to 12 products.');
+ const seen=new Set();
+ const items=input.items.map(item=>{
+  if(!item||typeof item.id!=='string'||!/^[a-z][a-z0-9-]{0,39}$/.test(item.id)||seen.has(item.id)||!Number.isInteger(item.quantity)||item.quantity<1||item.quantity>99)throw problem(400,'Each product must appear once and have a quantity from 1 to 99.');
+  seen.add(item.id);return {id:item.id,quantity:item.quantity};
+ });
+ return items.sort((a,b)=>a.id.localeCompare(b.id));
+}
+export function createApp({dbPath='data/gardening.sqlite'}={}){
+ if(dbPath!==':memory:')mkdirSync(dirname(dbPath),{recursive:true});
+ const db=new DatabaseSync(dbPath);
+ db.exec(`
+  PRAGMA foreign_keys=ON;
+  PRAGMA busy_timeout=3000;
+  CREATE TABLE IF NOT EXISTS products (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL, price_minor INTEGER NOT NULL CHECK(price_minor>=0),
+    details TEXT NOT NULL, art TEXT NOT NULL, tone TEXT NOT NULL, ink TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS orders (
+    id TEXT PRIMARY KEY, request_key TEXT UNIQUE NOT NULL, cart_json TEXT NOT NULL,
+    currency TEXT NOT NULL CHECK(currency='INR'), subtotal_minor INTEGER NOT NULL CHECK(subtotal_minor>=0),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS order_items (
+    order_id TEXT NOT NULL REFERENCES orders(id), product_id TEXT NOT NULL REFERENCES products(id), name TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 99), unit_minor INTEGER NOT NULL CHECK(unit_minor>=0),
+    PRIMARY KEY(order_id,product_id)
+  ) STRICT;
+ `);
+ const insertSeed=db.prepare('INSERT OR IGNORE INTO products VALUES(?,?,?,?,?,?,?,?)');
+ for(const p of seed)insertSeed.run(p.id,p.name,p.category,p.price*100,p.details,p.art,p.tone,p.ink);
+ const products=db.prepare('SELECT id,name,category,price_minor,details,art,tone,ink FROM products ORDER BY rowid');
+ const getProduct=db.prepare('SELECT id,name,price_minor FROM products WHERE id=?');
+ const findOrder=db.prepare('SELECT id,cart_json,subtotal_minor,currency FROM orders WHERE request_key=?');
+ const addOrder=db.prepare('INSERT INTO orders(id,request_key,cart_json,currency,subtotal_minor) VALUES(?,?,?,?,?)');
+ const addLine=db.prepare('INSERT INTO order_items VALUES(?,?,?,?,?)');
+ const createOrder=(items,key)=>{
+   const cart=JSON.stringify(items);
+   db.exec('BEGIN IMMEDIATE');
+   try{
+    const previous=findOrder.get(key);
+    if(previous){
+      if(previous.cart_json!==cart)throw problem(409,'That retry key belongs to a different cart.');
+      db.exec('COMMIT');
+      return {status:200,id:previous.id,currency:previous.currency,subtotalMinor:previous.subtotal_minor};
+    }
+    const lines=items.map(item=>{
+      const product=getProduct.get(item.id);
+      if(!product)throw problem(404,'One of the products is no longer available.');
+      return {...item,name:product.name,unitMinor:product.price_minor};
+    });
+    const subtotalMinor=lines.reduce((sum,item)=>sum+item.quantity*item.unitMinor,0);
+    const id=randomUUID();
+    addOrder.run(id,key,cart,'INR',subtotalMinor);
+    for(const line of lines)addLine.run(id,line.id,line.name,line.quantity,line.unitMinor);
+    db.exec('COMMIT');
+    return {status:201,id,currency:'INR',subtotalMinor};
+   }catch(error){db.exec('ROLLBACK');throw error;}
+ };
+ const server=createServer(async(req,res)=>{
+  try{
+   const path=new URL(req.url,'http://localhost').pathname;
+   if(req.method==='GET'&&assets.has(path)){
+    const [file,type]=assets.get(path);
+    return res.writeHead(200,{...headers,'Content-Type':type}).end(readFileSync(new URL('../public/'+file,import.meta.url)));
+   }
+   if(path==='/api/products'&&req.method==='GET'){
+    return json(res,200,products.all().map(({price_minor,...p})=>({...p,price:price_minor/100,priceMinor:price_minor,currency:'INR'})));
+   }
+   if(path==='/api/demo-orders'&&req.method==='POST'){
+    if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open the development store to place a demo order.');
+    const key=req.headers['idempotency-key'];
+    if(!keyPattern.test(key||''))throw problem(400,'Missing or invalid retry key.');
+    const {status,...order}=createOrder(normalize(await body(req)),key.toLowerCase());
+    return json(res,status,{...order,demo:true});
+   }
+   if(path==='/api/products'||path==='/api/demo-orders'){
+    res.setHeader('Allow',path==='/api/products'?'GET':'POST');
+    return json(res,405,{error:'Method not allowed.'});
+   }
+   return json(res,404,{error:'Not found.'});
+  }catch(error){
+   if(!error.status)console.error(error);
+   if(!res.destroyed)json(res,error.status||500,{error:error.status?error.message:'Unexpected server error.'});
+  }
+ });
+ server.requestTimeout=15_000;
+ server.on('close',()=>db.close());
+ return server;
+}
+if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+ const port=Number(process.env.PORT||3000);
+ createApp().listen(port,'0.0.0.0',()=>console.log('Hari House listening on port '+port));
+}
