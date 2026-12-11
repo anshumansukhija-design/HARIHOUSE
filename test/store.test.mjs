@@ -4,6 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 import {createApp} from '../src/server.mjs';
 
 const open=async(dbPath)=>{
@@ -39,4 +40,47 @@ test('rejects empty carts, duplicates, invalid quantities, unknown products and 
  }
  assert.equal((await order(app.base,[{id:'unknown',quantity:1}])).status,404);
  assert.equal((await fetch(app.base+'/api/demo-orders')).status,405);
+});
+
+test('every catalogue item has a canonical HTML detail page with its SQLite price and package', async t => {
+ const app=await open(':memory:'); t.after(app.close);
+ const products=await (await fetch(app.base+'/api/products')).json();
+ for(const product of products){
+  const path='/products/'+product.id;
+  const response=await fetch(app.base+path);
+  assert.equal(response.status,200);
+  assert.match(response.headers.get('content-security-policy'),/default-src 'self'/);
+  const html=await response.text();
+  assert.ok(html.includes('<h1>'+product.name+'</h1>'));
+  assert.ok(html.includes('rel="canonical" href="'+path+'"'));
+  assert.ok(html.includes('₹'+product.price.toFixed(2)));
+  assert.ok(html.includes('<dd>'+product.details.split(' · ')[0]+'</dd>'));
+ }
+});
+
+test('invalid and unknown product paths return a navigable HTML 404', async t => {
+ const app=await open(':memory:'); t.after(app.close);
+ for(const path of ['/products','/products/','/products/missing','/products/BASIL','/products/basil/','/products/%62asil','/products/%','/products/basil/extra']){
+  const res=await fetch(app.base+path);
+  assert.equal(res.status,404);
+  const html=await res.text();
+  assert.match(html,/<h1>Product not found<\/h1>/);
+  assert.ok(html.includes('href="/#shop"'));
+ }
+});
+
+test('detail reads current database text and escapes it in the page', async t => {
+ const dir=await mkdtemp(join(tmpdir(),'product-page-'));
+ const path=join(dir,'shop.sqlite');
+ const app=await open(path);
+ t.after(async()=>{await app.close();await rm(dir,{recursive:true,force:true});});
+ const db=new DatabaseSync(path);
+ try {
+  db.prepare('UPDATE products SET name=?,details=?,price_minor=? WHERE id=?')
+    .run('Pot & saucer','1 <sample> · shelf & table',12345,'pot');
+ } finally { db.close(); }
+ const html=await (await fetch(app.base+'/products/pot')).text();
+ assert.ok(html.includes('<h1>Pot &amp; saucer</h1>'));
+ assert.ok(html.includes('<dd>1 &lt;sample&gt;</dd>'));
+ assert.ok(html.includes('₹123.45'));
 });
