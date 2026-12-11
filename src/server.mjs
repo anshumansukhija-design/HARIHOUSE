@@ -1,3 +1,4 @@
+import {integrationPresence,migrateIntegrations} from './integrations.mjs';
 import {migrateMessages} from './messages.mjs';
 import {smtpPort} from './smtp-sample.mjs';
 import {migrateCoupons,normalizeCoupon,quoteDemoCheckout,saveCouponUse,savedCouponUse} from './coupons.mjs';
@@ -93,12 +94,14 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
  migrateGuides(db);
  migrateSitemap(db);
  migrateMessages(db);
+ migrateIntegrations(db);
  return db;
 }
 
-export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_ORIGIN,smtpTestPort=process.env.HARI_SMTP_TEST_PORT}={}){
+export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_ORIGIN,smtpTestPort=process.env.HARI_SMTP_TEST_PORT,integrationEnv=process.env}={}){
  const canonicalOrigin=publicOrigin(origin);
  const smtpCapturePort=smtpPort(smtpTestPort);
+ const integrationRefs=integrationPresence(integrationEnv);
  const db=openDatabase(dbPath);
  const products=db.prepare('SELECT id,name,category,price_minor,details,art,tone,ink FROM public_variants ORDER BY position');
  const getProduct=db.prepare('SELECT * FROM public_variants WHERE id=?');
@@ -159,7 +162,7 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
  const server=createServer(async(req,res)=>{
   try{
    const path=req.url.split('?',1)[0];
-   if(path==='/admin'||path.startsWith('/admin/'))return await admin(db,req,res,path,headers,{origin:canonicalOrigin,now,smtpCapturePort});
+   if(path==='/admin'||path.startsWith('/admin/'))return await admin(db,req,res,path,headers,{origin:canonicalOrigin,now,smtpCapturePort,integrationRefs});
    if(req.method==='GET' && (path==='/products' || path.startsWith('/products/'))){
     const match=/^\/products\/([a-z][a-z0-9-]{0,39})$/.exec(path);
     const product=match && getProduct.get(match[1]);
