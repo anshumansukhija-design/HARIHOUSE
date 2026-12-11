@@ -1,8 +1,7 @@
 import {audit,fail,transaction} from './catalogue.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 
-const format='hari-house-catalogue-backup',version=1;
-const maxRows=3000,maxBytes=4*1024*1024;
+import {BACKUP_FORMAT as format,BACKUP_VERSION as version,MAX_BACKUP_ROWS as maxRows,MAX_BACKUP_BYTES as maxBytes} from '../public/catalogue-backup-format.mjs';
 const limit=`LIMIT ${maxRows+1}`;
 function owner(user){
  if(user.role!=='owner')throw fail(403,'Only the owner can export a catalogue backup.');
@@ -20,7 +19,19 @@ export function backupPanel(user){
  <p>This is not a full database backup. There is no restore button yet. Keep the download private and do not commit it to GitHub.</p>
  <form method="post" action="/admin/catalogue-backup/download">
  <input type="hidden" name="csrf" value="${h(user.csrf)}">
- <button>Download catalogue backup</button></form>`;
+ <button>Download catalogue backup</button></form>
+ <section id="backup-check" hidden aria-labelledby="backup-check-title">
+ <h2 id="backup-check-title">Check a backup file</h2>
+ <p>The file stays in your browser. The check compares variant IDs only, not changes to prices or descriptions. It does not import or overwrite anything.</p>
+ <label>Catalogue JSON file<input type="file" accept=".json,application/json"></label>
+ <button type="button" disabled>Check backup file</button>
+ <p role="status"></p><dl></dl></section>
+ <script type="module" src="/catalogue-backup-check.js"></script>`;
+}
+
+export function currentCatalogueSkus(db,user){
+ owner(user);
+ return selected(db,'SELECT id FROM products ORDER BY id').map(r=>r.id);
 }
 
 export function exportCatalogue(db,user,now){

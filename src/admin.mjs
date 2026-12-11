@@ -1,4 +1,4 @@
-import {backupPanel,exportCatalogue} from './catalogue-backup.mjs';
+import {backupPanel,currentCatalogueSkus,exportCatalogue} from './catalogue-backup.mjs';
 import {launchPanel} from './launch.mjs';
 import {changeHelp,helpPage,helpPanel} from './help.mjs';
 import {seoEditor} from './product-seo.mjs';
@@ -188,6 +188,11 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       const file=adminSitemapDownload(db,origin);
       return res.writeHead(200,{...headers,'Content-Type':'application/xml; charset=utf-8',
         'Content-Disposition':'attachment; filename="'+file.filename+'"','X-Robots-Tag':'noindex, nofollow'}).end(file.xml);
+    }
+    if(path==='/admin/catalogue-backup/current-skus'){
+      const skus=currentCatalogueSkus(db,user);
+      return res.writeHead(200,{...headers,'Content-Type':'application/json; charset=utf-8',
+        'X-Robots-Tag':'noindex, nofollow'}).end(JSON.stringify({skus}));
     }
     if(path==='/admin/catalogue-backup')return reply(200,screen('Catalogue backup',backupPanel(user)));
     if(path==='/admin/launch')return reply(200,screen('Launch readiness',launchPanel(db,user,{origin,smtpCapturePort,customerOtpEnabled})));

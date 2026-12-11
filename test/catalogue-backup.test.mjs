@@ -1,3 +1,4 @@
+import {checkCatalogueBackup} from '../public/catalogue-backup-format.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
@@ -27,6 +28,11 @@ test('authenticated owner download includes private and public catalogue snapsho
  const owner=await login('backup-owner','owner'),staff=await login('backup-staff','staff'),page='/admin/catalogue-backup',file=page+'/download';
  assert.equal((await get(page)).status,401);
  assert.equal((await get(page,staff)).status,403);
+ const current=page+'/current-skus';
+ assert.equal((await get(current)).status,401);
+ assert.equal((await get(current,staff)).status,403);
+ assert.deepEqual(Object.keys(await (await get(current,owner)).json()),['skus']);
+ assert.match(await read(page,owner),/The file stays in your browser/);
  assert.match(await read(page,owner),/not a full database backup/);
  assert.doesNotMatch(await read('/admin',staff),/href="\/admin\/catalogue-backup"/);
  assert.equal((await get(file,owner)).status,404);
@@ -56,6 +62,9 @@ test('authenticated owner download includes private and public catalogue snapsho
  assert.equal(res.headers.get('x-robots-tag'),'noindex, nofollow');
  assert.equal(res.headers.get('content-disposition'),'attachment; filename="hari-house-catalogue-backup-2026-12-11.json"');
  const raw=await res.text();
+ const verified=checkCatalogueBackup(raw);
+ assert.equal(verified.trackedCount,2);
+ assert.equal(verified.retiredCount,1);
  const data=JSON.parse(raw);
  assert.equal(data.format,'hari-house-catalogue-backup');
  assert.equal(data.version,1);
