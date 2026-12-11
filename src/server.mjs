@@ -4,11 +4,13 @@ import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync, readFileSync} from 'node:fs';
 import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {missingProduct, productPage} from './product-page.mjs';
 import seed from './seed.mjs';
 
 const assets = new Map([
   ['/', ['index.html','text/html; charset=utf-8']],
   ['/shop.css', ['shop.css','text/css; charset=utf-8']],
+  ['/html.mjs', ['html.mjs','text/javascript; charset=utf-8']],
   ['/shop.js', ['shop.js','text/javascript; charset=utf-8']],
 ]);
 const headers = {
@@ -65,7 +67,7 @@ export function createApp({dbPath='data/gardening.sqlite'}={}){
  const insertSeed=db.prepare('INSERT OR IGNORE INTO products VALUES(?,?,?,?,?,?,?,?)');
  for(const p of seed)insertSeed.run(p.id,p.name,p.category,p.price*100,p.details,p.art,p.tone,p.ink);
  const products=db.prepare('SELECT id,name,category,price_minor,details,art,tone,ink FROM products ORDER BY rowid');
- const getProduct=db.prepare('SELECT id,name,price_minor FROM products WHERE id=?');
+ const getProduct=db.prepare('SELECT id,name,category,details,price_minor FROM products WHERE id=?');
  const findOrder=db.prepare('SELECT id,cart_json,subtotal_minor,currency FROM orders WHERE request_key=?');
  const addOrder=db.prepare('INSERT INTO orders(id,request_key,cart_json,currency,subtotal_minor) VALUES(?,?,?,?,?)');
  const addLine=db.prepare('INSERT INTO order_items VALUES(?,?,?,?,?)');
@@ -94,7 +96,13 @@ export function createApp({dbPath='data/gardening.sqlite'}={}){
  };
  const server=createServer(async(req,res)=>{
   try{
-   const path=new URL(req.url,'http://localhost').pathname;
+   const path=req.url.split('?',1)[0];
+   if(req.method==='GET' && (path==='/products' || path.startsWith('/products/'))){
+    const match=/^\/products\/([a-z][a-z0-9-]{0,39})$/.exec(path);
+    const product=match && getProduct.get(match[1]);
+    return res.writeHead(product ? 200 : 404,{...headers,'Content-Type':'text/html; charset=utf-8'})
+      .end(product ? productPage(product) : missingProduct());
+   }
    if(req.method==='GET'&&assets.has(path)){
     const [file,type]=assets.get(path);
     return res.writeHead(200,{...headers,'Content-Type':type}).end(readFileSync(new URL('../public/'+file,import.meta.url)));

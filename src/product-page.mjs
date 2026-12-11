@@ -1,0 +1,28 @@
+import {escapeHtml} from '../public/html.mjs';
+
+function page(title, content, canonical = '') {
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${escapeHtml(title)} | Hari House</title><link rel="stylesheet" href="/shop.css">${canonical}</head>
+<body><a class="skip" href="#detail">Skip to product information</a>
+<header class="wrap mast"><a class="brand" href="/">Hari House</a><a href="/#shop">Garden essentials</a></header>
+<main id="detail" class="wrap product-detail">${content}</main></body></html>`;
+}
+
+export function missingProduct() {
+  return page('Product not found', '<h1>Product not found</h1><p>This link does not match a product in our sample catalogue.</p><a class="pill" href="/#shop">Browse garden essentials</a>');
+}
+
+export function productPage(product) {
+  const [pack, ...notes] = product.details.split(' · ');
+  const noteLabel = product.id === 'pot' ? 'Material and design' : 'Example use';
+  const price = new Intl.NumberFormat('en-IN', {style: 'currency', currency: 'INR'}).format(product.price_minor / 100);
+  const canonical = `<link rel="canonical" href="/products/${encodeURIComponent(product.id)}">`;
+  return page(product.name, `
+    <p class="eyebrow">Sample catalogue · ${escapeHtml(product.category)}</p>
+    <h1>${escapeHtml(product.name)}</h1>
+    <p>Sample price <strong>${price}</strong></p>
+    <dl><dt>What’s included</dt><dd>${escapeHtml(pack)}</dd>
+    ${notes.length ? `<dt>${noteLabel}</dt><dd>${escapeHtml(notes.join(' · '))}</dd>` : ''}</dl>
+    <a class="pill" href="/#shop">Back to shop</a>`, canonical);
+}

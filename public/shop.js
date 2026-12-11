@@ -1,4 +1,6 @@
-"use strict";
+import {escapeHtml} from "./html.mjs";
+
+const color = value => /^#[a-f0-9]{6}$/i.test(value) ? value : "inherit";
 let inventory=[];
 const $=id=>document.getElementById(id);
 const money=n=>new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:0}).format(n);
@@ -15,7 +17,7 @@ function renderProducts(){
  const query=$("query").value.trim().toLowerCase();
  const matches=inventory.filter(p=>(category==="All"||p.category===category)&&[p.name,p.details,p.category].join(" ").toLowerCase().includes(query));
  $("results").textContent=matches.length+" products found";
- $("products").innerHTML=matches.length?matches.map(p=>'<article class="card"><div class="art" style="--tone:'+p.tone+';color:'+p.ink+'" aria-hidden="true"><svg viewBox="0 0 144 130">'+art[p.art]+'</svg></div><div class="card-body"><p class="tag">'+p.category+'</p><h3>'+p.name+'</h3><p class="details">'+p.details+'</p><div class="purchase"><strong>'+money(p.price)+'</strong><button data-add="'+p.id+'" aria-label="Add '+p.name+' to cart">Add to cart</button></div></div></article>').join(""):'<div class="empty"><p>No products match. Try another search or category.</p><button class="pill" id="clearFilters">Clear filters</button></div>';
+ $("products").innerHTML=matches.length?matches.map(p=>'<article class="card"><div class="art" style="--tone:'+color(p.tone)+';color:'+color(p.ink)+'" aria-hidden="true"><svg viewBox="0 0 144 130">'+(Object.hasOwn(art,p.art)?art[p.art]:'')+'</svg></div><div class="card-body"><p class="tag">'+escapeHtml(p.category)+'</p><h3><a href="/products/'+encodeURIComponent(p.id)+'">'+escapeHtml(p.name)+'</a></h3><p class="details">'+escapeHtml(p.details)+'</p><div class="purchase"><strong>'+money(p.price)+'</strong><button data-add="'+escapeHtml(p.id)+'" aria-label="Add '+escapeHtml(p.name)+' to cart">Add to cart</button></div></div></article>').join(""):'<div class="empty"><p>No products match. Try another search or category.</p><button class="pill" id="clearFilters">Clear filters</button></div>';
 }
 function update(id,delta){
  if(orderPending)return;const p=inventory.find(x=>x.id===id);if(!p)return;orderAttempt=null;const n=Math.max(0,Math.min(99,(cart[id]||0)+delta));if(n)cart[id]=n;else delete cart[id];
@@ -25,7 +27,7 @@ function update(id,delta){
 }
 function renderCart(){
  const items=inventory.filter(p=>cart[p.id]);$("count").textContent=Object.values(cart).reduce((a,b)=>a+b,0);
- $("cartRows").innerHTML=items.length?items.map(p=>'<div class="cart-row"><div><strong>'+p.name+'</strong><div>'+money(p.price*cart[p.id])+'</div></div><div class="qty"><button data-step="-1" data-id="'+p.id+'" aria-label="Remove one '+p.name+'">−</button><span>'+cart[p.id]+'</span><button data-step="1" data-id="'+p.id+'" aria-label="Add one '+p.name+'" '+(cart[p.id]===99?'disabled':'')+'>+</button></div></div>').join(""):'<p>Your cart is empty. Add a product to try it out.</p>';
+ $("cartRows").innerHTML=items.length?items.map(p=>'<div class="cart-row"><div><strong>'+escapeHtml(p.name)+'</strong><div>'+money(p.price*cart[p.id])+'</div></div><div class="qty"><button data-step="-1" data-id="'+escapeHtml(p.id)+'" aria-label="Remove one '+escapeHtml(p.name)+'">−</button><span>'+cart[p.id]+'</span><button data-step="1" data-id="'+escapeHtml(p.id)+'" aria-label="Add one '+escapeHtml(p.name)+'" '+(cart[p.id]===99?'disabled':'')+'>+</button></div></div>').join(""):'<p>Your cart is empty. Add a product to try it out.</p>';
  $("cartFoot").hidden=!items.length;
  $("total").textContent=money(items.reduce((sum,p)=>sum+cart[p.id]*p.price,0));
 }
