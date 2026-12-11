@@ -438,3 +438,12 @@ Filter **Admin → Demo orders** and **Order report** by the saved demo
 payment choice, alongside existing fulfilment, search or date controls.
 The owner-only order CSV includes a **Demo payment choice** column and uses
 the same filters. Simulated COD labels do not indicate a payment due or received.
+
+## Batch packing list
+
+**Admin → Demo orders → Build a batch packing list** lets staff choose up
+to 15 placed or packing demo orders. It combines quantities by SKU and lists
+each order's quantities separately for splitting the picked stock. The
+private print/PDF view contains no prices, customer details, shipping labels
+or payment information. Generating it does not move orders to another
+stage or alter stock.

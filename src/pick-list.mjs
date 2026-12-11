@@ -1,0 +1,80 @@
+import {fail} from './catalogue.mjs';
+import {labels} from './orders.mjs';
+import {escapeHtml as h} from '../public/html.mjs';
+
+const path='/admin/orders/pick-list',maxOrders=15,pageSize=25;
+const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const demoRef=id=>'Demo '+id.slice(0,8).toUpperCase();
+const from=`FROM orders o LEFT JOIN order_progress p ON p.order_id=o.id`;
+const state="coalesce(p.state,'placed')";
+const openStates=new Set(['placed','packing']);
+function staff(user){
+ if(!['staff','owner'].includes(user.role))throw fail(403,'Staff access required.');
+}
+
+export function pickListPanel(db,req,user){
+ staff(user);
+ const number=new URL(req.url,'http://localhost').searchParams.get('page')??'1';
+ if(!/^[1-9]\d{0,4}$/.test(number))throw fail(422,'Choose a valid page.');
+ const page=Number(number);
+ const rows=db.prepare(`SELECT o.id,o.created_at,${state} AS state ${from}
+   WHERE ${state} IN ('placed','packing')
+   ORDER BY o.created_at,o.id LIMIT ? OFFSET ?`).all(pageSize+1,(page-1)*pageSize);
+ return `<p>Select up to ${maxOrders} demo orders on this page. Only placed or packing orders can be included.</p>
+ <p>Generating a list does not change orders, shipping, payments, or stock.</p>
+ ${rows.length?`<form method="post" action="${path}">
+ <input type="hidden" name="csrf" value="${h(user.csrf)}">
+ <fieldset><legend>Orders to pick</legend>
+ ${rows.slice(0,pageSize).map(r=>`<label class="pick-order"><span><input type="checkbox" name="order" value="${h(r.id)}"> ${h(demoRef(r.id))}</span>
+ <span>${labels[r.state]} · ${h(r.created_at)} UTC</span></label>`).join('')}
+ </fieldset><button>Generate packing list</button></form>`:'<p>No placed or packing orders on this page.</p>'}
+ <nav aria-label="Picking pages">
+ ${page>1?`<a href="${path}?page=${page-1}">Previous page</a> · `:''}Page ${page}
+ ${rows.length>pageSize?` · <a href="${path}?page=${page+1}">Next page</a>`:''}
+ </nav><p><a href="/admin/orders">Back to demo orders</a></p>`;
+}
+
+function collect(db,ids){
+ const selected=db.prepare(`SELECT o.id,${state} AS state,
+   i.product_id AS sku,i.name,i.quantity ${from}
+   LEFT JOIN order_items i ON i.order_id=o.id WHERE o.id IN (${ids.map(()=>'?').join(',')})
+   ORDER BY o.created_at,o.id,i.product_id`).all(...ids);
+ const orders=new Map(),counts=new Map();
+ for(const r of selected){
+  if(!openStates.has(r.state)||r.sku===null)throw fail(409,'An order is no longer eligible. Choose the orders again.');
+  if(!orders.has(r.id))orders.set(r.id,{id:r.id,state:r.state,lines:[]});
+  orders.get(r.id).lines.push({sku:r.sku,name:r.name,quantity:r.quantity});
+  if(!counts.has(r.sku))counts.set(r.sku,{sku:r.sku,names:new Set(),units:0});
+  const totals=counts.get(r.sku);
+  totals.units+=r.quantity;
+  totals.names.add(r.name);
+ }
+ if(orders.size!==ids.length)throw fail(409,'An order is no longer eligible. Choose the orders again.');
+ return {orders:[...orders.values()],picks:[...counts.values()].sort((a,b)=>a.sku.localeCompare(b.sku))};
+}
+
+export function packingList(db,user,form){
+ staff(user);
+ const ids=form.getAll('order');
+ if(!ids.length||ids.length>maxOrders||new Set(ids).size!==ids.length||ids.some(id=>!uuid.test(id))){
+  throw fail(422,'Select 1 to 15 different demo orders.');
+ }
+ const {orders,picks}=collect(db,ids);
+ const units=picks.reduce((total,p)=>total+p.units,0);
+ return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+ <title>Demo batch packing list | Hari House</title><link rel="stylesheet" href="/shop.css"><script type="module" src="/print-order.js"></script></head>
+ <body class="order-summary"><main class="wrap admin pick-sheet">
+ <nav class="order-summary-controls" aria-label="Packing list actions"><a href="${path}">Choose different orders</a>
+ <button id="summary-print" type="button" class="pill" hidden>Print or save as PDF</button></nav>
+ <h1>Demo batch packing list</h1>
+ <p class="summary-notice"><strong>Demo only.</strong> Not a shipping label. This list does not mark anything packed or shipped.</p>
+ <p>${orders.length} order(s) · ${picks.length} SKU(s) · ${units} unit(s)</p>
+ <h2>Pick totals by SKU</h2>
+ <table><thead><tr><th scope="col">SKU</th><th scope="col">Name as ordered</th><th scope="col">Units</th><th scope="col">Picked</th></tr></thead>
+ <tbody>${picks.map(p=>`<tr><th scope="row">${h(p.sku)}</th><td>${[...p.names].map(h).join(' / ')}</td>
+ <td>${p.units}</td><td><span class="pick-blank" aria-hidden="true"></span></td></tr>`).join('')}</tbody></table>
+ <h2>Split picked units by order</h2>
+ ${orders.map(o=>`<section class="pick-split"><h3>${h(demoRef(o.id))} · ${labels[o.state]}</h3>
+ <ul>${o.lines.map(line=>`<li>${h(line.sku)} · ${h(line.name)} × ${line.quantity}</li>`).join('')}</ul></section>`).join('')}
+ </main></body></html>`;
+}
