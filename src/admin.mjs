@@ -1,3 +1,4 @@
+import {confirmDraftPublication,draftPublicationPanel,previewDraftPublication} from './publish-drafts.mjs';
 import {bulkCreate,bulkPreview,importPanel} from './bulk-products.mjs';
 import {adminRehearsal} from './admin-rehearsal.mjs';
 import {backupPanel,currentCatalogueSkus,exportCatalogue} from './catalogue-backup.mjs';
@@ -159,6 +160,8 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         generateAdminSitemap(db,user,form,origin,now());
         return redirect('/admin/sitemap');
       }
+      if(path==='/admin/publish-drafts/preview')return reply(200,screen('Review draft publication',previewDraftPublication(db,user,form,now())));
+      if(path==='/admin/publish-drafts/confirm')return reply(200,screen('Draft listings published',confirmDraftPublication(db,user,form,now())));
       if(path==='/admin/bulk-products/preview')return reply(200,screen('Preview draft products',bulkPreview(db,user,form,now())));
       if(path==='/admin/bulk-products/create')return reply(201,screen('Draft products created',bulkCreate(db,user,form,now())));
       if(path==='/admin/catalogue-backup/download'){
@@ -203,6 +206,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       return res.writeHead(200,{...headers,'Content-Type':'application/json; charset=utf-8',
         'X-Robots-Tag':'noindex, nofollow'}).end(JSON.stringify({skus}));
     }
+    if(path==='/admin/publish-drafts')return reply(200,screen('Publish draft listings',draftPublicationPanel(db,req,user)));
     if(path==='/admin/bulk-products')return reply(200,screen('Bulk draft products',importPanel(user)));
     if(path==='/admin/catalogue-backup')return reply(200,screen('Catalogue backup',backupPanel(user)));
     if(path==='/admin/launch')return reply(200,screen('Launch readiness',launchPanel(db,user,{origin,smtpCapturePort,customerOtpEnabled})));
@@ -242,7 +246,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       const rows=db.prepare('SELECT * FROM listings ORDER BY rowid DESC').all();
       const history=db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 40').all();
       return reply(200,screen('Catalogue',`<p>Signed in as ${h(user.name)} · ${h(user.role)}</p>
-        ${user.role==='owner'?'<a href="/admin/launch">Launch readiness</a> · <a href="/admin/catalogue-backup">Catalogue backup</a> · <a href="/admin/bulk-products">Bulk draft products</a> · ':''}<a href="/admin/storefront">Storefront editor</a> · <a href="/admin/help">Help &amp; Contact</a> · <a href="/admin/guides">Growing guides</a> · <a href="/admin/sitemap">Sitemap</a> · <a href="/admin/coupons">Coupons</a> · <a href="/admin/messages">Order messages</a> · <a href="/admin/integrations">Integrations</a> · <a href="/admin/checkout-otp">Checkout OTP</a> · <a href="/admin/orders">Demo orders</a>${user.role==='owner'?' · <a href="/admin/reports/orders">Order report</a>':''} · <a href="/admin/support">Order support</a> · <a href="/admin/returns">Return reviews</a> · <a href="/admin/inventory">SKU inventory</a> · <a href="/admin/delivery">Demo delivery rules</a> · <a href="/admin/new">Create draft</a><ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.id)}</a> · ${h(listingState(r))}</li>`).join('')}</ul>
+        ${user.role==='owner'?'<a href="/admin/launch">Launch readiness</a> · <a href="/admin/catalogue-backup">Catalogue backup</a> · <a href="/admin/bulk-products">Bulk draft products</a> · <a href="/admin/publish-drafts">Publish draft listings</a> · ':''}<a href="/admin/storefront">Storefront editor</a> · <a href="/admin/help">Help &amp; Contact</a> · <a href="/admin/guides">Growing guides</a> · <a href="/admin/sitemap">Sitemap</a> · <a href="/admin/coupons">Coupons</a> · <a href="/admin/messages">Order messages</a> · <a href="/admin/integrations">Integrations</a> · <a href="/admin/checkout-otp">Checkout OTP</a> · <a href="/admin/orders">Demo orders</a>${user.role==='owner'?' · <a href="/admin/reports/orders">Order report</a>':''} · <a href="/admin/support">Order support</a> · <a href="/admin/returns">Return reviews</a> · <a href="/admin/inventory">SKU inventory</a> · <a href="/admin/delivery">Demo delivery rules</a> · <a href="/admin/new">Create draft</a><ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.id)}</a> · ${h(listingState(r))}</li>`).join('')}</ul>
         <h2>Recent activity</h2><ol>${history.map(r=>`<li>${h(r.at)} UTC · ${h(r.actor)} · ${h(r.action)} · ${h(r.target)}${r.sku?` / ${h(r.sku)}`:''} · v${r.version}</li>`).join('')}</ol>
         <form method="post" action="/admin/logout">${hidden('csrf',user.csrf)}<button>Sign out</button></form>`));
     }

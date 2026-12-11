@@ -1,0 +1,87 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createApp,openDatabase} from '../src/server.mjs';
+import {issueTicket} from '../src/access.mjs';
+
+test('owner batch publication binds the reviewed revisions, is atomic, and excludes retired listings',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'hari-batch-publication-')),dbPath=join(dir,'demo.sqlite');
+ let clock=Date.parse('2026-12-11T10:30:00Z');
+ const db=openDatabase(dbPath),server=createApp({dbPath,now:()=>clock,origin:'https://harihouse.example'});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(async()=>{await new Promise(resolve=>server.close(resolve));db.close();await rm(dir,{recursive:true,force:true});});
+ const base='http://127.0.0.1:'+server.address().port;
+ const get=(path,u={})=>fetch(base+path,{headers:{cookie:u.cookie??''}});
+ const read=async(path,u)=>await (await get(path,u)).text();
+ const post=(path,data,u={})=>{
+  const body=new URLSearchParams(data);body.set('csrf',u.csrf??'');
+  return fetch(base+path,{method:'POST',redirect:'manual',headers:{origin:base,cookie:u.cookie??''},body});
+ };
+ const login=async(name,role)=>{
+  const r=await post('/admin/login',{code:issueTicket(db,name,role)});
+  assert.equal(r.status,303);
+  const cookie=r.headers.get('set-cookie').split(';')[0];
+  return {cookie,csrf:(await read('/admin',{cookie})).match(/name="csrf" value="([^"]+)"/)[1]};
+ };
+ const owner=await login('publish-owner','owner'),staff=await login('publish-helper','staff');
+ const root='/admin/publish-drafts';
+ const field=(sku,name)=>({sku,type:'seeds',name,pack:'1 packet',price:8900,shipping:'standard'});
+ for(const [id,name] of [['first-draft','First draft seed'],['second-draft','Second draft seed']])
+  assert.equal((await post('/admin/create',field(id,name),owner)).status,303);
+ assert.equal((await post('/admin/first-draft/variant',{...field('first-large','First larger packet'),version:1},staff)).status,303);
+ assert.equal((await post('/admin/first-draft/product-seo',{sku:'first-large',version:2,seo_noindex:'on'},staff)).status,303);
+ assert.equal((await post('/admin/trowel/unpublish',{version:1},owner)).status,303);
+ assert.equal((await get(root)).status,401);
+ assert.equal((await get(root,staff)).status,403);
+ assert.match(await read(root,owner),/First draft seed/);
+ assert.doesNotMatch(await read(root,owner),/Wooden-Handle Trowel/);
+ const options=[['draft','first-draft'],['draft','second-draft']];
+ const preview=(selection=options,u=owner)=>post(root+'/preview',selection,u);
+ const confirm=(body,u=owner)=>post(root+'/confirm',body,u);
+ const review=async()=>{
+  const r=await preview();assert.equal(r.status,200);
+  const html=await r.text();
+  assert.match(html,/First larger packet/);
+  assert.match(html,/Nothing has been published/);
+  const params=new URLSearchParams();
+  for(const [,name,value] of html.matchAll(/name="(selection|expiry|signature)" value="([^"]+)"/g))params.append(name,value);
+  return params;
+ };
+ assert.equal((await preview(options,staff)).status,403);
+ assert.equal((await preview([options[0],options[0]])).status,422);
+ assert.equal((await preview([['draft','trowel']])).status,409);
+ assert.equal((await preview([])).status,422);
+ const expired=await review();
+ assert.equal((await confirm(expired)).status,422);
+ expired.set('confirm','on');
+ clock+=600000;
+ assert.equal((await confirm(expired)).status,409);
+ const stale=await review();stale.set('confirm','on');
+ const modified=new URLSearchParams(stale);
+ modified.set('selection','first-draft:999');
+ assert.equal((await confirm(modified)).status,409);
+ assert.equal((await confirm(stale,staff)).status,403);
+ assert.equal((await post('/admin/second-draft/edit',{...field('second-draft','Edited seed'),version:1},staff)).status,303);
+ assert.equal((await confirm(stale)).status,409);
+ assert.equal((await get('/products/first-draft')).status,404);
+ assert.equal((await get('/products/second-draft')).status,404);
+
+ assert.equal((await post('/admin/sitemap-save',{version:1,enabled:'on',products:'on'},owner)).status,303);
+ assert.doesNotMatch(await read('/sitemap.xml'),/first-draft|second-draft|first-large/);
+ const ready=await review();ready.set('confirm','on');
+ const result=await confirm(ready);
+ assert.equal(result.status,200);
+ assert.match(await result.text(),/Published 2 listing\(s\)/);
+ assert.equal((await get('/products/first-draft')).status,200);
+ assert.match(await read('/products/second-draft'),/Edited seed/);
+ const variant=await get('/products/first-large');
+ assert.equal(variant.status,200);
+ assert.equal(variant.headers.get('x-robots-tag'),'noindex, follow');
+ const map=await read('/sitemap.xml');
+ assert.match(map,/first-draft/);
+ assert.match(map,/second-draft/);
+ assert.doesNotMatch(map,/first-large|trowel/);
+ assert.equal((await confirm(ready)).status,409);
+});

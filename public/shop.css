@@ -167,3 +167,7 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
 .admin #draft-csv-file { min-width:0; width:100%; }
 .admin #draft-csv-text { width:100%; }
 .admin .bulk-confirm-csv[hidden] { display:none; }
+
+.publish-draft-row { border-top:1px solid var(--line); padding:.5rem 0; }
+.admin .publish-draft-row label,.admin .publish-confirm { display:flex; align-items:center; gap:.6rem; }
+.publish-draft-row a { margin-left:1.6rem; }
