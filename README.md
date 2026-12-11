@@ -408,3 +408,12 @@ separate from the cart, requires no account, and does not reserve stock.
 remove up to 12 spots. Each spot has a space type, a personal planning status
 and an optional note. Plans stay in the current browser and do not create
 an order, recommend species or certify that a tree fits a specific site.
+
+## Resume a demo checkout
+
+A reviewed basket can resume after refreshing the same browser tab. If a
+confirmation may have gone through, the shopper can retry the same order
+key; the server either returns the existing order or checks the same hold.
+The app never automatically confirms an order on refresh and does not save
+the OTP itself. Prices, stock, delivery and OTP requirements are still
+enforced by the server. Recovery does not transfer to another device.
