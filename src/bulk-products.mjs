@@ -94,5 +94,5 @@ export function bulkCreate(db,user,form,now){
  const rows=createCatalogueDrafts(db,user,parse(raw));
  return `<p>Created ${rows.length} private draft(s). Nothing was published.</p>
  <ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.sku)}">${h(r.name)}</a></li>`).join('')}</ul>
- <p><a href="/admin/bulk-products">Import another CSV</a></p>`;
+ <p><a href="/admin/bulk-products">Import another CSV</a> · <a href="/admin/publish-drafts">Review drafts for publication</a></p>`;
 }

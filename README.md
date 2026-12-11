@@ -374,3 +374,13 @@ listing and one SKU. Existing IDs, duplicate rows and invalid fields reject
 the batch before anything is saved. Use the example headings in Admin;
 prices are in paise and optional weights are in grams. The entire batch is
 saved together as private drafts. Publication is a separate owner action.
+
+## Review and publish several drafts together
+
+Under **Admin → Publish draft listings**, the owner can select up to 20
+private listings on one page and review every variant and price before
+publishing. The reviewed revisions are checked again at confirmation.
+If any listing changed or no longer passes validation, none are published.
+Retired listings and edits to already-published listings stay on the
+individual listing workflow. Publishing here changes only the demo
+storefront, not deployment or payment settings.

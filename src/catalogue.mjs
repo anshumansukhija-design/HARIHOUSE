@@ -135,6 +135,7 @@ function validatePublication(db,listing) {
     if(row.parcel_g!==null)integer(row.parcel_g,'parcel weight',1000000,1);
     if(!shippingClasses.includes(row.shipping)||row.category!==types[listing.type])throw fail(422,'Check variant classification.');
   }
+  return rows;
 }
 
 
@@ -214,6 +215,45 @@ export function createCatalogueDrafts(db,user,forms,{preview=false}={}){
   });
 }
 
+function setListingPublication(db,id,version,active){
+  db.prepare('DELETE FROM published_variants WHERE listing_id=?').run(id);
+  db.prepare('UPDATE listing_care_profiles SET published=CASE WHEN ? THEN draft ELSE NULL END WHERE listing_id=?').run(active?1:0,id);
+  db.prepare(`UPDATE product_search_settings SET
+    published_title=CASE WHEN ? THEN draft_title END,
+    published_description=CASE WHEN ? THEN draft_description END,
+    published_noindex=CASE WHEN ? THEN draft_noindex END
+    WHERE sku IN (SELECT id FROM products WHERE listing_id=?)`).run(active?1:0,active?1:0,active?1:0,id);
+  db.prepare('UPDATE listings SET status=?, version=?, published_version=NULL, retired=? WHERE id=?').run(active?'active':'draft',version,active?0:1,id);
+}
+
+export const maxPublishBatch=20;
+export function publishDraftBatch(db,user,choices,{preview=false}={}){
+  if(user.role!=='owner')throw fail(403,'Only the owner can publish draft listings.');
+  if(!Array.isArray(choices)||!choices.length||choices.length>maxPublishBatch)throw fail(422,'Select 1 to 20 draft listings.');
+  return transaction(db,()=>{
+    const seen=new Set();
+    const listing=db.prepare('SELECT * FROM listings WHERE id=?');
+    const rows=choices.map(({id,version})=>{
+      if(typeof id!=='string'||!/^[a-z][a-z0-9-]{0,39}$/.test(id)||seen.has(id))
+        throw fail(422,'Select each valid draft at most once.');
+      seen.add(id);
+      const row=listing.get(id);
+      if(!row||row.status!=='draft'||row.retired||(!preview&&row.version!==version))
+        throw fail(409,'A selected draft changed or is no longer eligible. Review the batch again.');
+      try{return {id:row.id,version:row.version,variants:validatePublication(db,row)}}
+      catch(error){
+        if(!error.status)throw error;
+        throw fail(error.status,'Listing '+id+': '+error.message);
+      }
+    });
+    if(!preview)for(const row of rows){
+      setListingPublication(db,row.id,row.version+1,true);
+      audit(db,user.name,'publish',row.id,row.version+1);
+    }
+    return rows;
+  });
+}
+
 export function save(db,user,id,form,action) {
   return transaction(db,()=>{
     const listing=id && db.prepare('SELECT * FROM listings WHERE id=?').get(id);
@@ -225,14 +265,7 @@ export function save(db,user,id,form,action) {
       const active=action==='publish';
       if((listing.status==='active')===active && !(active && listing.published_version!==null))throw fail(409,'Listing status already changed.');
       if(active)validatePublication(db,listing);
-      db.prepare('DELETE FROM published_variants WHERE listing_id=?').run(id);
-      db.prepare('UPDATE listing_care_profiles SET published=CASE WHEN ? THEN draft ELSE NULL END WHERE listing_id=?').run(active?1:0,id);
-      db.prepare(`UPDATE product_search_settings SET
-        published_title=CASE WHEN ? THEN draft_title END,
-        published_description=CASE WHEN ? THEN draft_description END,
-        published_noindex=CASE WHEN ? THEN draft_noindex END
-        WHERE sku IN (SELECT id FROM products WHERE listing_id=?)`).run(active?1:0,active?1:0,active?1:0,id);
-      db.prepare('UPDATE listings SET status=?, version=?, published_version=NULL, retired=? WHERE id=?').run(active?'active':'draft',version,active?0:1,id);
+      setListingPublication(db,id,version,active);
     } else if(action==='product-seo'){
       const sku=field(form.get('sku'),'SKU',40);
       if(!db.prepare('SELECT 1 FROM products WHERE id=? AND listing_id=?').get(sku,id))throw fail(404,'Variant not found in this listing.');
