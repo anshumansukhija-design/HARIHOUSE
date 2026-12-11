@@ -185,3 +185,13 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
 .saved-page ul { padding:0; list-style:none; }
 .saved-page li { display:flex; justify-content:space-between; align-items:center; gap:.6rem; flex-wrap:wrap; padding:.8rem 0; border-bottom:1px solid var(--line); }
 .saved-page li a { font-weight:700; }
+
+.planting-plan p { margin-bottom:.6rem; }
+.planting-plan form:not([hidden]) { display:grid; gap:.8rem; padding:1rem; margin-block:1rem; background:var(--paper); border:1px solid var(--line); border-radius:.7rem; }
+.planting-plan label { display:grid; gap:.2rem; font-weight:650; }
+.planting-plan input,.planting-plan select { min-height:44px; min-width:0; width:100%; font:inherit; padding:.4rem; }
+.plan-actions { display:flex; flex-wrap:wrap; gap:.55rem; margin-top:.5rem; }
+.plan-actions [hidden] { display:none; }
+.planting-plan ol { padding-left:1.3rem; }
+.planting-plan li { border-bottom:1px solid var(--line); margin-block:1rem; padding-bottom:1rem; }
+.planting-plan h3 { margin-bottom:.55rem; }

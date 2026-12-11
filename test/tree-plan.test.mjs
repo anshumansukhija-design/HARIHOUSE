@@ -1,0 +1,42 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {createApp} from '../src/server.mjs';
+import {PLAN_KEY,MAX_SPOTS,readSpots,saveSpot,removeSpot} from '../public/tree-plan-store.mjs';
+
+test('planting plans preserve distinct spots, validate fields and reject stale edits',()=>{
+ const memory=new Map([['sprig-soil-cart','{"pot":1}']]);
+ const storage={getItem:k=>memory.get(k)??null,setItem:(k,v)=>memory.set(k,v),removeItem:k=>memory.delete(k)};
+ const a=randomUUID(),b=randomUUID();
+ const values={label:'North corner',space:'ground',stage:'check',note:'Check mature width'};
+ assert.deepEqual(readSpots(storage),[]);
+ assert.equal(saveSpot(storage,a,0,values).revision,1);
+ saveSpot(storage,b,0,{...values,label:'Community site',space:'shared',stage:'reviewed'});
+ saveSpot(storage,a,1,{...values,stage:'planted'});
+ assert.throws(()=>saveSpot(storage,a,1,values),/changed in another tab/);
+ assert.throws(()=>removeSpot(storage,a,1),/changed in another tab/);
+ assert.throws(()=>saveSpot(storage,randomUUID(),0,{...values,space:'unknown'}),/Choose a space/);
+ assert.throws(()=>saveSpot(storage,randomUUID(),0,{...values,note:'a'.repeat(181)}),/your note/);
+ assert.deepEqual(readSpots(storage).map(r=>r.stage),['planted','reviewed']);
+ removeSpot(storage,a,2);
+ assert.equal(readSpots(storage)[0].id,b);
+ for(let i=1;i<MAX_SPOTS;i++)saveSpot(storage,randomUUID(),0,values);
+ assert.throws(()=>saveSpot(storage,randomUUID(),0,values),/up to 12/);
+ assert.equal(memory.get('sprig-soil-cart'),'{"pot":1}');
+ memory.set(PLAN_KEY,'not JSON');
+ assert.deepEqual(readSpots(storage),[]);
+});
+
+test('planting planner is linked from the storefront and not indexed',async t=>{
+ const server=createApp({dbPath:':memory:'});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const base='http://127.0.0.1:'+server.address().port;
+ const planner=await fetch(base+'/tree-plan');
+ assert.equal(planner.status,200);
+ assert.equal(planner.headers.get('x-robots-tag'),'noindex, nofollow');
+ assert.equal(planner.headers.get('cache-control'),'no-store');
+ assert.match(await planner.text(),/Your plan stays in this browser/);
+ assert.match(await (await fetch(base)).text(),/href="\/tree-plan">Open my planting plan/);
+ assert.equal((await fetch(base+'/tree-plan',{method:'POST'})).status,404);
+});
