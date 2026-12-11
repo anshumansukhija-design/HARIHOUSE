@@ -1,0 +1,112 @@
+import {escapeHtml as h} from '../public/html.mjs';
+import {digest,token,transaction,fail,save,types,shippingClasses,audit} from './catalogue.mjs';
+import {productPage} from './product-page.mjs';
+
+function screen(title,content){
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${h(title)} | Hari House</title><link rel="stylesheet" href="/shop.css"></head><body><main class="wrap admin"><a href="/admin">Hari House catalogue</a><h1>${h(title)}</h1>${content}</main></body></html>`;
+}
+const hidden=(name,value)=>`<input type="hidden" name="${name}" value="${h(value)}">`;
+function input(label,name,value='',attrs='required'){
+  return `<label>${label}<input name="${name}" value="${h(value??'')}" ${attrs}></label>`;
+}
+function select(label,name,values,current){
+  return `<label>${label}<select name="${name}">${values.map(v=>`<option ${v===current?'selected':''}>${h(v)}</option>`).join('')}</select></label>`;
+}
+function editor(user,listing,variant){
+  const [pack,...note]=(variant?.details??'').split(' · ');
+  const action=variant?'edit':listing?'variant':'create';
+  return `<form method="post" action="/admin/${listing?listing.id+'/':''}${action}">
+    ${hidden('csrf',user.csrf)}${hidden('version',listing?.version??0)}
+    ${input('SKU','sku',variant?.id,variant?'readonly':'required maxlength="40"')}
+    ${input('Variant name','name',variant?.name)}
+    ${select('Listing type','type',Object.keys(types),listing?.type)}
+    ${input('Listing care notes','care',listing?.care,'maxlength="400"')}
+    ${input('Unit or pack size','pack',pack)}
+    ${input('Example use or material','note',note.join(' · '),'maxlength="200"')}
+    ${input('Price (INR paise)','price',variant?.price_minor,'type="number" required min="0" step="1"')}
+    ${input('Parcel weight (grams, optional)','weight',variant?.parcel_g,'type="number" min="1" step="1"')}
+    ${select('Shipping class','shipping',shippingClasses,variant?.shipping)}
+    <button>Save draft</button></form>`;
+}
+
+async function readForm(req){
+  if(req.headers['content-type']?.split(';')[0]!=='application/x-www-form-urlencoded')throw fail(415,'Expected a form.');
+  const chunks=[];let size=0;
+  for await(const chunk of req){
+    size+=chunk.length;
+    if(size>16384)throw fail(413,'Form too large.');
+    chunks.push(chunk);
+  }
+  return new URLSearchParams(Buffer.concat(chunks).toString());
+}
+
+export async function admin(db,req,res,path,headers){
+  const host=req.headers.host??'';
+  const local=/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)&&['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+  const reply=(status,html)=>res.writeHead(status,{...headers,'Content-Type':'text/html; charset=utf-8','Referrer-Policy':'same-origin','X-Robots-Tag':'noindex, nofollow'}).end(html);
+  const redirect=location=>res.writeHead(303,{...headers,Location:location}).end();
+  if(!local)return reply(404,screen('Page unavailable',''));
+  try{
+    const post=req.method==='POST';
+    if(!post && req.method!=='GET')throw fail(405,'Method unavailable.');
+    if(post && req.headers.origin!=='http://'+host && req.headers.origin!=='https://'+host)throw fail(403,'Open the local admin form.');
+    if(path==='/admin/login'){
+      if(!post)return reply(200,screen('Local sign-in','<form method="post"><label>One-time code<input name="code" type="password" required autocomplete="off"></label><button>Sign in</button></form>'));
+      const form=await readForm(req);
+      const session=transaction(db,()=>{
+        const ticket=db.prepare('DELETE FROM tickets WHERE hash=? AND expires>? RETURNING actor').get(digest(form.get('code')??''),Date.now());
+        if(!ticket)throw fail(401,'Code invalid or expired.');
+        const secret=token();
+        db.prepare('DELETE FROM sessions WHERE expires<=?').run(Date.now());
+        db.prepare('INSERT INTO sessions VALUES(?,?,?,?)').run(digest(secret),ticket.actor,token(),Date.now()+3600000);
+        audit(db,ticket.actor,'sign-in',ticket.actor,0);
+        return secret;
+      });
+      res.setHeader('Set-Cookie','__Host-hari='+session+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=3600');
+      return redirect('/admin');
+    }
+    const cookie=/(?:^|;\s*)__Host-hari=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie??'');
+    const user=cookie&&db.prepare('SELECT o.*,s.csrf FROM sessions s JOIN operators o ON o.name=s.actor WHERE s.hash=? AND s.expires>?').get(digest(cookie[1]),Date.now());
+    if(!user) return reply(401,screen('Sign-in required','<a href="/admin/login">Sign in locally</a>'));
+    const parts=path.split('/').slice(2);
+    if(post){
+      const form=await readForm(req);
+      if(form.get('csrf')!==user.csrf)throw fail(403,'Invalid form token.');
+      if(path==='/admin/logout'){
+        db.prepare('DELETE FROM sessions WHERE hash=?').run(digest(cookie[1]));
+        res.setHeader('Set-Cookie','__Host-hari=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0');
+        return redirect('/admin/login');
+      }
+      const action=parts.at(-1);
+      if(!(path==='/admin/create'||(parts.length===2&&/^[a-z][a-z0-9-]{0,39}$/.test(parts[0])&&['edit','variant','publish','unpublish'].includes(action))))throw fail(404,'Action not found.');
+      const id=save(db,user,parts.length===2?parts[0]:null,form,action);
+      return redirect('/admin/listing/'+id);
+    }
+    if(path==='/admin'){
+      const rows=db.prepare('SELECT * FROM listings ORDER BY rowid DESC').all();
+      const history=db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 40').all();
+      return reply(200,screen('Catalogue',`<p>Signed in as ${h(user.name)} · ${h(user.role)}</p>
+        <a href="/admin/new">Create draft</a><ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.id)}</a> · ${h(r.status)}</li>`).join('')}</ul>
+        <h2>Recent activity</h2><ol>${history.map(r=>`<li>${h(r.at)} UTC · ${h(r.actor)} · ${h(r.action)} · ${h(r.target)}${r.sku?` / ${h(r.sku)}`:''} · v${r.version}</li>`).join('')}</ol>
+        <form method="post" action="/admin/logout">${hidden('csrf',user.csrf)}<button>Sign out</button></form>`));
+    }
+    if(path==='/admin/new')return reply(200,screen('Create draft',editor(user)));
+    if(parts.length===2&&parts[0]==='preview'){
+      const p=db.prepare('SELECT p.*,l.care FROM products p JOIN listings l ON l.id=p.listing_id WHERE p.id=?').get(parts[1]);
+      if(!p)throw fail(404,'Variant not found.');
+      return reply(200,productPage(p,db.prepare('SELECT id,name FROM products WHERE listing_id=?').all(p.listing_id),true));
+    }
+    if(parts.length!==2||parts[0]!=='listing')throw fail(404,'Page not found.');
+    const l=db.prepare('SELECT * FROM listings WHERE id=?').get(parts[1]);
+    if(!l)throw fail(404,'Listing not found.');
+    const variants=db.prepare('SELECT * FROM products WHERE listing_id=? ORDER BY rowid').all(l.id);
+    const action=l.status==='draft'?'publish':'unpublish';
+    return reply(200,screen(l.id,`<p>${l.status} · Revision ${l.version}</p>
+      ${variants.map(v=>`<section><h2>${h(v.name)}</h2><a href="/admin/preview/${h(v.id)}">Preview ${h(v.id)}</a>${l.status==='draft'?editor(user,l,v):''}</section>`).join('')}
+      ${l.status==='draft'?`<details><summary>Add variant</summary>${editor(user,l)}</details>`:''}
+      ${user.role==='owner'?`<form method="post" action="/admin/${h(l.id)}/${action}">${hidden('csrf',user.csrf)}${hidden('version',l.version)}<button>${action==='publish'?'Publish listing':'Unpublish listing'}</button></form>`:''}`));
+  }catch(error){
+    if(!error.status)throw error;
+    return reply(error.status,screen('Request could not be completed',`<p>${h(error.message)}</p><a href="/admin">Reopen catalogue</a>`));
+  }
+}

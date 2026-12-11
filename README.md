@@ -24,3 +24,13 @@ Open port **3000** from the Ports tab and leave forwarding private. Local develo
 ## Before a live launch
 
 Replace sample inventory and branding, build product and order management with authenticated admin access, add inventory reservation and customer workflows, then integrate shipping and payments in test mode first. Do not expose this development server to the public: demo order creation is intentionally unauthenticated and lacks production abuse controls.
+
+## Local catalogue administration
+
+The catalogue is a single-retailer development workspace. Admin routes require a loopback connection and a localhost or 127.0.0.1 host. Use the server and a browser on the same development computer. Keep forwarding private. Regular storefront browsing needs no operator account.
+
+A trusted developer with local database access provisions the first owner in an interactive terminal with `node src/dev-access.mjs owner garden-owner`. Open `http://localhost:3000/admin/login` and enter the generated one-time code. The code expires in five minutes. Use the same command for subsequent sign-ins. To provision a synthetic merchandising operator, use `node src/dev-access.mjs staff garden-editor` after the owner exists. Protect the local terminal and database as administrator access. Codes are displayed only in a terminal, never supplied on the command line. There is no default account or web registration. Sessions expire after one hour and sign-out invalidates the current session.
+
+Staff and owners can create and edit drafts, add uniquely identified variants and preview them. Only the owner can publish or unpublish the whole listing. Unpublish an active listing before editing it. SKU identifiers are permanent. The type and care notes apply to all variants; pack, price in paise, parcel weight in grams and shipping class belong to each SKU. Parcel weight may be left unknown. Shipping classes are descriptive only. Recent activity records the operator, change, listing and revision. Stale saves return a conflict and require reopening the listing.
+
+The first start upgrades the existing SQLite database to schema version 1 and maps each existing product to an active single-variant listing with its original ID. Subsequent starts preserve catalogue edits, order lines and draft visibility.

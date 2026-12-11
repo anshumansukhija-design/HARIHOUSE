@@ -3,7 +3,7 @@ import {escapeHtml} from "./html.mjs";
 const color = value => /^#[a-f0-9]{6}$/i.test(value) ? value : "inherit";
 let inventory=[];
 const $=id=>document.getElementById(id);
-const money=n=>new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:0}).format(n);
+const money=n=>new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",minimumFractionDigits:0,maximumFractionDigits:2}).format(n);
 const art={
  seed:'<rect x="33" y="14" width="78" height="104" rx="7" fill="currentColor"/><path d="M34 33h76m-76 66h76" stroke="#fff1d0" stroke-width="2"/><circle cx="72" cy="67" r="24" fill="#fff1d0"/><path d="M72 85V59m0 15Q57 74 56 61q15 1 16 13Zm0-7q0-14 14-15-1 14-14 15Z" stroke="currentColor" stroke-width="2.5" fill="currentColor"/>',
  pot:'<path d="M29 49h86l-11 61H41z" fill="currentColor"/><rect x="22" y="39" width="100" height="18" rx="4" fill="currentColor"/><path d="M34 51h76m-60 11 5 40m14-40 2 40m14-40-2 40m14-40-5 40" stroke="#fff6dc" stroke-width="2" opacity=".55"/>',
@@ -31,7 +31,7 @@ function renderCart(){
  $("cartFoot").hidden=!items.length;
  $("total").textContent=money(items.reduce((sum,p)=>sum+cart[p.id]*p.price,0));
 }
-for(const name of ["All","Seeds","Pots","Soil","Tools"]){const b=document.createElement("button");b.textContent=name;b.dataset.category=name;b.addEventListener("click",()=>select(name));$("filters").append(b)}
+for(const name of ["All","Seeds","Pots","Soil","Tools","Saplings","Supplies","Kits"]){const b=document.createElement("button");b.textContent=name;b.dataset.category=name;b.addEventListener("click",()=>select(name));$("filters").append(b)}
 $("query").addEventListener("input",renderProducts);
 $("products").addEventListener("click",e=>{if(e.target.dataset.add)update(e.target.dataset.add,1);if(e.target.id==="clearFilters"){$("query").value="";select("All");$("query").focus()}});
 $("cartRows").addEventListener("click",e=>{const {step,id}=e.target.dataset;if(!step)return;update(id,Number(step));const buttons=Array.from($("cartRows").querySelectorAll("button"));(buttons.find(b=>b.dataset.id===id&&b.dataset.step===step&&!b.disabled)||buttons.find(b=>!b.disabled)||$("closeCart")).focus()});
