@@ -14,7 +14,7 @@ export function missingProduct() {
   return page('Product not found', '<h1>Product not found</h1><p>This link does not match a product in our sample catalogue.</p><a class="pill" href="/#shop">Browse garden essentials</a>');
 }
 
-export function productPage(product, variants=[], preview=false, recordedBalance, profile=null, seo={}) {
+export function productPage(product, variants=[], preview=false, recordedBalance, profile=null, seo={}, photo=null) {
   const [pack, ...notes] = product.details.split(' · ');
   const noteLabel = product.id === 'pot' ? 'Material and design' : 'Example use';
   const price = new Intl.NumberFormat('en-IN', {style: 'currency', currency: 'INR'}).format(product.price_minor / 100);
@@ -25,6 +25,7 @@ export function productPage(product, variants=[], preview=false, recordedBalance
   return page(seo.title||product.name, `
     <p class="eyebrow">Sample catalogue · ${escapeHtml(product.category)}</p>
     <h1>${escapeHtml(product.name)}</h1>
+    ${photo?`<img class="product-photo" src="${preview?'/admin/photos/'+encodeURIComponent(product.id):'/media/products/'+encodeURIComponent(product.id)+'.jpg'}" alt="${escapeHtml(photo.alt)}">`:''}
     <p>Sample price <strong>${price}</strong></p>
     ${recordedBalance==null?'':`<p>Sample inventory count: ${recordedBalance} units.</p>`}
     ${preview?'':`<div class="product-actions" ${productAttr} ${stockAttr}>

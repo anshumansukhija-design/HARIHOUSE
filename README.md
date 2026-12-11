@@ -447,3 +447,13 @@ each order's quantities separately for splitting the picked stock. The
 private print/PDF view contains no prices, customer details, shipping labels
 or payment information. Generating it does not move orders to another
 stage or alter stock.
+
+## Product photos
+
+In the listing editor, expand **Product photo** for a variant. Choose a
+JPEG, PNG or WebP and add a short accessibility description. The browser
+resizes and re-encodes the photo for the store. Staff can save or remove
+draft photos; only owner publication makes the new image or removal
+visible. The storefront uses the original illustration when no photo is
+published. Photo files are not included in the version-one catalogue JSON
+backup. Keep your original authorised photos separately.

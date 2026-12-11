@@ -105,6 +105,11 @@ export function migrate(db,seedLegacyProducts) {
       published_title TEXT,
       published_description TEXT,
       published_noindex INTEGER CHECK(published_noindex IN (0,1))
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS product_photos(
+      sku TEXT PRIMARY KEY REFERENCES products(id),
+      draft BLOB, draft_alt TEXT,
+      published BLOB, published_alt TEXT
     ) STRICT;`);
   });
 }
@@ -158,6 +163,27 @@ export function productSeo(db,sku,preview=false){
   const r=db.prepare('SELECT * FROM product_search_settings WHERE sku=?').get(sku);
   return preview?{title:r?.draft_title,description:r?.draft_description,noindex:r?.draft_noindex===1}:
     {title:r?.published_title,description:r?.published_description,noindex:r?.published_noindex===1};
+}
+
+export function variantPhotoInfo(db,sku,preview=false){
+  const column=preview?'draft':'published';
+  return db.prepare(`SELECT ${column}_alt AS alt FROM product_photos WHERE sku=? AND ${column} IS NOT NULL`).get(sku);
+}
+
+export function saveVariantPhoto(db,user,sku,expected,image,altText){
+  if(!['owner','staff'].includes(user.role))throw fail(403,'Staff access required.');
+  return transaction(db,()=>{
+    const listing=db.prepare('SELECT l.* FROM listings l JOIN products p ON p.listing_id=l.id WHERE p.id=?').get(sku);
+    if(!listing)throw fail(404,'Variant not found.');
+    if(String(listing.version)!==expected)throw fail(409,'Listing changed. Reopen the editor.');
+    const alt=image?field(altText,'photo description',120):null;
+    freezeListing(db,listing);
+    db.prepare(`INSERT INTO product_photos(sku,draft,draft_alt) VALUES(?,?,?)
+      ON CONFLICT(sku) DO UPDATE SET draft=excluded.draft,draft_alt=excluded.draft_alt`).run(sku,image,alt);
+    db.prepare('UPDATE listings SET version=version+1 WHERE id=?').run(listing.id);
+    audit(db,user.name,image?'photo-draft-save':'photo-draft-remove',listing.id,listing.version+1,sku);
+    return listing.id;
+  });
 }
 
 export function listingState(listing){
@@ -223,6 +249,9 @@ function setListingPublication(db,id,version,active){
     published_description=CASE WHEN ? THEN draft_description END,
     published_noindex=CASE WHEN ? THEN draft_noindex END
     WHERE sku IN (SELECT id FROM products WHERE listing_id=?)`).run(active?1:0,active?1:0,active?1:0,id);
+  db.prepare(`UPDATE product_photos SET published=CASE WHEN ? THEN draft END,
+    published_alt=CASE WHEN ? THEN draft_alt END WHERE sku IN (SELECT id FROM products WHERE listing_id=?)`)
+    .run(active?1:0,active?1:0,id);
   db.prepare('UPDATE listings SET status=?, version=?, published_version=NULL, retired=? WHERE id=?').run(active?'active':'draft',version,active?0:1,id);
 }
 
