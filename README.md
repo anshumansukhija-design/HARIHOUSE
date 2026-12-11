@@ -220,3 +220,17 @@ hold, not a customer session. The hold's expiry, five-attempt limit and
 30-second resend cooldown apply. An already confirmed order can still be
 retried safely without a second order or redemption. No phone number,
 customer data, SMS or COD provider is used. The policy is off by default.
+
+## Demo order report and CSV export
+
+The local owner can open **Admin → Order report** to review original order
+amounts, discounts and saved delivery charges. Filter by inclusive order dates
+(India Standard Time, default last 30 days) and current fulfilment status.
+Orders without a saved delivery quote still count, but are excluded from the
+order-value total. Their delivery charge and order value are blank in the CSV.
+
+**Download orders CSV** exports the same filters, up to 5,000 rows. Shorten the
+range or filter by status for larger exports. Staff and guests cannot open or
+download the report. The export includes order references, not PINs, customer
+details, tracking secrets or staff notes. These amounts are not settlements,
+revenues, returns or evidence of payments.

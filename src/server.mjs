@@ -76,6 +76,7 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
     currency TEXT NOT NULL CHECK(currency='INR'), subtotal_minor INTEGER NOT NULL CHECK(subtotal_minor>=0),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   ) STRICT;
+  CREATE INDEX IF NOT EXISTS orders_created_at ON orders(created_at,id);
   CREATE TABLE IF NOT EXISTS order_items (
     order_id TEXT NOT NULL REFERENCES orders(id), product_id TEXT NOT NULL REFERENCES products(id), name TEXT NOT NULL,
     quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 99), unit_minor INTEGER NOT NULL CHECK(unit_minor>=0),
