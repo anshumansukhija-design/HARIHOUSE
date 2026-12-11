@@ -9,7 +9,7 @@ function clean(value){
  const {orderKey,basket,quote}=value??{};
  if(typeof orderKey!=='string'||!uuid.test(orderKey)||!basket||!quote||
     typeof basket.pin!=='string'||!/^0\d{5}$/.test(basket.pin)||
-    typeof basket.coupon!=='string'||basket.coupon.length>32||!Array.isArray(basket.items)||
+    (basket.paymentDemo!==undefined&&basket.paymentDemo!=='cod-demo')||typeof basket.coupon!=='string'||basket.coupon.length>32||!Array.isArray(basket.items)||
     !basket.items.length||basket.items.length>MAX_PRODUCTS)return null;
  const seen=new Set(),items=[];
  for(const row of basket.items){
@@ -21,8 +21,10 @@ function clean(value){
  const discountMinor=quote.discountMinor??0;
  if(![subtotalMinor,shippingMinor,totalMinor,discountMinor,expiresAt].every(amount)||
    discountMinor>subtotalMinor||subtotalMinor+shippingMinor-discountMinor!==totalMinor)return null;
- return {orderKey,basket:{pin:basket.pin,coupon:basket.coupon,items},
-  quote:{subtotalMinor,shippingMinor,totalMinor,discountMinor,expiresAt,verificationRequired:verificationRequired===true},
+ const payment=basket.paymentDemo==='cod-demo'?{paymentDemo:'cod-demo'}:{};
+ if(basket.paymentDemo!==quote.paymentDemo)return null;
+ return {orderKey,basket:{pin:basket.pin,coupon:basket.coupon,items,...payment},
+  quote:{subtotalMinor,shippingMinor,totalMinor,discountMinor,expiresAt,verificationRequired:verificationRequired===true,...payment},
   uncertain:value.uncertain===true,verifiedHint:value.verifiedHint===true};
 }
 export function readCheckout(storage){

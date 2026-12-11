@@ -74,6 +74,7 @@ function renderCart(){
  $("releaseHold").hidden=!reviewed||uncertain;
  $("demoPin").readOnly=Boolean(reviewed);$("demoCoupon").readOnly=Boolean(reviewed);
  $("deliveryQuote").disabled=Boolean(reviewed);
+ $("demoPayment").disabled=Boolean(reviewed||orderPending);
  for(const b of $("cartRows").querySelectorAll("button"))if(reviewed)b.disabled=true;
 }
 for(const name of ["All","Seeds","Pots","Soil","Tools","Saplings","Supplies","Kits"]){const b=document.createElement("button");b.textContent=name;b.dataset.category=name;b.addEventListener("click",()=>select(name));$("filters").append(b)}
@@ -99,7 +100,7 @@ function persistReview(){
 }
 function reviewText(result){
  return "Review subtotal "+money(result.subtotalMinor/100)+", demo delivery "+money(result.shippingMinor/100)+
-   (result.discountMinor?", coupon −"+money(result.discountMinor/100):"")+", total "+money(result.totalMinor/100)+".";
+   (result.discountMinor?", coupon −"+money(result.discountMinor/100):"")+", total "+money(result.totalMinor/100)+"."+(result.paymentDemo==="cod-demo"?" Cash-on-delivery simulation selected.":"");
 }
 function restoreReview(){
  if(previewMode)return;
@@ -114,6 +115,7 @@ function restoreReview(){
  cart=Object.fromEntries(reviewedBasket.items.map(line=>[line.id,line.quantity]));
  $("demoPin").value=reviewedBasket.pin;
  $("demoCoupon").value=reviewedBasket.coupon;
+ $("demoPayment").value=reviewedBasket.paymentDemo??"none";
  $("checkoutStatus").textContent=uncertain?
    "A previous confirmation may have gone through. Retry to check the same demo order.":
    reviewText(reviewed)+" Resumed in this tab. The store will recheck your hold when you confirm.";
@@ -145,10 +147,11 @@ $("releaseHold").addEventListener("click",async()=>{
   $("checkoutStatus").textContent="Sample stock hold released. You can edit your cart.";
   $("checkout").focus();
  }catch{$("checkoutStatus").textContent="Could not release the hold yet. Retry or let it expire."}
- finally{orderPending=false;syncCart();$("checkout").disabled=false;$("releaseHold").disabled=false}
+ finally{orderPending=false;syncCart();renderCart();$("releaseHold").disabled=false}
 });
 function basket(){
- return reviewedBasket??{pin:$("demoPin").value,coupon:$("demoCoupon").value,items:Object.entries(cart).map(([id,quantity])=>({id,quantity}))};
+ return reviewedBasket??{pin:$("demoPin").value,coupon:$("demoCoupon").value,items:Object.entries(cart).map(([id,quantity])=>({id,quantity})),
+  ...($("demoPayment").value==="cod-demo"?{paymentDemo:"cod-demo"}:{})};
 }
 function deliveryResult(result){
  const list=document.createElement("ul");
@@ -161,7 +164,7 @@ function deliveryResult(result){
  sub.textContent="Eligible subtotal "+money(result.subtotalMinor/100)+" · Demo delivery "+money(result.shippingMinor/100)+(result.coupon?" · Coupon −"+money(result.coupon.discountMinor/100):"")+" · Total "+money(result.totalMinor/100);
  $("quoteResult").replaceChildren(list,sub);
 }
-for(const field of ["demoPin","demoCoupon"])$(field).addEventListener("input",()=>{
+for(const field of ["demoPin","demoCoupon","demoPayment"])$(field).addEventListener("input",()=>{
  if(!reviewed&&!orderPending){orderAttempt=null;$("quoteResult").textContent="";}
 });
 $("deliveryQuote").addEventListener("click",async ()=>{
@@ -223,6 +226,7 @@ $("checkout").addEventListener("click", async ()=>{
  if(confirming){uncertain=true;persistReview();}
  $("demoPin").readOnly=true;$("demoCoupon").readOnly=true;
  $("deliveryQuote").disabled=true;
+ $("demoPayment").disabled=true;
  try{
   const response=await fetch(confirming?"/api/demo-orders":"/api/demo-holds",
    {method:"POST",headers:{"Content-Type":"application/json","Idempotency-Key":orderAttempt},
@@ -251,7 +255,7 @@ $("checkout").addEventListener("click", async ()=>{
    $("checkoutStatus").textContent=reviewText(result)+" This sample stock hold lasts up to five minutes.";
    return;
   }
-  $("checkoutStatus").textContent="Demo order "+result.id.slice(0,8).toUpperCase()+" saved. No payment will be taken and nothing will ship.";
+  $("checkoutStatus").textContent="Demo order "+result.id.slice(0,8).toUpperCase()+" saved. No payment will be taken and nothing will ship."+(result.paymentDemo==="cod-demo"?" Cash-on-delivery simulation recorded.":"");
   if(/^\/track#[a-f0-9]{64}$/.test(result.trackingPath??"")){
    $("demoTrackingLink").href=result.trackingPath;
    $("savedTracking").hidden=false;
@@ -269,7 +273,7 @@ $("checkout").addEventListener("click", async ()=>{
   if(confirming){uncertain=true;renderCart()}
   $("checkoutStatus").textContent=confirming?"Could not confirm the order. Retry to check without creating a duplicate.":"Could not review the cart. Retry to check the same hold.";
  }
- finally{orderPending=false;syncCart();$("checkout").disabled=Boolean(reviewed?.verificationRequired&&!checkoutOtpVerified);$("releaseHold").disabled=false;$("demoPin").readOnly=Boolean(reviewed);$("demoCoupon").readOnly=Boolean(reviewed);$("deliveryQuote").disabled=Boolean(reviewed);}
+ finally{orderPending=false;syncCart();$("checkout").disabled=Boolean(reviewed?.verificationRequired&&!checkoutOtpVerified);$("releaseHold").disabled=false;$("demoPin").readOnly=Boolean(reviewed);$("demoCoupon").readOnly=Boolean(reviewed);$("deliveryQuote").disabled=Boolean(reviewed);$("demoPayment").disabled=Boolean(reviewed);}
 });
 async function init(){
  try{

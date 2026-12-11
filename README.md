@@ -417,3 +417,12 @@ key; the server either returns the existing order or checks the same hold.
 The app never automatically confirms an order on refresh and does not save
 the OTP itself. Prices, stock, delivery and OTP requirements are still
 enforced by the server. Recovery does not transfer to another device.
+
+## Cash-on-delivery simulation
+
+**Admin → Demo payment** lets the owner offer a cash-on-delivery simulation
+in demo checkout. It is off by default and needs a valid synthetic delivery
+quote. The reviewed payment choice is fixed for the stock hold and saved on
+the demo order. Switching the feature off stops new COD simulations but does
+not alter existing orders. This is not live COD, does not collect money or
+ship anything, and has no effect on the separately controlled checkout OTP.

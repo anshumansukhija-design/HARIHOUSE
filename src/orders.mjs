@@ -1,3 +1,4 @@
+import {orderPaymentChoice} from './demo-payment.mjs';
 import {savedCouponUse} from './coupons.mjs';
 import {createHash,createHmac,randomBytes} from 'node:crypto';
 import {fail,transaction} from './catalogue.mjs';
@@ -132,6 +133,7 @@ export function orderDetails(db,user,id,slip=false){
  const events=db.prepare('SELECT state,actor,note,at FROM order_progress_events WHERE order_id=? ORDER BY version DESC').all(id);
  const next=nextFor(order.state);
  return `<a href="/admin/orders">Back to orders</a><p>Status: <strong>${labels[order.state]}</strong> · No payment taken</p>
+ ${orderPaymentChoice(db,id)==='cod-demo'?'<p>Cash-on-delivery simulation recorded. Do not collect cash.</p>':''}
  <p>Placed ${h(order.created_at)} UTC</p><p>Synthetic PIN: ${h(order.synthetic_pin??'not supplied')}${stages.indexOf(order.state)>=3?' · Test dispatch reference '+trackingRef(id):''}</p>
  <h2>Original order items</h2><ul>${cards}</ul>
  <p>Items ${money(order.subtotal_minor)}${order.shipping_minor===null?' · No delivery quote saved':' · Delivery '+money(order.shipping_minor)+' · Total '+money(order.subtotal_minor+order.shipping_minor-(coupon?.discountMinor??0))}</p>

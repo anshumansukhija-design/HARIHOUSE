@@ -1,3 +1,4 @@
+import {demoCodEnabled,migrateDemoPayment,orderPaymentChoice,paymentChoice,paymentFields,saveOrderPaymentChoice} from './demo-payment.mjs';
 import {migratePolicies,policyPage} from './policies.mjs';
 import {migrateReorderLevels} from './inventory.mjs';
 import {helpPage,migrateHelp} from './help.mjs';
@@ -113,6 +114,7 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
  migrateReorderLevels(db);
  migrateDelivery(db);
  migrateOrders(db);
+ migrateDemoPayment(db);
  migrateSupport(db);
  migrateReturns(db);
  migrateCoupons(db);
@@ -154,20 +156,23 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
  const withShipping=(shipping,subtotalMinor,coupon)=>shipping.pin?{pin:shipping.pin,shippingMinor:shipping.shippingMinor,
   totalMinor:subtotalMinor+shipping.shippingMinor-(coupon?.discountMinor??0),
   ...(coupon?{couponCode:coupon.code,discountMinor:coupon.discountMinor}:{})}:{};
- const createOrder=(items,key,pin,coupon,otpRequired)=>{
+ const createOrder=(items,key,pin,coupon,otpRequired,choice)=>{
    const cart=JSON.stringify(items);
    db.exec('BEGIN IMMEDIATE');
    try{
     const previous=findOrder.get(key);
     if(previous){
       if(previous.cart_json!==cart)throw problem(409,'That retry key belongs to a different cart.');
+      if(choice!==orderPaymentChoice(db,previous.id))throw problem(409,'That retry key belongs to another demo payment choice.');
       const saved=orderDelivery(previous.id);
       const promotion=savedCouponUse(db,previous.id);
       if(pin!==saved.pin||coupon!==(promotion?.code??null))throw problem(409,'That retry key belongs to a different cart or delivery review.');
       const tracking=trackingPath(db,previous.id,key,now());
       db.exec('COMMIT');
-      return {status:200,trackingPath:tracking,id:previous.id,currency:previous.currency,subtotalMinor:previous.subtotal_minor,...withShipping(saved,previous.subtotal_minor,promotion)};
+      return {status:200,trackingPath:tracking,id:previous.id,currency:previous.currency,subtotalMinor:previous.subtotal_minor,...paymentFields(choice),...withShipping(saved,previous.subtotal_minor,promotion)};
     }
+    if(choice==='cod-demo'&&!demoCodEnabled(db))throw problem(409,'The cash-on-delivery simulation is off. Review your cart again.');
+    if(choice==='cod-demo'&&pin===undefined)throw problem(409,'Review synthetic delivery before choosing cash on delivery.');
     const lines=catalogueLines(items);
     const checkedAt=now();
     expireReservations(db,checkedAt);
@@ -177,7 +182,7 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
     let delivery;
     if(savedQuote||pin!==undefined||coupon){
       if(!savedQuote)throw problem(409,'Review the basket and delivery fee before confirming.');
-      try{delivery=quoteDemoCheckout(db,pin,items,coupon??'',checkedAt);}
+      try{delivery={...quoteDemoCheckout(db,pin,items,coupon??'',checkedAt),...paymentFields(choice)};}
       catch(error){if(error.status===422)throw problem(409,'Delivery or coupon terms changed. Review your cart again.');throw error;}
       if(!delivery.allEligible||savedQuote.quote_json!==JSON.stringify(delivery))
         throw problem(409,'Delivery or price changed. Review your cart again.');
@@ -188,9 +193,10 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
     for(const line of lines)addLine.run(id,line.id,line.name,line.quantity,line.unitMinor);
     if(delivery)db.prepare('INSERT INTO demo_order_delivery VALUES(?,?,?,?)').run(id,delivery.shippingMinor,delivery.rulesVersion,delivery.pin);
     saveCouponUse(db,id,delivery,checkedAt);
+    saveOrderPaymentChoice(db,id,choice);
     const tracking=trackingPath(db,id,key,checkedAt);
     db.exec('COMMIT');
-    return {status:201,trackingPath:tracking,id,currency:'INR',subtotalMinor,...withShipping(delivery??{},subtotalMinor,delivery?.coupon)};
+    return {status:201,trackingPath:tracking,id,currency:'INR',subtotalMinor,...paymentFields(choice),...withShipping(delivery??{},subtotalMinor,delivery?.coupon)};
    }catch(error){db.exec('ROLLBACK');throw error;}
  };
  const server=createServer(async(req,res)=>{
@@ -235,7 +241,7 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
      return res.writeHead(404,{...headers,'Content-Type':'text/html; charset=utf-8','X-Robots-Tag':'noindex'}).end('<!doctype html><html lang="en"><meta charset="utf-8"><title>Guide not found</title><link rel="stylesheet" href="/shop.css"><main class="wrap admin"><h1>Guide not found</h1><a href="/guides">Back to growing guides</a></main></html>');
     }
    }
-   if(req.method==='GET'&&path==='/')return res.writeHead(200,{...headers,'Content-Type':'text/html; charset=utf-8'}).end(renderHome(db,{accountLink:customerDemoAllowed(req,customerOtpEnabled)}));
+   if(req.method==='GET'&&path==='/')return res.writeHead(200,{...headers,'Content-Type':'text/html; charset=utf-8'}).end(renderHome(db,{accountLink:customerDemoAllowed(req,customerOtpEnabled),demoCod:demoCodEnabled(db)}));
    if(req.method==='GET'&&assets.has(path)){
     const [file,type]=assets.get(path);
     return res.writeHead(200,{...headers,...((path==='/track'||path==='/order-summary'||path==='/saved'||path==='/tree-plan')?{'X-Robots-Tag':'noindex, nofollow'}:{}),'Content-Type':type}).end(readFileSync(new URL('../public/'+file,import.meta.url)));
@@ -288,8 +294,11 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
     const draft=await body(req);
     const items=normalize(draft);
     const coupon=normalizeCoupon(draft.coupon);
+    const choice=paymentChoice(draft.paymentDemo);
+    if(choice==='cod-demo'&&!demoCodEnabled(db))throw problem(409,'The cash-on-delivery simulation is off.');
+    if(choice==='cod-demo'&&draft.pin===undefined)throw problem(422,'Enter a test PIN to simulate cash on delivery.');
     if(coupon&&draft.pin===undefined)throw problem(422,'Enter a test PIN to use a coupon.');
-    const delivery=draft.pin===undefined?undefined:{pin:draft.pin,coupon,quote:()=>quoteDemoCheckout(db,draft.pin,items,coupon??'',now())};
+    const delivery=draft.pin===undefined?undefined:{pin:draft.pin,coupon,choice,quote:()=>({...quoteDemoCheckout(db,draft.pin,items,coupon??'',now()),...paymentFields(choice)})};
     const result=holdBasket(db,key.toLowerCase(),JSON.stringify(items),()=>catalogueLines(items),now(),delivery);
     return json(res,result.status,{...result.value,verificationRequired:checkoutOtpPolicy(db,customerOtpEnabled)});
    }
@@ -300,7 +309,7 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
     const draft=await body(req);
     const otpRequired=checkoutOtpPolicy(db,customerOtpEnabled);
     if(otpRequired&&!customerDemoAllowed(req,customerOtpEnabled))throw problem(403,'This demo requires local checkout verification.');
-    const {status,...order}=createOrder(normalize(draft),key.toLowerCase(),draft.pin,normalizeCoupon(draft.coupon),otpRequired);
+    const {status,...order}=createOrder(normalize(draft),key.toLowerCase(),draft.pin,normalizeCoupon(draft.coupon),otpRequired,paymentChoice(draft.paymentDemo));
     return json(res,status,{...order,demo:true});
    }
    if(path==='/api/products'||path==='/api/demo-orders'||path==='/api/demo-holds'||path==='/api/demo-delivery'||path==='/api/demo-tracking'||path==='/api/demo-order-summary'||path==='/api/demo-support'||path==='/api/demo-support/create'){
