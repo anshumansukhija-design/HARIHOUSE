@@ -77,6 +77,7 @@ export function createApp({dbPath}={}){
  const db=openDatabase(dbPath);
  const products=db.prepare('SELECT id,name,category,price_minor,details,art,tone,ink FROM public_variants ORDER BY position');
  const getProduct=db.prepare('SELECT * FROM public_variants WHERE id=?');
+ const recordedBalance=db.prepare('SELECT balance FROM stock_movements WHERE sku=? ORDER BY revision DESC LIMIT 1');
  const siblings=db.prepare('SELECT id,name FROM public_variants WHERE listing_id=? ORDER BY position');
  const findOrder=db.prepare('SELECT id,cart_json,subtotal_minor,currency FROM orders WHERE request_key=?');
  const addOrder=db.prepare('INSERT INTO orders(id,request_key,cart_json,currency,subtotal_minor) VALUES(?,?,?,?,?)');
@@ -112,7 +113,7 @@ export function createApp({dbPath}={}){
     const match=/^\/products\/([a-z][a-z0-9-]{0,39})$/.exec(path);
     const product=match && getProduct.get(match[1]);
     return res.writeHead(product ? 200 : 404,{...headers,'Content-Type':'text/html; charset=utf-8'})
-      .end(product ? productPage(product,siblings.all(product.listing_id)) : missingProduct());
+      .end(product ? productPage(product,siblings.all(product.listing_id),false,recordedBalance.get(product.id)?.balance) : missingProduct());
    }
    if(req.method==='GET'&&assets.has(path)){
     const [file,type]=assets.get(path);

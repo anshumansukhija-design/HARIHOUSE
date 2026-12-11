@@ -21,7 +21,7 @@ export function transaction(db, work) {
 export function migrate(db,seedLegacyProducts) {
   transaction(db,()=>{
     const version=db.prepare('PRAGMA user_version').get().user_version;
-    if(version===1||version===2)return;
+    if([1,2,3].includes(version))return;
     if(version!==0)throw Error('Unsupported catalogue schema');
     seedLegacyProducts();
     db.exec(`
@@ -43,7 +43,7 @@ export function migrate(db,seedLegacyProducts) {
     `);
   });
   transaction(db,()=>{
-    if(db.prepare('PRAGMA user_version').get().user_version===2)return;
+    if(db.prepare('PRAGMA user_version').get().user_version>=2)return;
     db.exec(`
       ALTER TABLE listings ADD COLUMN published_version INTEGER;
       ALTER TABLE listings ADD COLUMN retired INTEGER NOT NULL DEFAULT 0 CHECK(retired IN (0,1));
@@ -61,6 +61,23 @@ export function migrate(db,seedLegacyProducts) {
         WHERE l.status='active' AND l.published_version IS NULL
         UNION ALL SELECT * FROM published_variants;
       PRAGMA user_version=2;
+    `);
+  });
+  transaction(db,()=>{
+    if(db.prepare('PRAGMA user_version').get().user_version===3)return;
+    db.exec(`
+      CREATE TABLE stock_movements(
+        sku TEXT NOT NULL REFERENCES products(id),
+        revision INTEGER NOT NULL CHECK(revision>0),
+        kind TEXT NOT NULL CHECK(kind IN ('opening','receipt','adjustment')),
+        delta INTEGER NOT NULL,
+        balance INTEGER NOT NULL CHECK(balance BETWEEN 0 AND 1000000000),
+        reason TEXT NOT NULL CHECK(length(trim(reason)) BETWEEN 1 AND 240),
+        actor TEXT NOT NULL REFERENCES operators(name),
+        batch TEXT, at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(sku,revision)
+      ) STRICT;
+      PRAGMA user_version=3;
     `);
   });
 }
