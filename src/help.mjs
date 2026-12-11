@@ -1,3 +1,4 @@
+import {policyLinks} from './policies.mjs';
 import {audit,fail,transaction} from './catalogue.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 
@@ -94,5 +95,5 @@ export function helpPage(db,preview=false){
  ${c.phone?`<li>Phone: <a href="tel:${h(c.phone)}">${h(c.phone)}</a></li>`:''}
  ${c.hours?`<li>Support hours: ${h(c.hours)}</li>`:''}
  </ul>${c.note?`<p>${h(c.note)}</p>`:''}</section>`:''}
- <p><a href="/guides">Read the growing guides</a></p></main></body></html>`;
+ ${policyLinks(db)}<p><a href="/guides">Read the growing guides</a></p></main></body></html>`;
 }

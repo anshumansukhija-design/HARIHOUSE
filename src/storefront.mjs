@@ -1,3 +1,4 @@
+import {policyLinks} from './policies.mjs';
 import {readFileSync} from 'node:fs';
 import {audit,fail,transaction} from './catalogue.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
@@ -89,7 +90,7 @@ export function renderHome(db,{preview=false,accountLink=false}={}){
   <h2>${h(v.bannerTitle)}</h2><p>${h(v.bannerCopy)}</p><a class="pill" href="${h(v.bannerLink)}">${h(v.bannerLabel)}</a></section>`:'';
  const tags={TITLE:h(v.title),DESCRIPTION:h(v.description),SHOP_HEADING:h(v.shopHeading),SHOP_INTRO:h(v.shopIntro),
   BODY_MARK:preview?'data-home-preview':'',CART_MARK:preview?'hidden':'',ROBOTS:preview?'<meta name="robots" content="noindex, nofollow">':'',
-  NOTICES:notices,BANNER:banner,ACCOUNT_LINK:accountLink?'<a href="/account">Demo account</a>':''};
+  NOTICES:notices,BANNER:banner,POLICY_LINKS:policyLinks(db),ACCOUNT_LINK:accountLink?'<a href="/account">Demo account</a>':''};
  return template.replace(/%%([A-Z_]+)%%/g,(raw,key)=>Object.hasOwn(tags,key)?tags[key]:raw);
 }
 

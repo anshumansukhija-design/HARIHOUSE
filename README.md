@@ -384,3 +384,12 @@ If any listing changed or no longer passes validation, none are published.
 Retired listings and edits to already-published listings stay on the
 individual listing workflow. Publishing here changes only the demo
 storefront, not deployment or payment settings.
+
+## Editable store policies
+
+**Admin → Store policies** provides blank delivery, returns and privacy
+pages for the store's own reviewed wording. Save and preview changes
+privately, then publish or unpublish as the owner. Only published pages
+appear in Help, the footer and eligible sitemap URLs. Text is plain and
+escaped. No policy wording or legal terms are provided automatically,
+and publication does not enable live orders.

@@ -1,3 +1,4 @@
+import {publishedPolicyRoutes} from './policies.mjs';
 import {audit,fail,transaction} from './catalogue.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 
@@ -52,7 +53,10 @@ export function migrateSitemap(db){
  CREATE TRIGGER IF NOT EXISTS sitemap_public_variant_delete AFTER DELETE ON published_variants
   BEGIN UPDATE sitemap_state SET dirty=1 WHERE id=1; END;
  CREATE TRIGGER IF NOT EXISTS sitemap_home_publish AFTER UPDATE OF published_version ON storefront_content
-  WHEN NEW.published_version IS NOT OLD.published_version BEGIN UPDATE sitemap_state SET dirty=1 WHERE id=1; END;`);
+  WHEN NEW.published_version IS NOT OLD.published_version BEGIN UPDATE sitemap_state SET dirty=1 WHERE id=1; END;
+ CREATE TRIGGER IF NOT EXISTS sitemap_policy_publish AFTER UPDATE OF published,published_at ON store_policies
+  WHEN NEW.published IS NOT OLD.published OR NEW.published_at IS NOT OLD.published_at
+  BEGIN UPDATE sitemap_state SET dirty=1 WHERE id=1; END;`);
 }
 const settings=db=>db.prepare('SELECT * FROM sitemap_state WHERE id=1').get();
 const snapshotSignature=(origin,s)=>origin+'|'+s.products+'|'+s.guides+'|help-v1';
@@ -64,7 +68,8 @@ function mod(value){
 }
 function canonicalRows(db,s){
  const home=db.prepare('SELECT h.at FROM storefront_content c JOIN storefront_history h ON h.version=c.published_version WHERE c.id=1').get();
- const rows=[{path:'/',date:mod(home?.at)},{path:'/help',date:null}];
+ const rows=[{path:'/',date:mod(home?.at)},{path:'/help',date:null},
+  ...publishedPolicyRoutes(db).map(p=>({path:p.path,date:mod(p.publishedAt)}))];
  if(s.products)for(const p of db.prepare(`SELECT v.id FROM public_variants v LEFT JOIN product_search_settings s ON s.sku=v.id
    WHERE coalesce(s.published_noindex,0)=0 ORDER BY v.id LIMIT 50001`).all()){
   if(/^[a-z][a-z0-9-]{0,39}$/.test(p.id))rows.push({path:'/products/'+encodeURIComponent(p.id),date:null});
@@ -167,7 +172,7 @@ export function sitemapPanel(db,user,origin){
  <h2>Download XML</h2>
  <p>${origin?'The Admin download does not enable public indexing.':'Test files use harihouse.example and are not for submission.'}</p>
  ${ready?'<p><a class="pill" href="/admin/sitemap/download">Download sitemap XML</a></p>':'<p>No current file. Generate it first.</p>'}
- <p>The homepage and Help page are included when enabled. Private, transactional, and product pages marked noindex are excluded.</p>
+ <p>The homepage, Help page, and published policy pages are included when enabled. Private, transactional, and product pages marked noindex are excluded.</p>
  <h2>Read-only inclusion preview</h2><p>${rows.length} eligible URLs. Showing up to 50. This preview does not enable indexing.</p>
  <ol>${rows.slice(0,50).map(r=>`<li>${h(r.path)}</li>`).join('')}</ol>
  ${s.enabled&&origin?'<p><a href="/sitemap.xml">Open sitemap XML</a> · <a href="/robots.txt">Open robots.txt</a></p>':''}`;

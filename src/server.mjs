@@ -1,3 +1,4 @@
+import {migratePolicies,policyPage} from './policies.mjs';
 import {migrateReorderLevels} from './inventory.mjs';
 import {helpPage,migrateHelp} from './help.mjs';
 import {publishedLight} from '../public/catalogue-browse.mjs';
@@ -110,6 +111,7 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
  migrateCoupons(db);
  migrateStorefront(db);
  migrateHelp(db);
+ migratePolicies(db);
  migrateGuides(db);
  migrateSitemap(db);
  migrateMessages(db);
@@ -195,6 +197,16 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
     const seo=product?productSeo(db,product.id):null;
     return res.writeHead(product ? 200 : 404,{...headers,...(seo?.noindex?{'X-Robots-Tag':'noindex, follow'}:{}),'Content-Type':'text/html; charset=utf-8'})
       .end(product ? productPage(product,siblings.all(product.listing_id),false,availableStock(db,product.id,now()),careProfile(db,product.listing_id),seo) : missingProduct());
+   }
+   if(req.method==='GET'&&path.startsWith('/policies/')){
+    try{
+     const page=policyPage(db,path.slice('/policies/'.length));
+     return res.writeHead(200,{...headers,'Content-Type':'text/html; charset=utf-8'}).end(page);
+    }catch(error){
+     if(error.status!==404)throw error;
+     return res.writeHead(404,{...headers,'Content-Type':'text/html; charset=utf-8','X-Robots-Tag':'noindex'}).end(
+      '<!doctype html><html lang="en"><meta charset="utf-8"><title>Policy not found | Hari House</title><link rel="stylesheet" href="/shop.css"><main class="wrap admin"><h1>Policy not found</h1><a href="/help">Back to Help &amp; Contact</a></main></html>');
+    }
    }
    if(req.method==='GET'&&path==='/help')return res.writeHead(200,{...headers,'Content-Type':'text/html; charset=utf-8'}).end(helpPage(db));
    if(req.method==='GET'&&path==='/robots.txt')
