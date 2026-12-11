@@ -29,6 +29,7 @@ async function check(){
    li.textContent=e.label+' · '+e.at+' UTC';
    return li;
   }));
+  by('track-summary').href='/order-summary#'+token;
   details.hidden=false;
   status.textContent='Current status: '+data.status;
   void loadSupport(token);

@@ -1,3 +1,4 @@
+import {adminOrderSummary} from './order-summary.mjs';
 import {reportPanel,reportDownload} from './reports.mjs';
 import {checkoutOtpPanel,saveCheckoutOtp} from './checkout-otp.mjs';
 import {changeIntegration,integrationPanel} from './integrations.mjs';
@@ -83,7 +84,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const user=cookie&&db.prepare('SELECT o.*,s.csrf FROM sessions s JOIN operators o ON o.name=s.actor WHERE s.hash=? AND s.expires>?').get(digest(cookie[1]),Date.now());
     if(!user) return reply(401,screen('Sign-in required','<a href="/admin/login">Sign in locally</a>'));
     const parts=path.split('/').slice(2);
-    const orderRoute=/^\/admin\/orders\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(\/packing-slip)?$/.exec(path);
+    const orderRoute=/^\/admin\/orders\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(\/(?:packing-slip|summary))?$/.exec(path);
     const caseRoute=/^\/admin\/support\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(path);
     const returnRoute=/^\/admin\/returns\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(path);
     const guideRoute=/^\/admin\/guides\/([a-z][a-z0-9-]{0,59})(?:\/(save|publish|unpublish|preview))?$/.exec(path);
@@ -194,6 +195,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(path==='/admin/support')return reply(200,screen('Demo order support',supportQueue(db,req)));
     if(caseRoute)return reply(200,screen('Demo support case',supportDetail(db,user,caseRoute[1])));
     if(path==='/admin/orders')return reply(200,screen('Demo orders',ordersPanel(db,req)));
+    if(orderRoute?.[2]==='/summary')return reply(200,adminOrderSummary(db,orderRoute[1]));
     if(orderRoute)return reply(200,screen(orderRoute[2]?'Packing slip':'Order '+orderRoute[1].slice(0,8).toUpperCase(),orderDetails(db,user,orderRoute[1],!!orderRoute[2])));
     if(path==='/admin/delivery')return reply(200,screen('Demo delivery',deliveryPanel(db,user)));
     if(path==='/admin/inventory')return reply(200,screen('SKU inventory',inventoryOverview(db)));

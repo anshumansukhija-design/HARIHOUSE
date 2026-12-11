@@ -1,3 +1,4 @@
+import {guestOrderSummary} from './order-summary.mjs';
 import {assertCheckoutOtp,checkoutOtpPolicy,migrateCheckoutOtp,sendCheckoutOtp,verifyCheckoutOtp} from './checkout-otp.mjs';
 import {customerDemo,customerDemoAllowed,migrateCustomerDemo} from './customer-demo.mjs';
 import {integrationPresence,migrateIntegrations} from './integrations.mjs';
@@ -27,6 +28,9 @@ const assets = new Map([
   ['/shop.css', ['shop.css','text/css; charset=utf-8']],
   ['/html.mjs', ['html.mjs','text/javascript; charset=utf-8']],
   ['/shop.js', ['shop.js','text/javascript; charset=utf-8']],
+  ['/order-summary', ['order-summary.html','text/html; charset=utf-8']],
+  ['/print-order.js', ['print-order.js','text/javascript; charset=utf-8']],
+  ['/order-summary.mjs', ['order-summary.mjs','text/javascript; charset=utf-8']],
   ['/track', ['track.html','text/html; charset=utf-8']],
   ['/tracking.js', ['tracking.js','text/javascript; charset=utf-8']],
   ['/support.js', ['support.js','text/javascript; charset=utf-8']],
@@ -198,7 +202,7 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
    if(req.method==='GET'&&path==='/')return res.writeHead(200,{...headers,'Content-Type':'text/html; charset=utf-8'}).end(renderHome(db,{accountLink:customerDemoAllowed(req,customerOtpEnabled)}));
    if(req.method==='GET'&&assets.has(path)){
     const [file,type]=assets.get(path);
-    return res.writeHead(200,{...headers,...(path==='/track'?{'X-Robots-Tag':'noindex, nofollow'}:{}),'Content-Type':type}).end(readFileSync(new URL('../public/'+file,import.meta.url)));
+    return res.writeHead(200,{...headers,...((path==='/track'||path==='/order-summary')?{'X-Robots-Tag':'noindex, nofollow'}:{}),'Content-Type':type}).end(readFileSync(new URL('../public/'+file,import.meta.url)));
    }
    if(path==='/api/products'&&req.method==='GET'){
     return json(res,200,products.all().map(({price_minor,...p})=>({...p,price:price_minor/100,priceMinor:price_minor,currency:'INR'})));
@@ -209,6 +213,11 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
     if(path==='/api/demo-support')return json(res,200,guestSupport(db,data?.token,now()));
     const result=openSupportCase(db,data,now());
     return json(res,result.status,result.data);
+   }
+   if(path==='/api/demo-order-summary'&&req.method==='POST'){
+    res.setHeader('X-Robots-Tag','noindex, nofollow');
+    if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open the order summary from this store.');
+    return json(res,200,guestOrderSummary(db,(await body(req))?.token,now()));
    }
    if(path==='/api/demo-tracking'&&req.method==='POST'){
     if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open the private tracking link in this store.');
@@ -258,7 +267,7 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
     const {status,...order}=createOrder(normalize(draft),key.toLowerCase(),draft.pin,normalizeCoupon(draft.coupon),otpRequired);
     return json(res,status,{...order,demo:true});
    }
-   if(path==='/api/products'||path==='/api/demo-orders'||path==='/api/demo-holds'||path==='/api/demo-delivery'||path==='/api/demo-tracking'||path==='/api/demo-support'||path==='/api/demo-support/create'){
+   if(path==='/api/products'||path==='/api/demo-orders'||path==='/api/demo-holds'||path==='/api/demo-delivery'||path==='/api/demo-tracking'||path==='/api/demo-order-summary'||path==='/api/demo-support'||path==='/api/demo-support/create'){
     res.setHeader('Allow',path==='/api/products'?'GET':path==='/api/demo-holds'?'POST, DELETE':'POST');
     return json(res,405,{error:'Method not allowed.'});
    }

@@ -67,6 +67,11 @@ test('demo coupon limits, saved prices and discount-aware return previews',async
  for(const [i,state] of ['packing','packed','dispatched','delivered'].entries())
   assert.equal((await post('/admin/orders/'+order.id,{state,version:i+1},staff)).status,303);
  const token=order.trackingPath.split('#')[1];
+ const summary=await (await api('/api/demo-order-summary',{token})).json();
+ assert.equal(summary.subtotalMinor,58700);
+ assert.equal(summary.discountMinor,4980);
+ assert.equal(summary.shippingMinor,4900);
+ assert.equal(summary.totalMinor,58620);
  const created=await api('/api/demo-support/create',{token,sku:'pot',reason:'damaged',quantity:1,message:'Synthetic damage report.',requestKey:randomUUID()});
  assert.equal(created.status,201);
  const c=(await created.json()).id;
