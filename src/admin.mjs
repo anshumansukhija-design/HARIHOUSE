@@ -1,3 +1,4 @@
+import {backupPanel,exportCatalogue} from './catalogue-backup.mjs';
 import {launchPanel} from './launch.mjs';
 import {changeHelp,helpPage,helpPanel} from './help.mjs';
 import {seoEditor} from './product-seo.mjs';
@@ -151,6 +152,11 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         generateAdminSitemap(db,user,form,origin,now());
         return redirect('/admin/sitemap');
       }
+      if(path==='/admin/catalogue-backup/download'){
+        const file=exportCatalogue(db,user,now());
+        return res.writeHead(200,{...headers,'Content-Type':'application/json; charset=utf-8',
+          'Content-Disposition':'attachment; filename="'+file.filename+'"','X-Robots-Tag':'noindex, nofollow'}).end(file.content);
+      }
       if(path==='/admin/help/save'||path==='/admin/help/publish'){
         changeHelp(db,user,form,parts[1]);
         return redirect('/admin/help');
@@ -183,6 +189,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       return res.writeHead(200,{...headers,'Content-Type':'application/xml; charset=utf-8',
         'Content-Disposition':'attachment; filename="'+file.filename+'"','X-Robots-Tag':'noindex, nofollow'}).end(file.xml);
     }
+    if(path==='/admin/catalogue-backup')return reply(200,screen('Catalogue backup',backupPanel(user)));
     if(path==='/admin/launch')return reply(200,screen('Launch readiness',launchPanel(db,user,{origin,smtpCapturePort,customerOtpEnabled})));
     if(path==='/admin/help')return reply(200,screen('Help & Contact settings',helpPanel(db,user)));
     if(path==='/admin/help/preview')return reply(200,helpPage(db,true));
@@ -215,7 +222,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       const rows=db.prepare('SELECT * FROM listings ORDER BY rowid DESC').all();
       const history=db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 40').all();
       return reply(200,screen('Catalogue',`<p>Signed in as ${h(user.name)} · ${h(user.role)}</p>
-        ${user.role==='owner'?'<a href="/admin/launch">Launch readiness</a> · ':''}<a href="/admin/storefront">Storefront editor</a> · <a href="/admin/help">Help &amp; Contact</a> · <a href="/admin/guides">Growing guides</a> · <a href="/admin/sitemap">Sitemap</a> · <a href="/admin/coupons">Coupons</a> · <a href="/admin/messages">Order messages</a> · <a href="/admin/integrations">Integrations</a> · <a href="/admin/checkout-otp">Checkout OTP</a> · <a href="/admin/orders">Demo orders</a>${user.role==='owner'?' · <a href="/admin/reports/orders">Order report</a>':''} · <a href="/admin/support">Order support</a> · <a href="/admin/returns">Return reviews</a> · <a href="/admin/inventory">SKU inventory</a> · <a href="/admin/delivery">Demo delivery rules</a> · <a href="/admin/new">Create draft</a><ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.id)}</a> · ${h(listingState(r))}</li>`).join('')}</ul>
+        ${user.role==='owner'?'<a href="/admin/launch">Launch readiness</a> · <a href="/admin/catalogue-backup">Catalogue backup</a> · ':''}<a href="/admin/storefront">Storefront editor</a> · <a href="/admin/help">Help &amp; Contact</a> · <a href="/admin/guides">Growing guides</a> · <a href="/admin/sitemap">Sitemap</a> · <a href="/admin/coupons">Coupons</a> · <a href="/admin/messages">Order messages</a> · <a href="/admin/integrations">Integrations</a> · <a href="/admin/checkout-otp">Checkout OTP</a> · <a href="/admin/orders">Demo orders</a>${user.role==='owner'?' · <a href="/admin/reports/orders">Order report</a>':''} · <a href="/admin/support">Order support</a> · <a href="/admin/returns">Return reviews</a> · <a href="/admin/inventory">SKU inventory</a> · <a href="/admin/delivery">Demo delivery rules</a> · <a href="/admin/new">Create draft</a><ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.id)}</a> · ${h(listingState(r))}</li>`).join('')}</ul>
         <h2>Recent activity</h2><ol>${history.map(r=>`<li>${h(r.at)} UTC · ${h(r.actor)} · ${h(r.action)} · ${h(r.target)}${r.sku?` / ${h(r.sku)}`:''} · v${r.version}</li>`).join('')}</ol>
         <form method="post" action="/admin/logout">${hidden('csrf',user.csrf)}<button>Sign out</button></form>`));
     }

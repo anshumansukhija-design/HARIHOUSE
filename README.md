@@ -309,3 +309,14 @@ catalogue, delivery, published support details, sitemap and OTP settings.
 Production work is listed separately and cannot be marked done or enabled
 by this screen. A configured setting is not proof of provider verification,
 deployment, indexing or operational readiness. No providers are contacted.
+
+## Private catalogue backup
+
+**Admin → Catalogue backup → Download catalogue backup** gives the owner
+a versioned JSON file. It contains current and published variants, private
+and retired listings, care and search settings, and physical on-hand stock
+after confirmed demo orders (but before temporary holds). Untracked stock
+is represented as null. The download is not a full SQLite backup and has no
+restore/import action. It excludes orders, contact or identity records,
+sessions, tokens, provider settings, movement notes and stock history.
+Keep these catalogue files private and out of the public repository.

@@ -1,0 +1,53 @@
+import {audit,fail,transaction} from './catalogue.mjs';
+import {escapeHtml as h} from '../public/html.mjs';
+
+const format='hari-house-catalogue-backup',version=1;
+const maxRows=3000,maxBytes=4*1024*1024;
+const limit=`LIMIT ${maxRows+1}`;
+function owner(user){
+ if(user.role!=='owner')throw fail(403,'Only the owner can export a catalogue backup.');
+}
+function selected(db,sql){
+ const rows=db.prepare(`${sql} ${limit}`).all();
+ if(rows.length>maxRows)throw fail(413,'The catalogue is too large for a single local backup.');
+ return rows;
+}
+
+export function backupPanel(user){
+ owner(user);
+ return `<p>Download a private JSON copy of the current catalogue, including working and published versions, retired listings, care and search settings, and recorded on-hand stock counts.</p>
+ <p>Untracked stock stays unknown. Stock holds, movement notes and history, orders, customer and staff records, and sign-in secrets are not included.</p>
+ <p>This is not a full database backup. There is no restore button yet. Keep the download private and do not commit it to GitHub.</p>
+ <form method="post" action="/admin/catalogue-backup/download">
+ <input type="hidden" name="csrf" value="${h(user.csrf)}">
+ <button>Download catalogue backup</button></form>`;
+}
+
+export function exportCatalogue(db,user,now){
+ owner(user);
+ return transaction(db,()=>{
+  const listings=selected(db,`SELECT id,type,care,status,version,published_version,retired FROM listings ORDER BY id`);
+  const workingVariants=selected(db,`SELECT id,listing_id,name,category,details,price_minor,art,tone,ink,parcel_g,shipping,rowid AS position
+    FROM products ORDER BY id`);
+  const publishedVariants=selected(db,`SELECT v.id,v.listing_id,v.name,v.category,v.details,v.price_minor,v.art,v.tone,v.ink,v.care,v.position,
+    CASE WHEN l.published_version IS NULL THEN p.shipping ELSE pv.shipping END AS shipping,
+    CASE WHEN l.published_version IS NULL THEN p.parcel_g ELSE pv.parcel_g END AS parcel_g
+    FROM public_variants v JOIN listings l ON l.id=v.listing_id JOIN products p ON p.id=v.id
+    LEFT JOIN published_variants pv ON pv.id=v.id ORDER BY v.id`);
+  const growingRequirements=selected(db,`SELECT listing_id,draft,published FROM listing_care_profiles ORDER BY listing_id`)
+    .map(r=>({listingId:r.listing_id,draft:JSON.parse(r.draft),published:r.published?JSON.parse(r.published):null}));
+  const searchSettings=selected(db,`SELECT sku,draft_title,draft_description,draft_noindex,published_title,
+    published_description,published_noindex FROM product_search_settings ORDER BY sku`);
+  const onHand=selected(db,`SELECT p.id AS sku,
+    m.balance-(SELECT coalesce(sum(c.units),0) FROM demo_stock_consumptions c WHERE c.sku=m.sku AND c.stock_revision=m.revision) AS units
+    FROM products p LEFT JOIN stock_movements m ON m.sku=p.id AND m.revision=(
+      SELECT max(last.revision) FROM stock_movements last WHERE last.sku=p.id
+    ) ORDER BY p.id`);
+  const generatedAt=new Date(now).toISOString();
+  const content=JSON.stringify({format,version,generatedAt,currency:'INR',demo:true,listings,workingVariants,
+    publishedVariants,growingRequirements,searchSettings,onHand},null,2)+'\n';
+  if(Buffer.byteLength(content)>maxBytes)throw fail(413,'The catalogue is too large for a single local backup.');
+  audit(db,user.name,'catalogue-backup-download','catalogue-backup',version);
+  return {filename:'hari-house-catalogue-backup-'+generatedAt.slice(0,10)+'.json',content};
+ });
+}
