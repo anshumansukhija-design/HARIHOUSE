@@ -169,3 +169,17 @@ only completed demo orders use a redemption. Retries return the saved
 discount. The item-only return preview accounts for the saved per-line
 discount allocation; partial quantities round down to the paid paise.
 No payments, real refunds, or external promotion messages are sent.
+
+## Order-message drafts and local SMTP capture
+
+Open Admin → **Order messages** for order confirmation, dispatch, support
+and return-decision templates. Editing a template updates only its synthetic
+preview. The allowed placeholders are store name, sample order reference,
+sample status and the demo disclaimer. Order events never send mail.
+
+For an owner-only loopback test, have a local SMTP capture process listening
+on 127.0.0.1 and configure its port with HARI_SMTP_TEST_PORT. The test uses a
+fixed reserved sender and recipient, no credentials, and no external relay.
+It does not support production SMTP. The run list shows whether the local
+capture accepted the sample; it is not a record of delivery to a person.
+The SMTP test protocol is scoped to a trusted local capture process.
