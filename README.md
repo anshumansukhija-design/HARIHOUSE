@@ -301,3 +301,11 @@ an optional business email, international phone number, support hours and
 note. The owner publishes changes. With no published contact details, the
 page only shows help instructions. Publishing blanks removes old details.
 The public page provides contact links, not a sending or calling service.
+
+## Launch readiness
+
+**Admin → Launch readiness** shows the owner a read-only snapshot of demo
+catalogue, delivery, published support details, sitemap and OTP settings.
+Production work is listed separately and cannot be marked done or enabled
+by this screen. A configured setting is not proof of provider verification,
+deployment, indexing or operational readiness. No providers are contacted.

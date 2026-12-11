@@ -123,6 +123,10 @@ function downloadable(s,origin){
  return !s.dirty&&Boolean(s.xml)&&s.signature===snapshotSignature(origin??demoOrigin,s);
 }
 
+export function sitemapReadiness(db,origin){
+ const s=settings(db);
+ return {enabled:Boolean(s.enabled&&origin),downloadable:downloadable(s,origin)};
+}
 export function adminSitemapDownload(db,origin){
  const s=settings(db);
  if(!downloadable(s,origin))throw fail(409,'Generate the current sitemap before downloading.');
