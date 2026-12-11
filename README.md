@@ -327,3 +327,17 @@ duplicate IDs and references, and shows counts plus variant IDs found only
 in the file or only in the current catalogue. Nothing from the file is
 uploaded or restored. This review does not validate a full database restore
 or compare prices and descriptions with their current values.
+
+### Rehearse catalogue recovery safely
+
+For local maintenance or CI, run:
+
+    npm run catalogue:rehearse -- /private/path/to/catalogue-backup.json
+
+The rehearsal reconstructs the version-one snapshot in a fresh in-memory
+SQLite database, checks integrity and compares the reconstructed catalogue
+with the backup. It discards the scratch database and reports counts only.
+It does not start a server, create a persistent database, or use the store's
+database path, even if a path is set in the environment. It cannot restore
+orders, accounts, stock history or settings excluded from catalogue exports.
+Admin still has no restore/import button.
