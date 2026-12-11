@@ -272,3 +272,11 @@ The form uses the same published demo rules as the cart, explains ineligible
 routes and shows an estimated delivery fee for eligible items. It does not
 save the entered PIN, add items or reserve stock. The cart checks the whole
 order and recalculates the fee. The private catalogue preview has no checker.
+
+## Browse by light and price
+
+Shoppers can sort the catalogue by price and combine the light filter with
+search or category. Only light needs published on active product listings
+are available as filter options. Listings without a published requirement
+remain visible under **Any light**, and the light filter is hidden if no
+published listings specify one. Filtering never changes the cart.

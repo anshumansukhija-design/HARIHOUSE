@@ -2,7 +2,19 @@
 <body %%BODY_MARK%%><a class="skip" href="#shop">Skip to shop</a><div class="notice">DEVELOPMENT STORE <span>·</span> Sample products and prices</div>
 <header class="wrap mast"><a class="brand" href="/" aria-label="Hari House home"><span class="brand-icon" aria-hidden="true">✿</span><span>Hari House<small>THE GARDEN SHOP</small></span></a><nav aria-label="Main navigation"><a href="#shop">Shop supplies</a></nav><button id="openCart" class="pill outline" %%CART_MARK%%>Cart <span id="count">0</span></button></header>
 %%NOTICES%%<main>%%BANNER%%<section class="wrap catalogue" id="shop"><p class="eyebrow section-label"><span></span> STOCK THE POTTING BENCH</p><div class="section-top"><div><h1>%%SHOP_HEADING%%</h1><p>%%SHOP_INTRO%%</p><p><a href="#tree-planner">Plan your trees</a></p></div><label class="search"><span class="sr">Search products</span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="query" type="search" placeholder="Search the shop"></label></div>
-<div class="filters" id="filters" aria-label="Filter products"></div><p id="results" class="sr" role="status"></p><div class="grid" id="products"></div><noscript>Enable JavaScript to browse products and try the demo cart.</noscript></section><section class="planner" aria-labelledby="tree-planner">
+<div class="filters" id="filters" aria-label="Filter products"></div>
+<div class="browse-controls" id="browseControls" hidden>
+  <div id="shopLightGroup" hidden>
+    <label for="shopLight">Light needs</label><select id="shopLight"><option value="">Any light</option></select>
+  </div>
+  <div>
+    <label for="shopSort">Sort by</label><select id="shopSort">
+      <option value="default">Catalogue order</option>
+      <option value="price-asc">Price: low to high</option>
+      <option value="price-desc">Price: high to low</option>
+    </select>
+  </div>
+</div><p id="results" class="sr" role="status"></p><div class="grid" id="products"></div><noscript>Enable JavaScript to browse products and try the demo cart.</noscript></section><section class="planner" aria-labelledby="tree-planner">
   <div class="wrap planner-layout">
     <div>
       <p class="eyebrow">Har ghar, kai ped.</p><h2 id="tree-planner" tabindex="-1">Plan your trees</h2>

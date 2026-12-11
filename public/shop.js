@@ -1,3 +1,4 @@
+import {browseProducts,lightChoices,lightOptions,publishedLight} from "./catalogue-browse.mjs";
 import {CART_KEY,readCart,writeCart,withoutOrderedItems,MAX_PRODUCTS,MAX_QUANTITY} from "./cart-store.mjs";
 import {escapeHtml} from "./html.mjs";
 
@@ -17,10 +18,9 @@ const art={
 let category="All";let cart=Object.create(null);let orderAttempt=null;let reviewed=null;let orderPending=false;let uncertain=false;let checkoutOtpVerified=false;
 function select(name){category=name;for(const el of $("filters").children)el.setAttribute("aria-pressed",String(el.dataset.category===name));renderProducts()}
 function renderProducts(){
- const query=$("query").value.trim().toLowerCase();
- const matches=inventory.filter(p=>(category==="All"||p.category===category)&&[p.name,p.details,p.category].join(" ").toLowerCase().includes(query));
+ const matches=browseProducts(inventory,{category,query:$("query").value,light:$("shopLight").value,sort:$("shopSort").value});
  $("results").textContent=matches.length+" products found";
- $("products").innerHTML=matches.length?matches.map(p=>'<article class="card"><div class="art" style="--tone:'+color(p.tone)+';color:'+color(p.ink)+'" aria-hidden="true"><svg viewBox="0 0 144 130">'+(Object.hasOwn(art,p.art)?art[p.art]:'')+'</svg></div><div class="card-body"><p class="tag">'+escapeHtml(p.category)+'</p><h3><a href="/products/'+encodeURIComponent(p.id)+'">'+escapeHtml(p.name)+'</a></h3><p class="details">'+escapeHtml(p.details)+'</p><div class="purchase"><strong>'+money(p.price)+'</strong><button data-add="'+escapeHtml(p.id)+'"'+(previewMode?' disabled title="Unavailable in preview"':'')+' aria-label="Add '+escapeHtml(p.name)+' to cart">Add to cart</button></div></div></article>').join(""):'<div class="empty"><p>No products match. Try another search or category.</p><button class="pill" id="clearFilters">Clear filters</button></div>';
+ $("products").innerHTML=matches.length?matches.map(p=>'<article class="card"><div class="art" style="--tone:'+color(p.tone)+';color:'+color(p.ink)+'" aria-hidden="true"><svg viewBox="0 0 144 130">'+(Object.hasOwn(art,p.art)?art[p.art]:'')+'</svg></div><div class="card-body"><p class="tag">'+escapeHtml(p.category)+(publishedLight(p.light)?' · '+escapeHtml(lightOptions[p.light]):'')+'</p><h3><a href="/products/'+encodeURIComponent(p.id)+'">'+escapeHtml(p.name)+'</a></h3><p class="details">'+escapeHtml(p.details)+'</p><div class="purchase"><strong>'+money(p.price)+'</strong><button data-add="'+escapeHtml(p.id)+'"'+(previewMode?' disabled title="Unavailable in preview"':'')+' aria-label="Add '+escapeHtml(p.name)+' to cart">Add to cart</button></div></div></article>').join(""):'<div class="empty"><p>No products match. Try changing your search or filters.</p><button class="pill" id="clearFilters">Clear filters</button></div>';
 }
 function listedCart(saved){
  return Object.fromEntries(inventory.filter(p=>saved[p.id]).map(p=>[p.id,saved[p.id]]));
@@ -74,7 +74,18 @@ function renderCart(){
 }
 for(const name of ["All","Seeds","Pots","Soil","Tools","Saplings","Supplies","Kits"]){const b=document.createElement("button");b.textContent=name;b.dataset.category=name;b.addEventListener("click",()=>select(name));$("filters").append(b)}
 $("query").addEventListener("input",renderProducts);
-$("products").addEventListener("click",e=>{if(e.target.dataset.add)update(e.target.dataset.add,1);if(e.target.id==="clearFilters"){$("query").value="";select("All");$("query").focus()}});
+$("shopLight").addEventListener("change",renderProducts);
+$("shopSort").addEventListener("change",renderProducts);
+function refreshBrowseControls(){
+ const light=$("shopLight");
+ const selected=light.value;
+ const choices=lightChoices(inventory);
+ light.replaceChildren(new Option("Any light",""),...choices.map(([id,label])=>new Option(label,id)));
+ if(choices.some(([id])=>id===selected))light.value=selected;
+ $("shopLightGroup").hidden=choices.length===0;
+ $("browseControls").hidden=inventory.length===0;
+}
+$("products").addEventListener("click",e=>{if(e.target.dataset.add)update(e.target.dataset.add,1);if(e.target.id==="clearFilters"){$("query").value="";$("shopLight").value="";$("shopSort").value="default";select("All");$("query").focus()}});
 $("cartRows").addEventListener("click",e=>{const {step,id}=e.target.dataset;if(!step)return;update(id,Number(step));const buttons=Array.from($("cartRows").querySelectorAll("button"));(buttons.find(b=>b.dataset.id===id&&b.dataset.step===step&&!b.disabled)||buttons.find(b=>!b.disabled)||$("closeCart")).focus()});
 $("openCart").addEventListener("click",()=>{if(!previewMode)$("cart").showModal()});
 $("closeCart").addEventListener("click",()=>$("cart").close());
@@ -230,6 +241,7 @@ async function init(){
   if(!response.ok)throw Error("Catalogue unavailable");
   inventory=await response.json();
   catalogueReady=true;
+  refreshBrowseControls();
   syncCart(true);
   select("All"); renderCart();openRequestedCart();
  }catch{
