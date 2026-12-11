@@ -125,3 +125,27 @@ Staff save drafts and see a protected, non-indexable preview with shopping
 disabled. Only the owner can publish or restore a previous published version
 to the draft. Restoring does not republish. Version checks prevent overwriting
 another edit and the activity log records each action.
+
+## Growing guides and sitemap
+
+Staff save plain-text gardening guide drafts and preview them in local admin.
+The owner publishes or unpublishes. A guide's slug is fixed at creation and
+unpublished URLs return HTTP 404. The public growing guide list contains only
+published guides.
+
+Local development is excluded from crawlers by default. A deployment operator
+must configure the verified HTTPS canonical origin with HARI_PUBLIC_ORIGIN;
+the owner must then enable the automatic sitemap. The app never derives the
+origin from a visitor's Host header. The owner can include or exclude product
+and guide sections. Admin preview is read-only and doesn't enable indexing.
+The app invalidates the XML snapshot when a page is published or unpublished,
+rebuilds on the next request, and checks for missed changes every six hours
+while the endpoint is being requested. It also supports an owner-only manual
+rebuild. No separate polling service or Search Console submission is installed.
+
+The last good XML is retained. It can be used for a routine refresh failure,
+but a failed rebuild after a publication or visibility change returns a
+temporary error rather than serving outdated eligibility. The generator
+enforces protocol size limits; larger catalogues will need sitemap splitting.
+Admin, test and private tracking URLs are never included. Robots directives
+are not a substitute for access control.

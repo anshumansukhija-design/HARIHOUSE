@@ -1,3 +1,5 @@
+import {editGuide,guideEditor,guidePage,guidesQueue} from './guides.mjs';
+import {saveSitemapSettings,sitemapDocument,sitemapPanel} from './sitemap.mjs';
 import {changeStorefront,renderHome,storefrontPanel} from './storefront.mjs';
 import {returnDecision,returnPanel,returnsQueue} from './returns.mjs';
 import {supportDetail,supportQueue,updateSupport} from './support.mjs';
@@ -46,7 +48,7 @@ async function readForm(req){
   return new URLSearchParams(Buffer.concat(chunks).toString());
 }
 
-export async function admin(db,req,res,path,headers){
+export async function admin(db,req,res,path,headers,{origin=null,now=Date.now}={}){
   const host=req.headers.host??'';
   const local=/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)&&['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
   const reply=(status,html)=>res.writeHead(status,{...headers,'Content-Type':'text/html; charset=utf-8','Referrer-Policy':'same-origin','X-Robots-Tag':'noindex, nofollow'}).end(html);
@@ -79,6 +81,7 @@ export async function admin(db,req,res,path,headers){
     const orderRoute=/^\/admin\/orders\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(\/packing-slip)?$/.exec(path);
     const caseRoute=/^\/admin\/support\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(path);
     const returnRoute=/^\/admin\/returns\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(path);
+    const guideRoute=/^\/admin\/guides\/([a-z][a-z0-9-]{0,59})(?:\/(save|publish|unpublish|preview))?$/.exec(path);
     if(post){
       if(form.get('csrf')!==user.csrf)throw fail(403,'Invalid form token.');
       if(path==='/admin/logout'){
@@ -103,6 +106,20 @@ export async function admin(db,req,res,path,headers){
         return redirect(path);
       }
       const action=parts.at(-1);
+      if(path==='/admin/guides/create'||(guideRoute&&['save','publish','unpublish'].includes(guideRoute[2]))){
+        const slug=editGuide(db,user,path==='/admin/guides/create'?null:guideRoute[1],form,path==='/admin/guides/create'?'create':guideRoute[2]);
+        return redirect('/admin/guides/'+encodeURIComponent(slug));
+      }
+      if(path==='/admin/sitemap-save'){
+        saveSitemapSettings(db,user,form,origin);
+        return redirect('/admin/sitemap');
+      }
+      if(path==='/admin/sitemap-rebuild'){
+        if(user.role!=='owner')throw fail(403,'Only the owner can regenerate the sitemap.');
+        const result=sitemapDocument(db,origin,now(),{force:true});
+        if(result.status===404)throw fail(422,'Enable the configured sitemap before regeneration.');
+        return redirect('/admin/sitemap');
+      }
       if(parts.length===1&&['storefront-save','storefront-publish','storefront-restore'].includes(action)){
         changeStorefront(db,user,form,action);
         return redirect('/admin/storefront');
@@ -120,6 +137,11 @@ export async function admin(db,req,res,path,headers){
       const id=save(db,user,parts.length===2?parts[0]:null,form,action);
       return redirect('/admin/listing/'+id);
     }
+    if(path==='/admin/sitemap')return reply(200,screen('Automatic sitemap',sitemapPanel(db,user,origin)));
+    if(path==='/admin/guides')return reply(200,screen('Growing guide editor',guidesQueue(db)));
+    if(path==='/admin/guides/new')return reply(200,screen('New growing guide',guideEditor(db,user)));
+    if(guideRoute?.[2]==='preview')return reply(200,guidePage(db,guideRoute[1],true));
+    if(guideRoute&&!guideRoute[2])return reply(200,screen('Edit growing guide',guideEditor(db,user,guideRoute[1])));
     if(path==='/admin/storefront')return reply(200,screen('Storefront editor',storefrontPanel(db,user)));
     if(path==='/admin/storefront/preview')return reply(200,renderHome(db,{preview:true}));
     if(path==='/admin/returns')return reply(200,screen('Demo return reviews',returnsQueue(db,req)));
@@ -135,7 +157,7 @@ export async function admin(db,req,res,path,headers){
       const rows=db.prepare('SELECT * FROM listings ORDER BY rowid DESC').all();
       const history=db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 40').all();
       return reply(200,screen('Catalogue',`<p>Signed in as ${h(user.name)} · ${h(user.role)}</p>
-        <a href="/admin/storefront">Storefront editor</a> · <a href="/admin/orders">Demo orders</a> · <a href="/admin/support">Order support</a> · <a href="/admin/returns">Return reviews</a> · <a href="/admin/inventory">SKU inventory</a> · <a href="/admin/delivery">Demo delivery rules</a> · <a href="/admin/new">Create draft</a><ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.id)}</a> · ${h(listingState(r))}</li>`).join('')}</ul>
+        <a href="/admin/storefront">Storefront editor</a> · <a href="/admin/guides">Growing guides</a> · <a href="/admin/sitemap">Sitemap</a> · <a href="/admin/orders">Demo orders</a> · <a href="/admin/support">Order support</a> · <a href="/admin/returns">Return reviews</a> · <a href="/admin/inventory">SKU inventory</a> · <a href="/admin/delivery">Demo delivery rules</a> · <a href="/admin/new">Create draft</a><ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.id)}</a> · ${h(listingState(r))}</li>`).join('')}</ul>
         <h2>Recent activity</h2><ol>${history.map(r=>`<li>${h(r.at)} UTC · ${h(r.actor)} · ${h(r.action)} · ${h(r.target)}${r.sku?` / ${h(r.sku)}`:''} · v${r.version}</li>`).join('')}</ol>
         <form method="post" action="/admin/logout">${hidden('csrf',user.csrf)}<button>Sign out</button></form>`));
     }

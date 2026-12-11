@@ -86,3 +86,5 @@ dialog{width:min(450px,100%);height:100dvh;max-height:100dvh;max-width:100%;marg
 body[data-home-preview] #openCart[hidden]{display:none}
 body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
 .section-top h1,.section-top p,.home-banner h2{overflow-wrap:anywhere}
+.guide-text{margin:.8rem 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.foot{flex-wrap:wrap}

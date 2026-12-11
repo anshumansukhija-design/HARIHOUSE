@@ -1,3 +1,5 @@
+import {guideIndex,guidePage,migrateGuides} from './guides.mjs';
+import {migrateSitemap,publicOrigin,robotsText,sitemapDocument} from './sitemap.mjs';
 import {migrateStorefront,renderHome} from './storefront.mjs';
 import {migrateReturns} from './returns.mjs';
 import {guestSupport,migrateSupport,openSupportCase} from './support.mjs';
@@ -84,10 +86,13 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
  migrateSupport(db);
  migrateReturns(db);
  migrateStorefront(db);
+ migrateGuides(db);
+ migrateSitemap(db);
  return db;
 }
 
-export function createApp({dbPath,now=Date.now}={}){
+export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_ORIGIN}={}){
+ const canonicalOrigin=publicOrigin(origin);
  const db=openDatabase(dbPath);
  const products=db.prepare('SELECT id,name,category,price_minor,details,art,tone,ink FROM public_variants ORDER BY position');
  const getProduct=db.prepare('SELECT * FROM public_variants WHERE id=?');
@@ -143,12 +148,31 @@ export function createApp({dbPath,now=Date.now}={}){
  const server=createServer(async(req,res)=>{
   try{
    const path=req.url.split('?',1)[0];
-   if(path==='/admin'||path.startsWith('/admin/'))return await admin(db,req,res,path,headers);
+   if(path==='/admin'||path.startsWith('/admin/'))return await admin(db,req,res,path,headers,{origin:canonicalOrigin,now});
    if(req.method==='GET' && (path==='/products' || path.startsWith('/products/'))){
     const match=/^\/products\/([a-z][a-z0-9-]{0,39})$/.exec(path);
     const product=match && getProduct.get(match[1]);
     return res.writeHead(product ? 200 : 404,{...headers,'Content-Type':'text/html; charset=utf-8'})
       .end(product ? productPage(product,siblings.all(product.listing_id),false,availableStock(db,product.id,now())) : missingProduct());
+   }
+   if(req.method==='GET'&&path==='/robots.txt')
+    return res.writeHead(200,{...headers,'Content-Type':'text/plain; charset=utf-8'}).end(robotsText(db,canonicalOrigin));
+   if(req.method==='GET'&&path==='/sitemap.xml'){
+    const map=sitemapDocument(db,canonicalOrigin,now());
+    if(map.status===503)return res.writeHead(503,{...headers,'Content-Type':'text/plain; charset=utf-8','Retry-After':'300'}).end('Sitemap temporarily unavailable.');
+    if(map.status===404)return res.writeHead(404,{...headers,'Content-Type':'text/plain; charset=utf-8'}).end('Sitemap not enabled.');
+    return res.writeHead(200,{...headers,'Content-Type':'application/xml; charset=utf-8'}).end(map.xml);
+   }
+   if(req.method==='GET'&&(path==='/guides'||path.startsWith('/guides/'))){
+    try{
+     const m=/^\/guides\/([a-z][a-z0-9-]{0,59})$/.exec(path);
+     if(path!=='/guides'&&!m)throw problem(404,'Guide not found.');
+     const page=m?guidePage(db,m[1]):guideIndex(db,new URL(req.url,'http://localhost').searchParams);
+     return res.writeHead(200,{...headers,'Content-Type':'text/html; charset=utf-8'}).end(page);
+    }catch(e){
+     if(e.status!==404)throw e;
+     return res.writeHead(404,{...headers,'Content-Type':'text/html; charset=utf-8','X-Robots-Tag':'noindex'}).end('<!doctype html><html lang="en"><meta charset="utf-8"><title>Guide not found</title><link rel="stylesheet" href="/shop.css"><main class="wrap admin"><h1>Guide not found</h1><a href="/guides">Back to growing guides</a></main></html>');
+    }
    }
    if(req.method==='GET'&&path==='/')return res.writeHead(200,{...headers,'Content-Type':'text/html; charset=utf-8'}).end(renderHome(db));
    if(req.method==='GET'&&assets.has(path)){
