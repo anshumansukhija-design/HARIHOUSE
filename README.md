@@ -149,3 +149,11 @@ temporary error rather than serving outdated eligibility. The generator
 enforces protocol size limits; larger catalogues will need sitemap splitting.
 Admin, test and private tracking URLs are never included. Robots directives
 are not a substitute for access control.
+
+In Admin → Sitemap, the owner can select **Generate sitemap XML** and then
+**Download sitemap XML**. This works privately even while public indexing
+is off. Without a public origin, the download is named
+hari-house-sitemap-demo.xml and uses the reserved example hostname
+harihouse.example; do not submit that file. With the approved public
+origin, the download is named sitemap.xml. Regenerate if a publication or
+sitemap setting changed, so Admin never downloads an outdated file.

@@ -29,6 +29,11 @@ test('guide publishing and automatic sitemap include only eligible public URLs',
  assert.equal((await get('/sitemap.xml')).status,404);
  assert.match(await (await get('/robots.txt')).text(),/Disallow: \//);
  const owner=await login('sitemap-owner','owner'),staff=await login('guide-staff','staff');
+ assert.equal((await post('/admin/sitemap-rebuild',{version:1},owner)).status,303);
+ const hiddenXml=await get('/admin/sitemap/download',owner);
+ assert.equal(hiddenXml.headers.get('content-disposition'),'attachment; filename="sitemap.xml"');
+ assert.match(await hiddenXml.text(),/https:\/\/harihouse.example/);
+ assert.equal((await get('/sitemap.xml')).status,404);
  const conf={version:1,enabled:'on',products:'on',guides:'on'};
  assert.equal((await post('/admin/sitemap-save',conf,staff)).status,403);
  assert.equal((await post('/admin/sitemap-save',conf,owner)).status,303);

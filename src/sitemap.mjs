@@ -4,6 +4,7 @@ import {escapeHtml as h} from '../public/html.mjs';
 const interval=6*60*60*1000;
 const maxEntries=50000;
 const maxBytes=50*1024*1024;
+const demoOrigin='https://harihouse.example';
 const safeSlug=/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
 export function publicOrigin(value=process.env.HARI_PUBLIC_ORIGIN){
@@ -54,6 +55,7 @@ export function migrateSitemap(db){
   WHEN NEW.published_version IS NOT OLD.published_version BEGIN UPDATE sitemap_state SET dirty=1 WHERE id=1; END;`);
 }
 const settings=db=>db.prepare('SELECT * FROM sitemap_state WHERE id=1').get();
+const snapshotSignature=(origin,s)=>origin+'|'+s.products+'|'+s.guides;
 const xmlEncode=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'})[c]);
 function mod(value){
  if(typeof value!=='string'||!value)return null;
@@ -76,16 +78,16 @@ function canonicalRows(db,s){
  return rows.filter(r=>!seen.has(r.path)&&seen.add(r.path));
 }
 
-export function sitemapDocument(db,origin,now,{force=false,encode=xmlEncode}={}){
+export function sitemapDocument(db,origin,now,{force=false,encode=xmlEncode,privatePreview=false}={}){
  const current=settings(db);
- if(!origin||!current.enabled)return {status:404,xml:null};
- const signature=origin+'|'+current.products+'|'+current.guides;
+ if(!origin||(!privatePreview&&!current.enabled))return {status:404,xml:null};
+ const signature=snapshotSignature(origin,current);
  if(!force&&!current.dirty&&current.xml&&current.signature===signature&&current.built_ms+interval>now)return {status:200,xml:current.xml};
  try{
   return transaction(db,()=>{
    const s=settings(db);
-   if(!s.enabled)return {status:404,xml:null};
-   const sig=origin+'|'+s.products+'|'+s.guides;
+   if(!privatePreview&&!s.enabled)return {status:404,xml:null};
+   const sig=snapshotSignature(origin,s);
    const rows=canonicalRows(db,s);
    if(rows.length>maxEntries)throw fail(503,'This sitemap needs to be split before publishing.');
    const entries=rows.map(r=>`<url><loc>${encode(new URL(r.path,origin).href)}</loc>${r.date?'<lastmod>'+r.date+'</lastmod>':''}</url>`);
@@ -97,14 +99,33 @@ export function sitemapDocument(db,origin,now,{force=false,encode=xmlEncode}={})
   });
  }catch(error){
   const current=settings(db);
-  if(!current.enabled)return {status:404,xml:null};
-  const activeSig=origin+'|'+current.products+'|'+current.guides;
+  if(!privatePreview&&!current.enabled)return {status:404,xml:null};
+  const activeSig=snapshotSignature(origin,current);
   db.prepare('UPDATE sitemap_state SET error=? WHERE id=1')
    .run(error.status===503?error.message:'Sitemap generation failed. The last good snapshot was retained.');
   // Never expose stale entries after a publication or scope change.
   if(!current.dirty&&current.signature===activeSig&&current.xml)return {status:200,xml:current.xml,stale:true};
   return {status:503,xml:null};
  }
+}
+
+export function generateAdminSitemap(db,user,form,origin,now){
+ if(user.role!=='owner')throw fail(403,'Only the owner can generate the sitemap.');
+ const s=settings(db);
+ if(form.get('version')!==String(s.version))throw fail(409,'Sitemap settings changed. Reopen the settings before generating.');
+ const result=sitemapDocument(db,origin??demoOrigin,now,{force:true,privatePreview:true});
+ if(result.status===200&&!result.stale)audit(db,user.name,'sitemap-generate','sitemap',s.version);
+ return result;
+}
+
+function downloadable(s,origin){
+ return !s.dirty&&Boolean(s.xml)&&s.signature===snapshotSignature(origin??demoOrigin,s);
+}
+
+export function adminSitemapDownload(db,origin){
+ const s=settings(db);
+ if(!downloadable(s,origin))throw fail(409,'Generate the current sitemap before downloading.');
+ return {xml:s.xml,filename:origin?'sitemap.xml':'hari-house-sitemap-demo.xml'};
 }
 
 export function robotsText(db,origin){
@@ -130,13 +151,17 @@ export function sitemapPanel(db,user,origin){
  const s=settings(db), rows=canonicalRows(db,s);
  const hidden=`<input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="version" value="${s.version}">`;
  const check=(name,label,disabled=false)=>`<label><input name="${name}" type="checkbox" ${s[name]?'checked':''} ${disabled?'disabled':''}> ${label}</label>`;
- const health=s.error?h(s.error):s.dirty?'A published change is waiting for generation.':'Snapshot up to date.';
+ const ready=downloadable(s,origin);
+ const health=s.error?h(s.error):ready?'Snapshot up to date.':'Generate a current snapshot before downloading.';
  return `<p>${s.enabled&&origin?'Enabled for '+h(origin):'Off for this environment.'} ${!origin?'Configure an approved HTTPS origin at deployment.':''}</p>
  <p>${health}</p>${s.built_ms!==null?`<p>Last successful generation: ${h(new Date(s.built_ms).toISOString())} · ${s.url_count} URLs</p>`:''}
  ${user.role==='owner'?`<form method="post" action="/admin/sitemap-save">${hidden}
   ${check('enabled','Enable automatic sitemap',!origin)}${check('products','Include published product pages')}${check('guides','Include published guides')}
   <button>Save sitemap settings</button></form>
-  ${s.enabled&&origin?`<form method="post" action="/admin/sitemap-rebuild">${hidden}<button>Regenerate sitemap now</button></form>`:''}`:''}
+  <form method="post" action="/admin/sitemap-rebuild">${hidden}<button>Generate sitemap XML</button></form>`:''}
+ <h2>Download XML</h2>
+ <p>${origin?'The Admin download does not enable public indexing.':'Test files use harihouse.example and are not for submission.'}</p>
+ ${ready?'<p><a class="pill" href="/admin/sitemap/download">Download sitemap XML</a></p>':'<p>No current file. Generate it first.</p>'}
  <p>The homepage is included when enabled. Private and transactional routes are always excluded.</p>
  <h2>Read-only inclusion preview</h2><p>${rows.length} eligible URLs. Showing up to 50. This preview does not enable indexing.</p>
  <ol>${rows.slice(0,50).map(r=>`<li>${h(r.path)}</li>`).join('')}</ol>
