@@ -4,7 +4,7 @@ import {escapeHtml} from '../public/html.mjs';
 function page(title, content, canonical = '', allowAdd = false, checkDelivery = false, description = '') {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${escapeHtml(title)} | Hari House</title><link rel="stylesheet" href="/shop.css">${canonical}${description?`<meta name="description" content="${escapeHtml(description)}">`:''}${allowAdd?'<script src="/product-cart.js" type="module"></script>':''}${checkDelivery?'<script src="/product-delivery.js" type="module"></script>':''}</head>
+<title>${escapeHtml(title)} | Hari House</title><link rel="stylesheet" href="/shop.css">${canonical}${description?`<meta name="description" content="${escapeHtml(description)}">`:''}${allowAdd?'<script src="/product-cart.js" type="module"></script>':''}${checkDelivery?'<script src="/product-delivery.js" type="module"></script><script src="/saved.js" type="module"></script>':''}</head>
 <body><a class="skip" href="#detail">Skip to product information</a>
 <header class="wrap mast"><a class="brand" href="/">Hari House</a><a href="/#shop">Garden essentials</a></header>
 <main id="detail" class="wrap product-detail">${content}</main></body></html>`;
@@ -31,6 +31,9 @@ export function productPage(product, variants=[], preview=false, recordedBalance
       ${allowAdd?'<button type="button" class="pill" hidden>Add to cart</button>':'<p>Currently out of stock.</p>'}
       <a class="pill outline" href="/#cart">View cart</a>
       ${allowAdd?'<p role="status"></p><noscript>Enable JavaScript to use the demo cart.</noscript>':''}</div>`}
+    ${preview?'':`<div class="saved-product-actions" data-save-product="${escapeHtml(product.id)}" hidden>
+      <button type="button" class="pill outline" aria-pressed="false">Save for later</button>
+      <a href="/saved">Saved items</a><p role="status"></p></div>`}
     ${preview?'':`<section class="product-delivery" data-delivery-product="${escapeHtml(product.id)}" hidden aria-labelledby="product-delivery-title">
       <h2 id="product-delivery-title">Check demo delivery</h2>
       <p id="product-delivery-help">Use a six-digit test PIN starting with 0, such as 000000. Do not enter your real PIN.</p>

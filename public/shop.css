@@ -175,3 +175,13 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
 .policy-links { display:flex; flex-wrap:wrap; gap:.5rem 1rem; margin-block:.6rem; }
 .policy-text p { white-space:pre-line; margin-bottom:1rem; }
 .admin .policy-confirm { display:flex; align-items:center; gap:.6rem; }
+
+.saved-product-actions { margin-block:1rem; display:flex; align-items:center; flex-wrap:wrap; gap:.6rem; }
+.saved-product-actions[hidden],.saved-page button[hidden] { display:none; }
+.saved-product-actions .pill { margin:0; }
+.saved-product-actions .pill[aria-pressed="true"] { background:var(--green); color:white; }
+.saved-product-actions [role="status"] { flex-basis:100%; color:var(--muted); }
+.saved-page [role="status"] { margin-top:.9rem; }
+.saved-page ul { padding:0; list-style:none; }
+.saved-page li { display:flex; justify-content:space-between; align-items:center; gap:.6rem; flex-wrap:wrap; padding:.8rem 0; border-bottom:1px solid var(--line); }
+.saved-page li a { font-weight:700; }

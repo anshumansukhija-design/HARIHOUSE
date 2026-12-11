@@ -393,3 +393,11 @@ privately, then publish or unpublish as the owner. Only published pages
 appear in Help, the footer and eligible sitemap URLs. Text is plain and
 escaped. No policy wording or legal terms are provided automatically,
 and publication does not enable live orders.
+
+## Saved items
+
+Use **Save for later** on a public product page, then open **Saved items**
+from the product page or footer. The list only stores product IDs in the
+current browser and looks up current published details. A retired product
+can be removed but its former name and price are not shown. The list is
+separate from the cart, requires no account, and does not reserve stock.
