@@ -17,7 +17,7 @@ import {returnDecision,returnPanel,returnsQueue} from './returns.mjs';
 import {supportDetail,supportQueue,updateSupport} from './support.mjs';
 import {advanceOrder,orderDetails,ordersPanel} from './orders.mjs';
 import {deliveryPanel,deliveryLines,quoteDelivery,updateDelivery} from './delivery.mjs';
-import {recordMovement,inventoryOverview,stockDetail,saveReorderLevel} from './inventory.mjs';
+import {recordMovement,inventoryOverview,stockDetail,saveReorderLevel,restockDownload} from './inventory.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 import {digest,token,transaction,fail,save,careProfile,productSeo,listingState,types,shippingClasses,audit} from './catalogue.mjs';
 import {productPage} from './product-page.mjs';
@@ -227,7 +227,12 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(orderRoute?.[2]==='/summary')return reply(200,adminOrderSummary(db,orderRoute[1]));
     if(orderRoute)return reply(200,screen(orderRoute[2]?'Packing slip':'Order '+orderRoute[1].slice(0,8).toUpperCase(),orderDetails(db,user,orderRoute[1],!!orderRoute[2])));
     if(path==='/admin/delivery')return reply(200,screen('Demo delivery',deliveryPanel(db,user)));
-    if(path==='/admin/inventory')return reply(200,screen('SKU inventory',inventoryOverview(db,req)));
+    if(path==='/admin/inventory/restock.csv'){
+      const file=restockDownload(db,req,user,now());
+      return res.writeHead(200,{...headers,'Content-Type':'text/csv; charset=utf-8',
+        'Content-Disposition':'attachment; filename="'+file.filename+'"','X-Robots-Tag':'noindex, nofollow'}).end(file.csv);
+    }
+    if(path==='/admin/inventory')return reply(200,screen('SKU inventory',inventoryOverview(db,req,user)));
     if(parts.length===2&&parts[0]==='inventory')return reply(200,screen('Stock for '+parts[1],stockDetail(db,user,parts[1])));
     if(path==='/admin'){
       const rows=db.prepare('SELECT * FROM listings ORDER BY rowid DESC').all();

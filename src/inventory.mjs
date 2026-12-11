@@ -1,8 +1,9 @@
+import {csvCell} from './csv.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 import {audit,fail,transaction} from './catalogue.mjs';
 import {physicalStock,reservedUnits} from './reservations.mjs';
 
-const defaultThreshold=5;
+const defaultThreshold=5, exportLimit=5000;
 
 export function migrateReorderLevels(db){
  db.exec(`CREATE TABLE IF NOT EXISTS sku_reorder_levels(
@@ -61,26 +62,58 @@ export function recordMovement(db,user,sku,form){
   });
 }
 
-export function inventoryOverview(db,req){
-  const view=new URL(req?.url??'/admin/inventory','http://localhost').searchParams.get('view')??'all';
+function inventoryFilters(req){
+  const f=new URL(req?.url??'/admin/inventory','http://localhost').searchParams;
+  const view=f.get('view')??'all',q=(f.get('q')??'').trim();
   if(view!=='all'&&view!=='restock')throw fail(422,'Choose All balances or Needs restock.');
-  const rows=db.prepare(`SELECT p.id,p.name,
+  if(q.length>100||/[\x00-\x1f\x7f]/.test(q))throw fail(422,'Enter a name or SKU up to 100 characters.');
+  return {view,q};
+}
+
+function inventoryRows(db,q){
+  const rows=db.prepare(`SELECT p.id,coalesce(v.name,p.name) AS name,
     m.balance-(SELECT coalesce(sum(c.units),0) FROM demo_stock_consumptions c WHERE c.sku=m.sku AND c.stock_revision=m.revision) AS balance,
     coalesce(r.units,?) AS threshold, v.id IS NOT NULL AS published
     FROM products p LEFT JOIN stock_movements m ON m.sku=p.id AND m.revision=(
       SELECT max(latest.revision) FROM stock_movements latest WHERE latest.sku=p.id
     ) LEFT JOIN sku_reorder_levels r ON r.sku=p.id LEFT JOIN public_variants v ON v.id=p.id
-    ORDER BY p.name,p.id`).all(defaultThreshold);
-  const needsRestock=rows.filter(r=>r.published&&r.balance!==null&&r.balance<=r.threshold)
+    ORDER BY name,p.id`).all(defaultThreshold);
+  const term=q.toLowerCase();
+  const matches=term?rows.filter(r=>r.name.toLowerCase().includes(term)||r.id.toLowerCase().includes(term)):rows;
+  const needsRestock=matches.filter(r=>r.published&&r.balance!==null&&r.balance<=r.threshold)
     .sort((a,b)=>a.balance-b.balance);
-  const matching=view==='restock'?needsRestock:rows;
+  return {matches,needsRestock};
+}
+
+export function inventoryOverview(db,req,user){
+  const {view,q}=inventoryFilters(req);
+  const {matches,needsRestock}=inventoryRows(db,q);
+  const matching=view==='restock'?needsRestock:matches;
+  const link=view=>'/admin/inventory?'+new URLSearchParams({view,...(q?{q}:{})});
+  const download='/admin/inventory/restock.csv'+(q?'?'+new URLSearchParams({q}):'');
   return `<p>Default low-stock threshold: ${defaultThreshold} units. Start tracking a SKU with an opening count.</p>
-    <nav aria-label="Inventory views"><a href="/admin/inventory" ${view==='all'?'aria-current="page"':''}>All balances</a> ·
-    <a href="/admin/inventory?view=restock" ${view==='restock'?'aria-current="page"':''}>Needs restock (${needsRestock.length})</a></nav>
+    <nav aria-label="Inventory views"><a href="${h(link('all'))}" ${view==='all'?'aria-current="page"':''}>All balances</a> ·
+    <a href="${h(link('restock'))}" ${view==='restock'?'aria-current="page"':''}>Needs restock (${needsRestock.length})</a></nav>
+    <form method="get" action="/admin/inventory">
+    <input type="hidden" name="view" value="${view}">
+    <label>Search by name or SKU<input type="search" name="q" value="${h(q)}" maxlength="100"></label>
+    <button>Search inventory</button>${q?`<a href="/admin/inventory?view=${view}">Clear search</a>`:''}</form>
     ${view==='restock'?'<p>Published variants at or below their threshold. Uses recorded on-hand stock after demo orders, excluding temporary cart holds.</p>':''}
+    ${view==='restock'&&user?.role==='owner'&&matching.length?matching.length>exportLimit?
+      '<p>Narrow your search to download up to 5,000 rows.</p>':`<p><a href="${h(download)}">Download restock CSV</a></p>`:''}
     ${matching.length?`<ul>${matching.map(r=>`<li><a href="/admin/inventory/${encodeURIComponent(r.id)}">${h(r.name)} (${h(r.id)})</a>
      · ${stockLabel(r.balance,r.threshold)}${r.balance==null?'':' · '+r.balance+' units'} · Threshold ${r.threshold}${r.published?'':' · Not published'}</li>`).join('')}</ul>`:
      '<p>No SKUs match this view.</p>'}`;
+}
+
+export function restockDownload(db,req,user,now){
+  if(user.role!=='owner')throw fail(403,'Only the owner can download the restock list.');
+  const {q}=inventoryFilters(req);
+  const {needsRestock}=inventoryRows(db,q);
+  if(needsRestock.length>exportLimit)throw fail(422,'Narrow your search to download up to 5,000 rows.');
+  const header='SKU,Product,Recorded on-hand units,Low-stock threshold';
+  const lines=needsRestock.map(r=>[csvCell(r.id),csvCell(r.name),r.balance,r.threshold].join(','));
+  return {filename:'hari-house-demo-restock-'+new Date(now).toISOString().slice(0,10)+'.csv',csv:[header,...lines,''].join('\r\n')};
 }
 
 export function stockDetail(db,user,sku){

@@ -360,3 +360,8 @@ Demo orders reduce recorded on-hand stock; temporary holds do not affect
 this list. This feature does not send alerts, create purchase orders, or
 alter checkout availability.
 Restock thresholds are not part of the version-one catalogue backup.
+
+Search inventory by SKU or published product name in either view. **Needs
+restock → Download restock CSV** is owner-only and downloads the matching
+published products, recorded on-hand units and thresholds. The CSV does not
+include stock movement notes, staff details or purchase orders.
