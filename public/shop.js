@@ -34,7 +34,7 @@ function renderCart(){
  $("total").textContent=reviewed?money(reviewed.subtotalMinor/100):money(items.reduce((sum,p)=>sum+cart[p.id]*p.price,0));
  $("checkout").textContent=reviewed?"Confirm demo order":"Review demo checkout";
  $("releaseHold").hidden=!reviewed||uncertain;
- $("demoPin").readOnly=Boolean(reviewed);
+ $("demoPin").readOnly=Boolean(reviewed);$("demoCoupon").readOnly=Boolean(reviewed);
  $("deliveryQuote").disabled=Boolean(reviewed);
  for(const b of $("cartRows").querySelectorAll("button"))if(reviewed)b.disabled=true;
 }
@@ -68,7 +68,7 @@ $("releaseHold").addEventListener("click",async()=>{
  finally{orderPending=false;$("checkout").disabled=false;$("releaseHold").disabled=false}
 });
 function basket(){
- return {pin:$("demoPin").value,items:Object.entries(cart).map(([id,quantity])=>({id,quantity}))};
+ return {pin:$("demoPin").value,coupon:$("demoCoupon").value,items:Object.entries(cart).map(([id,quantity])=>({id,quantity}))};
 }
 function deliveryResult(result){
  const list=document.createElement("ul");
@@ -78,10 +78,10 @@ function deliveryResult(result){
   list.append(row);
  }
  const sub=document.createElement("p");
- sub.textContent="Eligible subtotal "+money(result.subtotalMinor/100)+" · Demo delivery "+money(result.shippingMinor/100)+" · Total "+money(result.totalMinor/100);
+ sub.textContent="Eligible subtotal "+money(result.subtotalMinor/100)+" · Demo delivery "+money(result.shippingMinor/100)+(result.coupon?" · Coupon −"+money(result.coupon.discountMinor/100):"")+" · Total "+money(result.totalMinor/100);
  $("quoteResult").replaceChildren(list,sub);
 }
-$("demoPin").addEventListener("input",()=>{
+for(const field of ["demoPin","demoCoupon"])$(field).addEventListener("input",()=>{
  if(!reviewed&&!orderPending){orderAttempt=null;$("quoteResult").textContent="";}
 });
 $("deliveryQuote").addEventListener("click",async ()=>{
@@ -89,14 +89,14 @@ $("deliveryQuote").addEventListener("click",async ()=>{
  orderPending=true;
  $("deliveryQuote").disabled=true;
  $("checkout").disabled=true;
- $("demoPin").readOnly=true;
+ $("demoPin").readOnly=true;$("demoCoupon").readOnly=true;
  try{
   const r=await fetch("/api/demo-delivery",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(basket())});
   const result=await r.json();
   if(r.ok)deliveryResult(result);
   else $("quoteResult").textContent=result.error||"Could not check delivery.";
  }catch{$("quoteResult").textContent="Could not check delivery. Try again."}
- finally{orderPending=false;$("deliveryQuote").disabled=false;$("checkout").disabled=false;$("demoPin").readOnly=false}
+ finally{orderPending=false;$("deliveryQuote").disabled=false;$("checkout").disabled=false;$("demoPin").readOnly=false;$("demoCoupon").readOnly=false}
 });
 $("checkout").addEventListener("click", async ()=>{
  if(previewMode||orderPending||!Object.keys(cart).length)return;
@@ -105,7 +105,7 @@ $("checkout").addEventListener("click", async ()=>{
  $("releaseHold").disabled=true;
  if(!orderAttempt)orderAttempt=crypto.randomUUID();
  const confirming=Boolean(reviewed);
- $("demoPin").readOnly=true;
+ $("demoPin").readOnly=true;$("demoCoupon").readOnly=true;
  $("deliveryQuote").disabled=true;
  try{
   const response=await fetch(confirming?"/api/demo-orders":"/api/demo-holds",
@@ -125,7 +125,7 @@ $("checkout").addEventListener("click", async ()=>{
    reviewed=result;
    renderCart();
    $("quoteResult").textContent="";
-   $("checkoutStatus").textContent="Review subtotal "+money(result.subtotalMinor/100)+", demo delivery "+money(result.shippingMinor/100)+", total "+money(result.totalMinor/100)+". This sample stock hold lasts up to five minutes.";
+   $("checkoutStatus").textContent="Review subtotal "+money(result.subtotalMinor/100)+", demo delivery "+money(result.shippingMinor/100)+(result.discountMinor?", coupon −"+money(result.discountMinor/100):"")+", total "+money(result.totalMinor/100)+". This sample stock hold lasts up to five minutes.";
    return;
   }
   $("checkoutStatus").textContent="Demo order "+result.id.slice(0,8).toUpperCase()+" saved. No payment will be taken and nothing will ship.";
@@ -134,6 +134,7 @@ $("checkout").addEventListener("click", async ()=>{
    $("savedTracking").hidden=false;
   }
   cart={};
+  $("demoCoupon").value="";
   $("quoteResult").textContent="";
   resetReview();
   try{localStorage.removeItem("sprig-soil-cart")}catch{}
@@ -142,7 +143,7 @@ $("checkout").addEventListener("click", async ()=>{
   if(confirming){uncertain=true;renderCart()}
   $("checkoutStatus").textContent=confirming?"Could not confirm the order. Retry to check without creating a duplicate.":"Could not review the cart. Retry to check the same hold.";
  }
- finally{$("checkout").disabled=false;$("releaseHold").disabled=false;orderPending=false;$("demoPin").readOnly=Boolean(reviewed);$("deliveryQuote").disabled=Boolean(reviewed);}
+ finally{$("checkout").disabled=false;$("releaseHold").disabled=false;orderPending=false;$("demoPin").readOnly=Boolean(reviewed);$("demoCoupon").readOnly=Boolean(reviewed);$("deliveryQuote").disabled=Boolean(reviewed);}
 });
 async function init(){
  try{

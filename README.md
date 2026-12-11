@@ -157,3 +157,15 @@ hari-house-sitemap-demo.xml and uses the reserved example hostname
 harihouse.example; do not submit that file. With the approved public
 origin, the download is named sitemap.xml. Regenerate if a publication or
 sitemap setting changed, so Admin never downloads an outdated file.
+
+## Demo coupons
+
+Owners create or disable fixed-amount or percentage coupons in Admin →
+Coupons. Set an optional UTC start/end time, eligible merchandise minimum,
+included/excluded SKUs and total redemption cap. No stacking, customer
+accounts or per-customer caps are enabled. The shopper can preview one code
+alongside the synthetic PIN quote. The server checks it again when confirming;
+only completed demo orders use a redemption. Retries return the saved
+discount. The item-only return preview accounts for the saved per-line
+discount allocation; partial quantities round down to the paid paise.
+No payments, real refunds, or external promotion messages are sent.

@@ -26,6 +26,12 @@ export function migrateReturns(db){
  ) STRICT;
  CREATE INDEX IF NOT EXISTS demo_returns_order_sku ON demo_return_reviews(order_id,sku,state);
  `);
+ transaction(db,()=>{
+  const columns=db.prepare('PRAGMA table_info(demo_return_reviews)').all();
+  if(!columns.some(c=>c.name==='coupon_deduction_minor'))
+   db.exec('ALTER TABLE demo_return_reviews ADD COLUMN coupon_deduction_minor INTEGER NOT NULL DEFAULT 0 CHECK(coupon_deduction_minor BETWEEN 0 AND amount_minor)');
+ });
+
 }
 function findCase(db,id){
  const row=db.prepare(`SELECT c.id,c.order_id,c.sku,c.quantity,c.reason,c.state,c.version,i.name,
@@ -62,9 +68,11 @@ export function returnDecision(db,user,id,form){
    if(!/^\d{1,2}$/.test(raw)||units<1||units>remaining(db,c))
     throw fail(422,'Choose a quantity within this case and the unallocated units on the order line.');
    const note=validNote(form.get('note'),240);
+   const allocated=db.prepare('SELECT discount_minor FROM demo_coupon_allocations WHERE order_id=? AND sku=?').get(c.order_id,c.sku);
+   const deduction=allocated?Math.ceil(allocated.discount_minor*units/c.ordered):0;
    db.prepare(`INSERT INTO demo_return_reviews(
-     case_id,order_id,sku,quantity,unit_minor,amount_minor,state,proposed_by,proposed_note)
-     VALUES(?,?,?,?,?,?,'pending',?,?)`).run(id,c.order_id,c.sku,units,c.unit_minor,units*c.unit_minor,user.name,note);
+     case_id,order_id,sku,quantity,unit_minor,amount_minor,state,proposed_by,proposed_note,coupon_deduction_minor)
+     VALUES(?,?,?,?,?,?,'pending',?,?,?)`).run(id,c.order_id,c.sku,units,c.unit_minor,units*c.unit_minor,user.name,note,deduction);
   }else if(action==='approve'||action==='reject'){
    if(user.role!=='owner')throw fail(403,'Only the owner can make a return decision.');
    if(!prev||prev.state!=='pending'||c.state!=='in_review')throw fail(409,'There is no pending return decision for this case.');
@@ -76,9 +84,9 @@ export function returnDecision(db,user,id,form){
  });
 }
 export function guestReturn(db,id){
- const row=db.prepare('SELECT state,quantity,amount_minor,decision_note FROM demo_return_reviews WHERE case_id=?').get(id);
+ const row=db.prepare('SELECT state,quantity,amount_minor,decision_note,coupon_deduction_minor FROM demo_return_reviews WHERE case_id=?').get(id);
  if(!row)return null;
- return {status:labels[row.state],quantity:row.quantity,previewMinor:row.state==='rejected'?null:row.amount_minor,
+ return {status:labels[row.state],quantity:row.quantity,previewMinor:row.state==='rejected'?null:row.amount_minor-row.coupon_deduction_minor,
   decision:row.decision_note,executed:false};
 }
 
@@ -86,7 +94,7 @@ export function returnsQueue(db,req){
  const q=new URL(req.url,'http://localhost').searchParams;
  const state=q.get('state')??'',page=Number(q.get('page')??1);
  if((state&&!Object.hasOwn(labels,state))||!Number.isInteger(page)||page<1||page>10000)throw fail(422,'Check the return queue filters.');
- const rows=db.prepare(`SELECT r.case_id,r.state,r.quantity,r.amount_minor,i.name FROM demo_return_reviews r
+ const rows=db.prepare(`SELECT r.case_id,r.state,r.quantity,r.amount_minor,r.coupon_deduction_minor,i.name FROM demo_return_reviews r
  JOIN order_items i ON i.order_id=r.order_id AND i.product_id=r.sku
  WHERE (?='' OR r.state=?) ORDER BY CASE WHEN r.state='pending' THEN 0 ELSE 1 END,r.proposed_at,r.case_id LIMIT 21 OFFSET ?`)
  .all(state,state,(page-1)*20);
@@ -106,7 +114,7 @@ export function returnPanel(db,user,id){
  <h2>${h(c.name)}</h2>
  <p>Original order price: ${money(c.unit_minor)} per unit. ${c.ordered} ordered · ${c.quantity} in case · ${h(c.delivery_state)}.</p>
  <p>Preview covers the item price only. Delivery is excluded. No money or stock moves.</p>
- ${r?`<h2>${labels[r.state]}</h2><p>${r.quantity} × ${money(r.unit_minor)} = <strong>${money(r.amount_minor)}</strong> item-only preview</p>
+ ${r?`<h2>${labels[r.state]}</h2><p>${r.quantity} × ${money(r.unit_minor)} = <strong>${money(r.amount_minor-r.coupon_deduction_minor)}</strong> item-only preview (after ${money(r.coupon_deduction_minor)} coupon allocation)</p>
  <p class="support-message">Proposed by ${h(r.proposed_by)} · ${h(r.proposed_at)} UTC · Internal: ${h(r.proposed_note)}</p>
  ${r.decision_note?`<p class="support-message">Decision by ${h(r.reviewed_by)} · ${h(r.decided_at)} UTC · Shopper-visible: ${h(r.decision_note)}</p>`:''}`:''}
  ${canPropose?formStart+`<label>Proposed quantity<input type="number" name="quantity" required min="1" max="${limit}" value="${limit}"></label>
