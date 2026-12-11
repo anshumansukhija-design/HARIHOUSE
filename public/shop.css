@@ -90,3 +90,7 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
 .foot{flex-wrap:wrap}
 #demoCoupon{display:block;width:100%;margin:.3rem 0 .65rem;padding:.52rem;border:1px solid var(--line);border-radius:.4rem}
 .admin pre,.admin code{white-space:pre-wrap;overflow-wrap:anywhere}
+#checkoutOtp[hidden]{display:none}
+#checkoutOtp{margin:.65rem 0;padding:.7rem;border:1px solid var(--line);border-radius:.5rem}
+#checkoutOtp label{display:block;margin-top:.5rem}
+#checkoutCode{display:block;width:100%;margin:.25rem 0 .5rem;padding:.45rem}

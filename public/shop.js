@@ -12,7 +12,7 @@ const art={
  tool:'<g transform="rotate(38 72 69)"><rect x="65" y="11" width="14" height="48" rx="6" fill="#aa683d"/><rect x="68" y="53" width="8" height="16" fill="currentColor"/><path d="M53 65h38v15q0 19-19 37-19-18-19-37z" fill="currentColor"/><path d="M72 69v30" stroke="#edf3e9" stroke-width="2" opacity=".6"/></g>',
  fork:'<g transform="rotate(38 72 69)"><rect x="65" y="11" width="14" height="48" rx="6" fill="#aa683d"/><path d="M72 55v54m-16 4V81q0-10 16-11 16 1 16 11v32" stroke="currentColor" stroke-width="7" stroke-linecap="round" fill="none"/></g>'
 };
-let category="All";let cart={};let orderAttempt=null;let reviewed=null;let orderPending=false;let uncertain=false;
+let category="All";let cart={};let orderAttempt=null;let reviewed=null;let orderPending=false;let uncertain=false;let checkoutOtpVerified=false;
 function select(name){category=name;for(const el of $("filters").children)el.setAttribute("aria-pressed",String(el.dataset.category===name));renderProducts()}
 function renderProducts(){
  const query=$("query").value.trim().toLowerCase();
@@ -32,6 +32,9 @@ function renderCart(){
  $("cartRows").innerHTML=items.length?items.map(p=>'<div class="cart-row"><div><strong>'+escapeHtml(p.name)+'</strong><div>'+money(p.price*cart[p.id])+'</div></div><div class="qty"><button data-step="-1" data-id="'+escapeHtml(p.id)+'" aria-label="Remove one '+escapeHtml(p.name)+'">−</button><span>'+cart[p.id]+'</span><button data-step="1" data-id="'+escapeHtml(p.id)+'" aria-label="Add one '+escapeHtml(p.name)+'" '+(cart[p.id]===99?'disabled':'')+'>+</button></div></div>').join(""):'<p>Your cart is empty. Add a product to try it out.</p>';
  $("cartFoot").hidden=!items.length;
  $("total").textContent=reviewed?money(reviewed.subtotalMinor/100):money(items.reduce((sum,p)=>sum+cart[p.id]*p.price,0));
+ const verification=Boolean(reviewed?.verificationRequired);
+ $("checkoutOtp").hidden=!verification||checkoutOtpVerified;
+ $("checkout").disabled=orderPending||(verification&&!checkoutOtpVerified);
  $("checkout").textContent=reviewed?"Confirm demo order":"Review demo checkout";
  $("releaseHold").hidden=!reviewed||uncertain;
  $("demoPin").readOnly=Boolean(reviewed);$("demoCoupon").readOnly=Boolean(reviewed);
@@ -48,6 +51,9 @@ function resetReview(){
  orderAttempt=null;
  reviewed=null;
  uncertain=false;
+ checkoutOtpVerified=false;
+ $("checkoutOtpStatus").textContent="";
+ $("checkoutCode").value="";
  renderCart();
 }
 function release(key){
@@ -98,6 +104,40 @@ $("deliveryQuote").addEventListener("click",async ()=>{
  }catch{$("quoteResult").textContent="Could not check delivery. Try again."}
  finally{orderPending=false;$("deliveryQuote").disabled=false;$("checkout").disabled=false;$("demoPin").readOnly=false;$("demoCoupon").readOnly=false}
 });
+async function checkoutOtpStep(step){
+ if(!reviewed?.verificationRequired||checkoutOtpVerified||orderPending)return;
+ orderPending=true;
+ $("sendCheckoutCode").disabled=true;
+ $("verifyCheckoutCode").disabled=true;
+ $("releaseHold").disabled=true;
+ try{
+  const reply=await fetch("/api/demo-checkout-otp/"+step,{method:"POST",
+   headers:{"Content-Type":"application/json","Idempotency-Key":orderAttempt},
+   body:JSON.stringify(step==="verify"?{code:$("checkoutCode").value.trim()}:{})});
+  const result=await reply.json();
+  if(!reply.ok){
+   if(reply.status===410){resetReview();$("checkoutStatus").textContent=result.error;}
+   else $("checkoutOtpStatus").textContent=result.error||"Checkout verification could not be completed.";
+   return;
+  }
+  if(step==="send"){$("checkoutOtpStatus").textContent="Checkout code sent to the local test inbox.";$("checkoutCode").focus();}
+  else if(result.verified){
+   checkoutOtpVerified=true;
+   $("checkoutCode").value="";
+   $("checkoutStatus").textContent="This basket is verified. Confirm the demo order when ready.";
+  }
+ }catch{$("checkoutOtpStatus").textContent="Could not complete the verification step. Retry safely.";}
+ finally{
+  orderPending=false;
+  $("sendCheckoutCode").disabled=false;
+  $("verifyCheckoutCode").disabled=false;
+  $("releaseHold").disabled=false;
+  renderCart();
+  if(checkoutOtpVerified)$("checkout").focus();
+ }
+}
+$("sendCheckoutCode").addEventListener("click",()=>checkoutOtpStep("send"));
+$("verifyCheckoutCode").addEventListener("click",()=>checkoutOtpStep("verify"));
 $("checkout").addEventListener("click", async ()=>{
  if(previewMode||orderPending||!Object.keys(cart).length)return;
  orderPending=true;
@@ -113,6 +153,11 @@ $("checkout").addEventListener("click", async ()=>{
     body:JSON.stringify(basket())});
   const result=await response.json();
   if(!response.ok){
+   if(response.status===428&&reviewed){
+    reviewed.verificationRequired=true;checkoutOtpVerified=false;renderCart();
+    $("checkoutStatus").textContent=result.error;
+    return;
+   }
    if(response.status===410||[404,409].includes(response.status)&&confirming){
     // Conflicts and expiry are definitive; server failures are not.
     try{await release(orderAttempt)}catch{}
@@ -143,7 +188,7 @@ $("checkout").addEventListener("click", async ()=>{
   if(confirming){uncertain=true;renderCart()}
   $("checkoutStatus").textContent=confirming?"Could not confirm the order. Retry to check without creating a duplicate.":"Could not review the cart. Retry to check the same hold.";
  }
- finally{$("checkout").disabled=false;$("releaseHold").disabled=false;orderPending=false;$("demoPin").readOnly=Boolean(reviewed);$("demoCoupon").readOnly=Boolean(reviewed);$("deliveryQuote").disabled=Boolean(reviewed);}
+ finally{orderPending=false;$("checkout").disabled=Boolean(reviewed?.verificationRequired&&!checkoutOtpVerified);$("releaseHold").disabled=false;$("demoPin").readOnly=Boolean(reviewed);$("demoCoupon").readOnly=Boolean(reviewed);$("deliveryQuote").disabled=Boolean(reviewed);}
 });
 async function init(){
  try{
