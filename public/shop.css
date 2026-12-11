@@ -88,3 +88,4 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
 .section-top h1,.section-top p,.home-banner h2{overflow-wrap:anywhere}
 .guide-text{margin:.8rem 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .foot{flex-wrap:wrap}
+#demoCoupon{display:block;width:100%;margin:.3rem 0 .65rem;padding:.52rem;border:1px solid var(--line);border-radius:.4rem}

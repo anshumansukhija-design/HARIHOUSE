@@ -1,3 +1,4 @@
+import {savedCouponUse} from './coupons.mjs';
 import {createHash,createHmac,randomBytes} from 'node:crypto';
 import {fail,transaction} from './catalogue.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
@@ -123,6 +124,7 @@ export function ordersPanel(db,req){
 
 export function orderDetails(db,user,id,slip=false){
  const order=adminOrder(db,id);
+ const coupon=savedCouponUse(db,id);
  const items=db.prepare('SELECT product_id,name,quantity,unit_minor FROM order_items WHERE order_id=? ORDER BY product_id').all(id);
  const cards=items.map(i=>`<li><strong>${h(i.name)}</strong> · SKU ${h(i.product_id)} · Quantity ${i.quantity}${slip?'':' · '+money(i.unit_minor)+' each'}</li>`).join('');
  if(slip)return `<a href="/admin/orders/${h(id)}">Back to order</a><p>DEMO ONLY · NOT A SHIPPING LABEL</p>
@@ -132,7 +134,8 @@ export function orderDetails(db,user,id,slip=false){
  return `<a href="/admin/orders">Back to orders</a><p>Status: <strong>${labels[order.state]}</strong> · No payment taken</p>
  <p>Placed ${h(order.created_at)} UTC</p><p>Synthetic PIN: ${h(order.synthetic_pin??'not supplied')}${stages.indexOf(order.state)>=3?' · Test dispatch reference '+trackingRef(id):''}</p>
  <h2>Original order items</h2><ul>${cards}</ul>
- <p>Items ${money(order.subtotal_minor)}${order.shipping_minor===null?' · No delivery quote saved':' · Delivery '+money(order.shipping_minor)+' · Total '+money(order.subtotal_minor+order.shipping_minor)}</p>
+ <p>Items ${money(order.subtotal_minor)}${order.shipping_minor===null?' · No delivery quote saved':' · Delivery '+money(order.shipping_minor)+' · Total '+money(order.subtotal_minor+order.shipping_minor-(coupon?.discountMinor??0))}</p>
+ ${coupon?`<p>Coupon ${h(coupon.code)} · Discount ${money(coupon.discountMinor)}</p>`:''}
  <p><a href="/admin/orders/${h(id)}/packing-slip">Open demo packing slip</a> · <a href="/admin/support?order=${h(id)}">Cases for this order</a></p>
  <h2>Packing and delivery updates</h2>
  ${next?`<form method="post">

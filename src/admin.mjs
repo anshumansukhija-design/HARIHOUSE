@@ -1,3 +1,4 @@
+import {couponsPanel,saveCoupon} from './coupons.mjs';
 import {editGuide,guideEditor,guidePage,guidesQueue} from './guides.mjs';
 import {adminSitemapDownload,generateAdminSitemap,saveSitemapSettings,sitemapPanel} from './sitemap.mjs';
 import {changeStorefront,renderHome,storefrontPanel} from './storefront.mjs';
@@ -106,6 +107,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now}={
         return redirect(path);
       }
       const action=parts.at(-1);
+      if(path==='/admin/coupons/save'){
+        const code=saveCoupon(db,user,form);
+        return redirect('/admin/coupons/'+encodeURIComponent(code));
+      }
       if(path==='/admin/guides/create'||(guideRoute&&['save','publish','unpublish'].includes(guideRoute[2]))){
         const slug=editGuide(db,user,path==='/admin/guides/create'?null:guideRoute[1],form,path==='/admin/guides/create'?'create':guideRoute[2]);
         return redirect('/admin/guides/'+encodeURIComponent(slug));
@@ -140,6 +145,9 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now}={
       return res.writeHead(200,{...headers,'Content-Type':'application/xml; charset=utf-8',
         'Content-Disposition':'attachment; filename="'+file.filename+'"','X-Robots-Tag':'noindex, nofollow'}).end(file.xml);
     }
+    if(path==='/admin/coupons')return reply(200,screen('Demo coupons',couponsPanel(db,user)));
+    const couponRoute=/^\/admin\/coupons\/([A-Z0-9][A-Z0-9-]{2,23})$/.exec(path);
+    if(couponRoute)return reply(200,screen('Demo coupon',couponsPanel(db,user,couponRoute[1])));
     if(path==='/admin/sitemap')return reply(200,screen('Automatic sitemap',sitemapPanel(db,user,origin)));
     if(path==='/admin/guides')return reply(200,screen('Growing guide editor',guidesQueue(db)));
     if(path==='/admin/guides/new')return reply(200,screen('New growing guide',guideEditor(db,user)));
@@ -160,7 +168,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now}={
       const rows=db.prepare('SELECT * FROM listings ORDER BY rowid DESC').all();
       const history=db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 40').all();
       return reply(200,screen('Catalogue',`<p>Signed in as ${h(user.name)} · ${h(user.role)}</p>
-        <a href="/admin/storefront">Storefront editor</a> · <a href="/admin/guides">Growing guides</a> · <a href="/admin/sitemap">Sitemap</a> · <a href="/admin/orders">Demo orders</a> · <a href="/admin/support">Order support</a> · <a href="/admin/returns">Return reviews</a> · <a href="/admin/inventory">SKU inventory</a> · <a href="/admin/delivery">Demo delivery rules</a> · <a href="/admin/new">Create draft</a><ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.id)}</a> · ${h(listingState(r))}</li>`).join('')}</ul>
+        <a href="/admin/storefront">Storefront editor</a> · <a href="/admin/guides">Growing guides</a> · <a href="/admin/sitemap">Sitemap</a> · <a href="/admin/coupons">Coupons</a> · <a href="/admin/orders">Demo orders</a> · <a href="/admin/support">Order support</a> · <a href="/admin/returns">Return reviews</a> · <a href="/admin/inventory">SKU inventory</a> · <a href="/admin/delivery">Demo delivery rules</a> · <a href="/admin/new">Create draft</a><ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.id)}</a> · ${h(listingState(r))}</li>`).join('')}</ul>
         <h2>Recent activity</h2><ol>${history.map(r=>`<li>${h(r.at)} UTC · ${h(r.actor)} · ${h(r.action)} · ${h(r.target)}${r.sku?` / ${h(r.sku)}`:''} · v${r.version}</li>`).join('')}</ol>
         <form method="post" action="/admin/logout">${hidden('csrf',user.csrf)}<button>Sign out</button></form>`));
     }
