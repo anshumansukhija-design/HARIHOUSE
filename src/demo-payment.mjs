@@ -43,3 +43,17 @@ export function demoPaymentPanel(db,user){
  <label><span><input type="checkbox" name="cod" ${row.cod?'checked':''}> Offer cash-on-delivery simulation at demo checkout</span></label>
  <button>Save demo payment setting</button></form>`:''}`;
 }
+
+const filterLabels={'none':'No payment (demo)','cod-demo':'Cash-on-delivery simulation'};
+export const orderPaymentModeSql="CASE WHEN pay.order_id IS NULL THEN 'none' ELSE 'cod-demo' END";
+export const orderPaymentLabel=mode=>filterLabels[mode]??filterLabels.none;
+export function readOrderPaymentFilter(query){
+ const value=query.get('payment')??'';
+ if(value&&!Object.hasOwn(filterLabels,value))throw fail(422,'Choose a valid demo payment filter.');
+ return value;
+}
+export function orderPaymentFilter(selected){
+ return `<label><span id="demo-payment-filter-label">Demo payment choice</span><select name="payment" aria-labelledby="demo-payment-filter-label">
+ <option value="">All demo payment choices</option>${Object.entries(filterLabels).map(([key,label])=>
+   `<option value="${key}"${key===selected?' selected':''}>${label}</option>`).join('')}</select></label>`;
+}

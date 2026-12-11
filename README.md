@@ -433,3 +433,8 @@ server checks the payment choice in the saved hold, not a new choice sent
 when confirming. Changing the scope invalidates existing sample codes.
 Delivery eligibility and the separate Demo payment toggle still apply.
 This does not send SMS, verify a phone number or activate live COD.
+
+Filter **Admin → Demo orders** and **Order report** by the saved demo
+payment choice, alongside existing fulfilment, search or date controls.
+The owner-only order CSV includes a **Demo payment choice** column and uses
+the same filters. Simulated COD labels do not indicate a payment due or received.
