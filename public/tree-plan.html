@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex, nofollow"><title>My planting plan | Hari House</title>
+<link rel="stylesheet" href="/shop.css"><script type="module" src="/tree-plan.js"></script></head>
+<body><a class="skip" href="#planting-plan">Skip to planting plan</a>
+<header class="wrap mast"><a class="brand" href="/">Hari House</a><a href="/#tree-planner">Planting guide</a></header>
+<main id="planting-plan" class="wrap help-page planting-plan">
+<p class="eyebrow">Har ghar, kai ped.</p>
+<h1>My planting plan</h1>
+<p>Record each spot you’re considering. A saved spot is not a recommendation or a guarantee that a tree will fit. Check mature space, permission and local conditions first.</p>
+<p>Your plan stays in this browser. Don’t include addresses or personal information.</p>
+<form id="plan-form" method="post" hidden>
+<label>Spot name<input name="label" maxlength="60" required placeholder="e.g. Courtyard corner"></label>
+<label><span id="plan-space-label">Space</span><select name="space" aria-labelledby="plan-space-label"><option value="ground">Yard or planting ground</option><option value="terrace">Balcony or terrace</option><option value="shared">Shared planting area</option></select></label>
+<label><span id="plan-stage-label">Planning status</span><select name="stage" aria-labelledby="plan-stage-label"><option value="check">Still checking</option><option value="reviewed">Site reviewed by me</option><option value="planted">Planted</option></select></label>
+<label>Notes (optional)<input name="note" maxlength="180" placeholder="e.g. Check mature width"></label>
+<div class="plan-actions"><button type="submit" class="pill">Add planting spot</button><button type="button" id="cancel-plan-edit" class="pill outline" hidden>Cancel edit</button></div>
+</form>
+<p id="plan-notice" role="status"></p>
+<h2>Your planting spots</h2><p id="plan-summary"></p><ol id="plan-list"></ol>
+<noscript>Enable JavaScript to save planting spots in this browser.</noscript>
+</main></body></html>

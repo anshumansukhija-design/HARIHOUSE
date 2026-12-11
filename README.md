@@ -401,3 +401,10 @@ from the product page or footer. The list only stores product IDs in the
 current browser and looks up current published details. A retired product
 can be removed but its former name and price are not shown. The list is
 separate from the cart, requires no account, and does not reserve stock.
+
+## Save a planting plan
+
+**Plan your trees → Open my planting plan** lets shoppers record, edit or
+remove up to 12 spots. Each spot has a space type, a personal planning status
+and an optional note. Plans stay in the current browser and do not create
+an order, recommend species or certify that a tree fits a specific site.
