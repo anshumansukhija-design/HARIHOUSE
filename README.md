@@ -456,4 +456,11 @@ resizes and re-encodes the photo for the store. Staff can save or remove
 draft photos; only owner publication makes the new image or removal
 visible. The storefront uses the original illustration when no photo is
 published. Photo files are not included in the version-one catalogue JSON
-backup. Keep your original authorised photos separately.
+backup. Under **Admin → Catalogue backup → Download product photo backup**,
+the owner can save a separate ZIP of the JPEGs stored by Hari House.
+The ZIP includes `draft/` and `published/` files named by SKU and a versioned
+`manifest.json` with their listing IDs and accessibility descriptions.
+It caps downloads at 32 MiB and 1,000 variants with photos; it never returns
+a partial export. If no photos are stored, it contains only the manifest.
+Keep both backups private and keep your original authorised photos separately.
+The photo ZIP is a read-only export, not an import or a recovery rehearsal.
