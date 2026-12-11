@@ -1,12 +1,6 @@
 import {escapeHtml as h} from '../public/html.mjs';
 
-export const lightOptions={
- '':'Not specified',
- sun:'Full sun',
- mixed:'Partial sun or shade',
- indirect:'Bright indirect light',
- shade:'Shade'
-};
+import {lightOptions} from '../public/catalogue-browse.mjs';
 const fields={water:'Watering',placement:'Where to grow it',space:'Space when mature'};
 
 export function careEditor(listing,user,profile){

@@ -131,3 +131,8 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
 .product-delivery form .pill { margin:0; }
 .product-delivery [role="status"] { font-weight:650; }
 .product-delivery .muted { margin-top:.25rem; font-size:.9rem; }
+
+.browse-controls { display:flex; flex-wrap:wrap; align-items:end; gap:.75rem 1rem; margin-block:0 1.15rem; }
+.browse-controls[hidden] { display:none; }
+.browse-controls label { display:block; font-weight:700; font-size:.9rem; }
+.browse-controls select { min-height:44px; min-width:min(100%,11rem); max-width:100%; font:inherit; color:var(--ink); background:var(--paper); border:1px solid #a5b3a2; border-radius:.55rem; padding:.35rem .65rem; }

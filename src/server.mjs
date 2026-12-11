@@ -1,3 +1,4 @@
+import {publishedLight} from '../public/catalogue-browse.mjs';
 import {guestOrderSummary} from './order-summary.mjs';
 import {assertCheckoutOtp,checkoutOtpPolicy,migrateCheckoutOtp,sendCheckoutOtp,verifyCheckoutOtp} from './checkout-otp.mjs';
 import {customerDemo,customerDemoAllowed,migrateCustomerDemo} from './customer-demo.mjs';
@@ -30,6 +31,7 @@ const assets = new Map([
   ['/cart-store.mjs', ['cart-store.mjs','text/javascript; charset=utf-8']],
   ['/product-delivery.js', ['product-delivery.js','text/javascript; charset=utf-8']],
   ['/product-cart.js', ['product-cart.js','text/javascript; charset=utf-8']],
+  ['/catalogue-browse.mjs', ['catalogue-browse.mjs','text/javascript; charset=utf-8']],
   ['/shop.js', ['shop.js','text/javascript; charset=utf-8']],
   ['/order-summary', ['order-summary.html','text/html; charset=utf-8']],
   ['/print-order.js', ['print-order.js','text/javascript; charset=utf-8']],
@@ -115,7 +117,10 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
  const smtpCapturePort=smtpPort(smtpTestPort);
  const integrationRefs=integrationPresence(integrationEnv);
  const db=openDatabase(dbPath);
- const products=db.prepare('SELECT id,name,category,price_minor,details,art,tone,ink FROM public_variants ORDER BY position');
+ const products=db.prepare(`SELECT v.id,v.name,v.category,v.price_minor,v.details,v.art,v.tone,v.ink,
+  json_extract(c.published,'$.light') AS light
+  FROM public_variants v LEFT JOIN listing_care_profiles c ON c.listing_id=v.listing_id
+  ORDER BY v.position`);
  const getProduct=db.prepare('SELECT * FROM public_variants WHERE id=?');
  const siblings=db.prepare('SELECT id,name FROM public_variants WHERE listing_id=? ORDER BY position');
  const findOrder=db.prepare('SELECT id,cart_json,subtotal_minor,currency FROM orders WHERE request_key=?');
@@ -208,7 +213,7 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
     return res.writeHead(200,{...headers,...((path==='/track'||path==='/order-summary')?{'X-Robots-Tag':'noindex, nofollow'}:{}),'Content-Type':type}).end(readFileSync(new URL('../public/'+file,import.meta.url)));
    }
    if(path==='/api/products'&&req.method==='GET'){
-    return json(res,200,products.all().map(({price_minor,...p})=>({...p,price:price_minor/100,priceMinor:price_minor,currency:'INR'})));
+    return json(res,200,products.all().map(({price_minor,light,...p})=>({...p,light:publishedLight(light),price:price_minor/100,priceMinor:price_minor,currency:'INR'})));
    }
    if((path==='/api/demo-support'||path==='/api/demo-support/create')&&req.method==='POST'){
     if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open order support from the private tracking link.');

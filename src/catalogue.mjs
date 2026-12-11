@@ -1,4 +1,4 @@
-import {lightOptions} from './plant-care.mjs';
+import {lightOptions} from '../public/catalogue-browse.mjs';
 import {randomBytes, createHash} from 'node:crypto';
 
 export const types = {sapling:'Saplings', seeds:'Seeds', pots:'Pots', supplies:'Supplies', soil:'Soil', tools:'Tools', kit:'Kits'};

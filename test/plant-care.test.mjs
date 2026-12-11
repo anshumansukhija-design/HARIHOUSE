@@ -24,6 +24,8 @@ test('care requirements share variant revisions and stay private until owner pub
   return {cookie,csrf};
  };
  const owner=await login('garden-owner','owner'),staff=await login('garden-editor','staff');
+ const products=async()=>await (await get('/api/products')).json();
+ const light=async id=>(await products()).find(p=>p.id===id)?.light;
  const draft={version:1,light:'sun',water:'Water when topsoil is dry',placement:'Balcony & courtyard',space:'Allow room for a wider pot'};
  const publicPath='/products/basil',adminPath='/admin/basil',listing='/admin/listing/basil',care=adminPath+'/care-profile';
  assert.match(await read(listing,staff.cookie),/Save growing requirements draft/);
@@ -37,10 +39,12 @@ test('care requirements share variant revisions and stay private until owner pub
  assert.equal(save.headers.get('location'),listing+'#growing-requirements');
  assert.equal((await post(care,draft,staff)).status,409);
  assert.equal((await get('/admin/preview/basil')).status,401);
+ assert.equal(await light('basil'),null);
  assert.match(await read('/admin/preview/basil',staff.cookie),/Balcony &amp; courtyard/);
  assert.doesNotMatch(await read(publicPath),/Growing requirements/);
  assert.equal((await post(adminPath+'/publish',{version:2},staff)).status,403);
  assert.equal((await post(adminPath+'/publish',{version:2},owner)).status,303);
+ assert.equal(await light('basil'),'sun');
  const first=await read(publicPath);
  assert.match(first,/Full sun/);
  assert.match(first,/Water when topsoil is dry/);
@@ -52,7 +56,11 @@ test('care requirements share variant revisions and stay private until owner pub
  assert.equal((await post(care,{version:4,light:'mixed',placement:'Courtyard'},staff)).status,303);
  assert.match(await read('/admin/preview/basil-large',staff.cookie),/Partial sun or shade/);
  assert.match(await read(publicPath),/Full sun/);
+ assert.equal(await light('basil'),'sun');
+ assert.equal(await light('basil-large'),undefined);
  assert.equal((await post(adminPath+'/publish',{version:5},owner)).status,303);
+ assert.equal(await light('basil'),'mixed');
+ assert.equal(await light('basil-large'),'mixed');
  for(const path of [publicPath,'/products/basil-large']){
   const html=await read(path);
   assert.match(html,/Partial sun or shade/);
@@ -60,10 +68,12 @@ test('care requirements share variant revisions and stay private until owner pub
  }
  assert.equal((await post(adminPath+'/unpublish',{version:6},owner)).status,303);
  assert.equal((await get(publicPath)).status,404);
+ assert.equal(await light('basil'),undefined);
  assert.match(await read('/admin/preview/basil',staff.cookie),/Partial sun or shade/);
  assert.equal((await post(care,{version:7,light:''},staff)).status,303);
  assert.equal((await post(adminPath+'/publish',{version:8},owner)).status,303);
  assert.doesNotMatch(await read(publicPath),/Growing requirements/);
+ assert.equal(await light('basil'),null);
  assert.deepEqual(db.prepare('SELECT version FROM audit WHERE target=? AND action=? ORDER BY version').all('basil','care-profile').map(x=>x.version),[2,5,8]);
  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
 });
