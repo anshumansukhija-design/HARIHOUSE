@@ -116,3 +116,8 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
 .growing-details dl { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr)); gap:1rem; margin-bottom:0; }
 .growing-details dt { font-weight:700; }
 .growing-details dd { margin:0; overflow-wrap:anywhere; }
+
+.product-actions { display:flex; align-items:center; gap:.75rem; flex-wrap:wrap; margin-block:1rem; }
+.product-actions .pill { margin:0; }
+.product-actions button[hidden] { display:none; }
+.product-actions [role="status"] { flex-basis:100%; color:var(--muted); }

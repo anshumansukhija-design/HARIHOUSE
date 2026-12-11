@@ -1,7 +1,9 @@
+import {CART_KEY,readCart,writeCart,withoutOrderedItems,MAX_PRODUCTS,MAX_QUANTITY} from "./cart-store.mjs";
 import {escapeHtml} from "./html.mjs";
 
 const color = value => /^#[a-f0-9]{6}$/i.test(value) ? value : "inherit";
 let inventory=[];
+let catalogueReady=false;
 const previewMode=document.body.hasAttribute("data-home-preview");
 const $=id=>document.getElementById(id);
 const money=n=>new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",minimumFractionDigits:0,maximumFractionDigits:2}).format(n);
@@ -12,7 +14,7 @@ const art={
  tool:'<g transform="rotate(38 72 69)"><rect x="65" y="11" width="14" height="48" rx="6" fill="#aa683d"/><rect x="68" y="53" width="8" height="16" fill="currentColor"/><path d="M53 65h38v15q0 19-19 37-19-18-19-37z" fill="currentColor"/><path d="M72 69v30" stroke="#edf3e9" stroke-width="2" opacity=".6"/></g>',
  fork:'<g transform="rotate(38 72 69)"><rect x="65" y="11" width="14" height="48" rx="6" fill="#aa683d"/><path d="M72 55v54m-16 4V81q0-10 16-11 16 1 16 11v32" stroke="currentColor" stroke-width="7" stroke-linecap="round" fill="none"/></g>'
 };
-let category="All";let cart={};let orderAttempt=null;let reviewed=null;let orderPending=false;let uncertain=false;let checkoutOtpVerified=false;
+let category="All";let cart=Object.create(null);let orderAttempt=null;let reviewed=null;let orderPending=false;let uncertain=false;let checkoutOtpVerified=false;
 function select(name){category=name;for(const el of $("filters").children)el.setAttribute("aria-pressed",String(el.dataset.category===name));renderProducts()}
 function renderProducts(){
  const query=$("query").value.trim().toLowerCase();
@@ -20,16 +22,45 @@ function renderProducts(){
  $("results").textContent=matches.length+" products found";
  $("products").innerHTML=matches.length?matches.map(p=>'<article class="card"><div class="art" style="--tone:'+color(p.tone)+';color:'+color(p.ink)+'" aria-hidden="true"><svg viewBox="0 0 144 130">'+(Object.hasOwn(art,p.art)?art[p.art]:'')+'</svg></div><div class="card-body"><p class="tag">'+escapeHtml(p.category)+'</p><h3><a href="/products/'+encodeURIComponent(p.id)+'">'+escapeHtml(p.name)+'</a></h3><p class="details">'+escapeHtml(p.details)+'</p><div class="purchase"><strong>'+money(p.price)+'</strong><button data-add="'+escapeHtml(p.id)+'"'+(previewMode?' disabled title="Unavailable in preview"':'')+' aria-label="Add '+escapeHtml(p.name)+' to cart">Add to cart</button></div></div></article>').join(""):'<div class="empty"><p>No products match. Try another search or category.</p><button class="pill" id="clearFilters">Clear filters</button></div>';
 }
+function listedCart(saved){
+ return Object.fromEntries(inventory.filter(p=>saved[p.id]).map(p=>[p.id,saved[p.id]]));
+}
+function syncCart(clean=false){
+ if(previewMode||!catalogueReady||orderPending||reviewed)return;
+ try{
+  const saved=readCart(localStorage);
+  const next=listedCart(saved);
+  if(clean&&Object.keys(next).length!==Object.keys(saved).length)writeCart(localStorage,next);
+  if(JSON.stringify(cart)!==JSON.stringify(next)){
+   cart=next;orderAttempt=null;
+   $("quoteResult").textContent="";
+   renderCart();
+  }
+ }catch{}
+}
+function openRequestedCart(){
+ if(previewMode||!catalogueReady||location.hash!=="#cart")return;
+ history.replaceState(null,"",location.pathname+location.search);
+ if(!$("cart").open)$("cart").showModal();
+}
+window.addEventListener("pageshow",()=>{syncCart();openRequestedCart()});
+window.addEventListener("hashchange",openRequestedCart);
+window.addEventListener("storage",event=>{if(event.key===CART_KEY||event.key===null)syncCart()});
 function update(id,delta){
  if(previewMode)return;
- if(orderPending||reviewed)return;const p=inventory.find(x=>x.id===id);if(!p)return;orderAttempt=null;$("quoteResult").textContent="";const n=Math.max(0,Math.min(99,(cart[id]||0)+delta));if(n)cart[id]=n;else delete cart[id];
- try{localStorage.setItem("sprig-soil-cart",JSON.stringify(cart))}catch{}
+ if(orderPending||reviewed)return;const p=inventory.find(x=>x.id===id);if(!p)return;
+ if(delta>0&&!cart[id]&&Object.keys(cart).length>=MAX_PRODUCTS){
+  ($("cart").open?$("checkoutStatus"):$("updates")).textContent="A cart can hold up to 12 different products.";
+  return;
+ }
+ orderAttempt=null;$("quoteResult").textContent="";const n=Math.max(0,Math.min(MAX_QUANTITY,(cart[id]||0)+delta));if(n)cart[id]=n;else delete cart[id];
+ try{writeCart(localStorage,cart)}catch{}
  $("checkoutStatus").textContent="";renderCart();
  $("updates").textContent=delta>0?p.name+": "+n+" in cart":p.name+": "+n+" remaining in cart";
 }
 function renderCart(){
  const items=inventory.filter(p=>cart[p.id]);$("count").textContent=Object.values(cart).reduce((a,b)=>a+b,0);
- $("cartRows").innerHTML=items.length?items.map(p=>'<div class="cart-row"><div><strong>'+escapeHtml(p.name)+'</strong><div>'+money(p.price*cart[p.id])+'</div></div><div class="qty"><button data-step="-1" data-id="'+escapeHtml(p.id)+'" aria-label="Remove one '+escapeHtml(p.name)+'">−</button><span>'+cart[p.id]+'</span><button data-step="1" data-id="'+escapeHtml(p.id)+'" aria-label="Add one '+escapeHtml(p.name)+'" '+(cart[p.id]===99?'disabled':'')+'>+</button></div></div>').join(""):'<p>Your cart is empty. Add a product to try it out.</p>';
+ $("cartRows").innerHTML=items.length?items.map(p=>'<div class="cart-row"><div><strong>'+escapeHtml(p.name)+'</strong><div>'+money(p.price*cart[p.id])+'</div></div><div class="qty"><button data-step="-1" data-id="'+escapeHtml(p.id)+'" aria-label="Remove one '+escapeHtml(p.name)+'">−</button><span>'+cart[p.id]+'</span><button data-step="1" data-id="'+escapeHtml(p.id)+'" aria-label="Add one '+escapeHtml(p.name)+'" '+(cart[p.id]===MAX_QUANTITY?'disabled':'')+'>+</button></div></div>').join(""):'<p>Your cart is empty. Add a product to try it out.</p>';
  $("cartFoot").hidden=!items.length;
  $("total").textContent=reviewed?money(reviewed.subtotalMinor/100):money(items.reduce((sum,p)=>sum+cart[p.id]*p.price,0));
  const verification=Boolean(reviewed?.verificationRequired);
@@ -71,7 +102,7 @@ $("releaseHold").addEventListener("click",async()=>{
   $("checkoutStatus").textContent="Sample stock hold released. You can edit your cart.";
   $("checkout").focus();
  }catch{$("checkoutStatus").textContent="Could not release the hold yet. Retry or let it expire."}
- finally{orderPending=false;$("checkout").disabled=false;$("releaseHold").disabled=false}
+ finally{orderPending=false;syncCart();$("checkout").disabled=false;$("releaseHold").disabled=false}
 });
 function basket(){
  return {pin:$("demoPin").value,coupon:$("demoCoupon").value,items:Object.entries(cart).map(([id,quantity])=>({id,quantity}))};
@@ -178,26 +209,29 @@ $("checkout").addEventListener("click", async ()=>{
    $("demoTrackingLink").href=result.trackingPath;
    $("savedTracking").hidden=false;
   }
-  cart={};
+  // Keep items added from another product page after checkout review started.
+  try{
+   cart=listedCart(withoutOrderedItems(readCart(localStorage),cart));
+   writeCart(localStorage,cart);
+  }catch{cart=Object.create(null)}
   $("demoCoupon").value="";
   $("quoteResult").textContent="";
   resetReview();
-  try{localStorage.removeItem("sprig-soil-cart")}catch{}
   $("closeCart").focus();
  }catch{
   if(confirming){uncertain=true;renderCart()}
   $("checkoutStatus").textContent=confirming?"Could not confirm the order. Retry to check without creating a duplicate.":"Could not review the cart. Retry to check the same hold.";
  }
- finally{orderPending=false;$("checkout").disabled=Boolean(reviewed?.verificationRequired&&!checkoutOtpVerified);$("releaseHold").disabled=false;$("demoPin").readOnly=Boolean(reviewed);$("demoCoupon").readOnly=Boolean(reviewed);$("deliveryQuote").disabled=Boolean(reviewed);}
+ finally{orderPending=false;syncCart();$("checkout").disabled=Boolean(reviewed?.verificationRequired&&!checkoutOtpVerified);$("releaseHold").disabled=false;$("demoPin").readOnly=Boolean(reviewed);$("demoCoupon").readOnly=Boolean(reviewed);$("deliveryQuote").disabled=Boolean(reviewed);}
 });
 async function init(){
  try{
   const response=await fetch("/api/products");
   if(!response.ok)throw Error("Catalogue unavailable");
   inventory=await response.json();
-  if(!previewMode)try{const raw=JSON.parse(localStorage.getItem("sprig-soil-cart")||"{}");for(const p of inventory)if(Number.isInteger(raw?.[p.id])&&raw[p.id]>0&&raw[p.id]<=99)cart[p.id]=raw[p.id]}catch{}
-
-  select("All"); renderCart();
+  catalogueReady=true;
+  syncCart(true);
+  select("All"); renderCart();openRequestedCart();
  }catch{
   $("results").textContent="Catalogue unavailable";
   $("products").innerHTML='<div class="empty"><p>Couldn’t load products right now.</p><button class="pill" id="retry">Retry</button></div>';

@@ -27,6 +27,8 @@ import {migrateDelivery} from './delivery.mjs';
 const assets = new Map([
   ['/shop.css', ['shop.css','text/css; charset=utf-8']],
   ['/html.mjs', ['html.mjs','text/javascript; charset=utf-8']],
+  ['/cart-store.mjs', ['cart-store.mjs','text/javascript; charset=utf-8']],
+  ['/product-cart.js', ['product-cart.js','text/javascript; charset=utf-8']],
   ['/shop.js', ['shop.js','text/javascript; charset=utf-8']],
   ['/order-summary', ['order-summary.html','text/html; charset=utf-8']],
   ['/print-order.js', ['print-order.js','text/javascript; charset=utf-8']],
