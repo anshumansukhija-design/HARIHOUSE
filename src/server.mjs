@@ -42,6 +42,9 @@ const assets = new Map([
   ['/order-summary', ['order-summary.html','text/html; charset=utf-8']],
   ['/print-order.js', ['print-order.js','text/javascript; charset=utf-8']],
   ['/order-summary.mjs', ['order-summary.mjs','text/javascript; charset=utf-8']],
+  ['/saved', ['saved.html','text/html; charset=utf-8']],
+  ['/saved.js', ['saved.js','text/javascript; charset=utf-8']],
+  ['/saved-store.mjs', ['saved-store.mjs','text/javascript; charset=utf-8']],
   ['/track', ['track.html','text/html; charset=utf-8']],
   ['/tracking.js', ['tracking.js','text/javascript; charset=utf-8']],
   ['/support.js', ['support.js','text/javascript; charset=utf-8']],
@@ -231,7 +234,7 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
    if(req.method==='GET'&&path==='/')return res.writeHead(200,{...headers,'Content-Type':'text/html; charset=utf-8'}).end(renderHome(db,{accountLink:customerDemoAllowed(req,customerOtpEnabled)}));
    if(req.method==='GET'&&assets.has(path)){
     const [file,type]=assets.get(path);
-    return res.writeHead(200,{...headers,...((path==='/track'||path==='/order-summary')?{'X-Robots-Tag':'noindex, nofollow'}:{}),'Content-Type':type}).end(readFileSync(new URL('../public/'+file,import.meta.url)));
+    return res.writeHead(200,{...headers,...((path==='/track'||path==='/order-summary'||path==='/saved')?{'X-Robots-Tag':'noindex, nofollow'}:{}),'Content-Type':type}).end(readFileSync(new URL('../public/'+file,import.meta.url)));
    }
    if(path==='/api/products'&&req.method==='GET'){
     return json(res,200,products.all().map(({price_minor,light,...p})=>({...p,light:publishedLight(light),price:price_minor/100,priceMinor:price_minor,currency:'INR'})));
