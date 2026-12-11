@@ -52,8 +52,11 @@ test('private drafts, operator boundaries, variant publishing and historical pri
   const receipt={...opening,kind:'receipt',revision:'1',units:'3',csrf:owner.csrf};
   const concurrent=await Promise.all([post(stockPath,receipt,owner.cookie),post(stockPath,receipt,owner.cookie)]);
   assert.deepEqual(concurrent.map(r=>r.status).sort(),[303,409]);
-  assert.equal((await order('pot')).status,201);
-  assert.match(await (await get(stockPath,staff.cookie)).text(),/Low stock · 3 units/);
+  const potKey=randomUUID();
+  assert.equal((await fetch(base+'/api/demo-holds',{method:'POST',
+    headers:{'Content-Type':'application/json','Idempotency-Key':potKey},body:JSON.stringify({items:[{id:'pot',quantity:1}]})})).status,201);
+  assert.equal((await order('pot',potKey)).status,201);
+  assert.match(await (await get(stockPath,staff.cookie)).text(),/Low stock · 2 units/);
   const item={sku:'garden-kit',name:'Sample kit',type:'kit',pack:'1 kit',care:'Sample notes',price:'12345',weight:'600',shipping:'standard',csrf:staff.csrf};
   assert.equal((await post('/admin/create',item)).status,401);
   assert.equal((await post('/admin/create',{...item,csrf:''},staff.cookie)).status,403);

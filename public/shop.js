@@ -11,7 +11,7 @@ const art={
  tool:'<g transform="rotate(38 72 69)"><rect x="65" y="11" width="14" height="48" rx="6" fill="#aa683d"/><rect x="68" y="53" width="8" height="16" fill="currentColor"/><path d="M53 65h38v15q0 19-19 37-19-18-19-37z" fill="currentColor"/><path d="M72 69v30" stroke="#edf3e9" stroke-width="2" opacity=".6"/></g>',
  fork:'<g transform="rotate(38 72 69)"><rect x="65" y="11" width="14" height="48" rx="6" fill="#aa683d"/><path d="M72 55v54m-16 4V81q0-10 16-11 16 1 16 11v32" stroke="currentColor" stroke-width="7" stroke-linecap="round" fill="none"/></g>'
 };
-let category="All";let cart={};let orderAttempt=null;let orderPending=false;
+let category="All";let cart={};let orderAttempt=null;let reviewed=null;let orderPending=false;let uncertain=false;
 function select(name){category=name;for(const el of $("filters").children)el.setAttribute("aria-pressed",String(el.dataset.category===name));renderProducts()}
 function renderProducts(){
  const query=$("query").value.trim().toLowerCase();
@@ -20,7 +20,7 @@ function renderProducts(){
  $("products").innerHTML=matches.length?matches.map(p=>'<article class="card"><div class="art" style="--tone:'+color(p.tone)+';color:'+color(p.ink)+'" aria-hidden="true"><svg viewBox="0 0 144 130">'+(Object.hasOwn(art,p.art)?art[p.art]:'')+'</svg></div><div class="card-body"><p class="tag">'+escapeHtml(p.category)+'</p><h3><a href="/products/'+encodeURIComponent(p.id)+'">'+escapeHtml(p.name)+'</a></h3><p class="details">'+escapeHtml(p.details)+'</p><div class="purchase"><strong>'+money(p.price)+'</strong><button data-add="'+escapeHtml(p.id)+'" aria-label="Add '+escapeHtml(p.name)+' to cart">Add to cart</button></div></div></article>').join(""):'<div class="empty"><p>No products match. Try another search or category.</p><button class="pill" id="clearFilters">Clear filters</button></div>';
 }
 function update(id,delta){
- if(orderPending)return;const p=inventory.find(x=>x.id===id);if(!p)return;orderAttempt=null;const n=Math.max(0,Math.min(99,(cart[id]||0)+delta));if(n)cart[id]=n;else delete cart[id];
+ if(orderPending||reviewed)return;const p=inventory.find(x=>x.id===id);if(!p)return;orderAttempt=null;const n=Math.max(0,Math.min(99,(cart[id]||0)+delta));if(n)cart[id]=n;else delete cart[id];
  try{localStorage.setItem("sprig-soil-cart",JSON.stringify(cart))}catch{}
  $("checkoutStatus").textContent="";renderCart();
  $("updates").textContent=delta>0?p.name+": "+n+" in cart":p.name+": "+n+" remaining in cart";
@@ -29,7 +29,10 @@ function renderCart(){
  const items=inventory.filter(p=>cart[p.id]);$("count").textContent=Object.values(cart).reduce((a,b)=>a+b,0);
  $("cartRows").innerHTML=items.length?items.map(p=>'<div class="cart-row"><div><strong>'+escapeHtml(p.name)+'</strong><div>'+money(p.price*cart[p.id])+'</div></div><div class="qty"><button data-step="-1" data-id="'+escapeHtml(p.id)+'" aria-label="Remove one '+escapeHtml(p.name)+'">−</button><span>'+cart[p.id]+'</span><button data-step="1" data-id="'+escapeHtml(p.id)+'" aria-label="Add one '+escapeHtml(p.name)+'" '+(cart[p.id]===99?'disabled':'')+'>+</button></div></div>').join(""):'<p>Your cart is empty. Add a product to try it out.</p>';
  $("cartFoot").hidden=!items.length;
- $("total").textContent=money(items.reduce((sum,p)=>sum+cart[p.id]*p.price,0));
+ $("total").textContent=reviewed?money(reviewed.subtotalMinor/100):money(items.reduce((sum,p)=>sum+cart[p.id]*p.price,0));
+ $("checkout").textContent=reviewed?"Confirm demo order":"Review demo checkout";
+ $("releaseHold").hidden=!reviewed||uncertain;
+ for(const b of $("cartRows").querySelectorAll("button"))if(reviewed)b.disabled=true;
 }
 for(const name of ["All","Seeds","Pots","Soil","Tools","Saplings","Supplies","Kits"]){const b=document.createElement("button");b.textContent=name;b.dataset.category=name;b.addEventListener("click",()=>select(name));$("filters").append(b)}
 $("query").addEventListener("input",renderProducts);
@@ -37,21 +40,66 @@ $("products").addEventListener("click",e=>{if(e.target.dataset.add)update(e.targ
 $("cartRows").addEventListener("click",e=>{const {step,id}=e.target.dataset;if(!step)return;update(id,Number(step));const buttons=Array.from($("cartRows").querySelectorAll("button"));(buttons.find(b=>b.dataset.id===id&&b.dataset.step===step&&!b.disabled)||buttons.find(b=>!b.disabled)||$("closeCart")).focus()});
 $("openCart").addEventListener("click",()=>$("cart").showModal());
 $("closeCart").addEventListener("click",()=>$("cart").close());
+function resetReview(){
+ orderAttempt=null;
+ reviewed=null;
+ uncertain=false;
+ renderCart();
+}
+function release(key){
+ return fetch("/api/demo-holds",{method:"DELETE",headers:{"Idempotency-Key":key}});
+}
+$("releaseHold").addEventListener("click",async()=>{
+ if(!reviewed||orderPending||uncertain)return;
+ orderPending=true;
+ $("checkout").disabled=true;
+ $("releaseHold").disabled=true;
+ try{
+  const r=await release(orderAttempt);
+  if(!r.ok)throw Error();
+  resetReview();
+  $("checkoutStatus").textContent="Sample stock hold released. You can edit your cart.";
+  $("checkout").focus();
+ }catch{$("checkoutStatus").textContent="Could not release the hold yet. Retry or let it expire."}
+ finally{orderPending=false;$("checkout").disabled=false;$("releaseHold").disabled=false}
+});
 $("checkout").addEventListener("click", async ()=>{
  if(orderPending||!Object.keys(cart).length)return;
  orderPending=true;
  $("checkout").disabled=true;
+ $("releaseHold").disabled=true;
  if(!orderAttempt)orderAttempt=crypto.randomUUID();
+ const confirming=Boolean(reviewed);
  try{
-  const response=await fetch("/api/demo-orders",{method:"POST",headers:{"Content-Type":"application/json","Idempotency-Key":orderAttempt},body:JSON.stringify({items:Object.entries(cart).map(([id,quantity])=>({id,quantity}))})});
+  const response=await fetch(confirming?"/api/demo-orders":"/api/demo-holds",
+   {method:"POST",headers:{"Content-Type":"application/json","Idempotency-Key":orderAttempt},
+    body:JSON.stringify({items:Object.entries(cart).map(([id,quantity])=>({id,quantity}))})});
   const result=await response.json();
-  if(!response.ok){$("checkoutStatus").textContent=result.error||"Could not save the demo order.";return}
+  if(!response.ok){
+   if(response.status===410||[404,409].includes(response.status)&&confirming){
+    // Conflicts and expiry are definitive; server failures are not.
+    try{await release(orderAttempt)}catch{}
+    resetReview();
+   }else if(confirming){uncertain=true;renderCart()}
+   $("checkoutStatus").textContent=result.error||"Could not complete demo checkout.";
+   return;
+  }
+  if(!confirming){
+   reviewed=result;
+   renderCart();
+   $("checkoutStatus").textContent="Review the confirmed subtotal "+money(result.subtotalMinor/100)+". This sample stock hold lasts up to five minutes.";
+   return;
+  }
   $("checkoutStatus").textContent="Demo order "+result.id.slice(0,8).toUpperCase()+" saved. No payment will be taken and nothing will ship.";
-  cart={};orderAttempt=null;
+  cart={};
+  resetReview();
   try{localStorage.removeItem("sprig-soil-cart")}catch{}
-  renderCart();$("closeCart").focus();
- }catch{$("checkoutStatus").textContent="Could not confirm the order. Retry to check without creating a duplicate."}
- finally{$("checkout").disabled=false;orderPending=false}
+  $("closeCart").focus();
+ }catch{
+  if(confirming){uncertain=true;renderCart()}
+  $("checkoutStatus").textContent=confirming?"Could not confirm the order. Retry to check without creating a duplicate.":"Could not review the cart. Retry to check the same hold.";
+ }
+ finally{$("checkout").disabled=false;$("releaseHold").disabled=false;orderPending=false}
 });
 async function init(){
  try{

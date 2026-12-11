@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {missingProduct, productPage} from './product-page.mjs';
 import {admin} from './admin.mjs';
 import {migrate} from './catalogue.mjs';
+import {availableStock,expireReservations,holdBasket,migrateReservations,releaseBasket,validateAndConsume} from './reservations.mjs';
 import seed from './seed.mjs';
 
 const assets = new Map([
@@ -70,18 +71,23 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
    const insertSeed=db.prepare('INSERT OR IGNORE INTO products(id,name,category,price_minor,details,art,tone,ink) VALUES(?,?,?,?,?,?,?,?)');
    for(const p of seed)insertSeed.run(p.id,p.name,p.category,p.price*100,p.details,p.art,p.tone,p.ink);
  });
+ migrateReservations(db);
  return db;
 }
 
-export function createApp({dbPath}={}){
+export function createApp({dbPath,now=Date.now}={}){
  const db=openDatabase(dbPath);
  const products=db.prepare('SELECT id,name,category,price_minor,details,art,tone,ink FROM public_variants ORDER BY position');
  const getProduct=db.prepare('SELECT * FROM public_variants WHERE id=?');
- const recordedBalance=db.prepare('SELECT balance FROM stock_movements WHERE sku=? ORDER BY revision DESC LIMIT 1');
  const siblings=db.prepare('SELECT id,name FROM public_variants WHERE listing_id=? ORDER BY position');
  const findOrder=db.prepare('SELECT id,cart_json,subtotal_minor,currency FROM orders WHERE request_key=?');
  const addOrder=db.prepare('INSERT INTO orders(id,request_key,cart_json,currency,subtotal_minor) VALUES(?,?,?,?,?)');
  const addLine=db.prepare('INSERT INTO order_items VALUES(?,?,?,?,?)');
+ const catalogueLines=items=>items.map(item=>{
+   const product=getProduct.get(item.id);
+   if(!product)throw problem(404,'One of the products is no longer available.');
+   return {...item,name:product.name,unitMinor:product.price_minor};
+ });
  const createOrder=(items,key)=>{
    const cart=JSON.stringify(items);
    db.exec('BEGIN IMMEDIATE');
@@ -92,14 +98,13 @@ export function createApp({dbPath}={}){
       db.exec('COMMIT');
       return {status:200,id:previous.id,currency:previous.currency,subtotalMinor:previous.subtotal_minor};
     }
-    const lines=items.map(item=>{
-      const product=getProduct.get(item.id);
-      if(!product)throw problem(404,'One of the products is no longer available.');
-      return {...item,name:product.name,unitMinor:product.price_minor};
-    });
+    const lines=catalogueLines(items);
+    const checkedAt=now();
+    expireReservations(db,checkedAt);
     const subtotalMinor=lines.reduce((sum,item)=>sum+item.quantity*item.unitMinor,0);
     const id=randomUUID();
     addOrder.run(id,key,cart,'INR',subtotalMinor);
+    validateAndConsume(db,key,cart,lines,checkedAt,id);
     for(const line of lines)addLine.run(id,line.id,line.name,line.quantity,line.unitMinor);
     db.exec('COMMIT');
     return {status:201,id,currency:'INR',subtotalMinor};
@@ -113,7 +118,7 @@ export function createApp({dbPath}={}){
     const match=/^\/products\/([a-z][a-z0-9-]{0,39})$/.exec(path);
     const product=match && getProduct.get(match[1]);
     return res.writeHead(product ? 200 : 404,{...headers,'Content-Type':'text/html; charset=utf-8'})
-      .end(product ? productPage(product,siblings.all(product.listing_id),false,recordedBalance.get(product.id)?.balance) : missingProduct());
+      .end(product ? productPage(product,siblings.all(product.listing_id),false,availableStock(db,product.id,now())) : missingProduct());
    }
    if(req.method==='GET'&&assets.has(path)){
     const [file,type]=assets.get(path);
@@ -122,6 +127,18 @@ export function createApp({dbPath}={}){
    if(path==='/api/products'&&req.method==='GET'){
     return json(res,200,products.all().map(({price_minor,...p})=>({...p,price:price_minor/100,priceMinor:price_minor,currency:'INR'})));
    }
+   if(path==='/api/demo-holds'&&(req.method==='POST'||req.method==='DELETE')){
+    if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open the development store to review a demo basket.');
+    const key=req.headers['idempotency-key'];
+    if(!keyPattern.test(key||''))throw problem(400,'Missing or invalid retry key.');
+    if(req.method==='DELETE'){
+     releaseBasket(db,key.toLowerCase(),now());
+     return res.writeHead(204,headers).end();
+    }
+    const items=normalize(await body(req));
+    const result=holdBasket(db,key.toLowerCase(),JSON.stringify(items),()=>catalogueLines(items),now());
+    return json(res,result.status,result.value);
+   }
    if(path==='/api/demo-orders'&&req.method==='POST'){
     if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open the development store to place a demo order.');
     const key=req.headers['idempotency-key'];
@@ -129,8 +146,8 @@ export function createApp({dbPath}={}){
     const {status,...order}=createOrder(normalize(await body(req)),key.toLowerCase());
     return json(res,status,{...order,demo:true});
    }
-   if(path==='/api/products'||path==='/api/demo-orders'){
-    res.setHeader('Allow',path==='/api/products'?'GET':'POST');
+   if(path==='/api/products'||path==='/api/demo-orders'||path==='/api/demo-holds'){
+    res.setHeader('Allow',path==='/api/products'?'GET':path==='/api/demo-holds'?'POST, DELETE':'POST');
     return json(res,405,{error:'Method not allowed.'});
    }
    return json(res,404,{error:'Not found.'});
