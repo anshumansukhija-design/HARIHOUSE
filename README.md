@@ -530,9 +530,17 @@ that an item is suitable for a particular site.
 
 On a product page, **Save as a planting idea** opens **My planting plan**
 so you can choose where to save it. Each spot can hold up to four different
-ideas. They stay in that browser and do not affect the cart, stock, or
+ideas. They follow the signed-in demo shopper profile and do not affect the cart, stock, or
 Saved items. If a product is withdrawn it remains removable and is shown
 as no longer listed, without the old product details.
+
+Planting spots, notes and ideas are saved server-side to the signed-in
+demo shopper profile, not to browser storage. A new session for the same
+profile sees the same plan; a different profile cannot read or change it.
+Old browser-only plans are not attached automatically. Demo profiles use
+the local test inbox only; do not enter real personal information.
+Checkout and Saved items still use their previous demo flows until moved
+to customer accounts separately.
 
 ## Product photos
 

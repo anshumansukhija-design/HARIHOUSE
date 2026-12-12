@@ -1,11 +1,49 @@
 import {spaceBrowsePath} from './catalogue-browse.mjs';
-import {PLAN_KEY,MAX_SPOTS,spaces,stages,readSpots,saveSpot,removeSpot,validIdeaSku,changeSpotIdea,MAX_SPOT_IDEAS} from './tree-plan-store.mjs';
+import {MAX_SPOTS,spaces,stages,validIdeaSku,MAX_SPOT_IDEAS} from './tree-plan-store.mjs';
 
 const form=document.getElementById('plan-form'),list=document.getElementById('plan-list');
 const summary=document.getElementById('plan-summary'),notice=document.getElementById('plan-notice');
 const label=form.elements.namedItem('label'),cancel=document.getElementById('cancel-plan-edit'),submit=form.querySelector('button[type="submit"]');
 const ideaPanel=document.getElementById('plan-idea'),ideaMessage=document.getElementById('plan-idea-message');
 const ideaDone=document.getElementById('plan-idea-done');
+const accessStatus=document.getElementById('plan-access'),signIn=document.getElementById('plan-signin');
+const endpoint='/api/account/planting-plan';
+let rows=[],csrf=null,changing=false,loading=false;
+async function loadPlan(){
+ if(loading||changing)return;
+ loading=true;
+ try{
+  const response=await fetch(endpoint,{cache:'no-store',signal:AbortSignal.timeout(8000)});
+  if(!response.ok){
+   csrf=null;rows=[];reset();render();
+   signIn.hidden=response.status!==401;
+   accessStatus.textContent=response.status===401?'Sign in to see your saved planting spots.':
+    response.status===404?'Customer sign-in is not enabled in this demo.':'Could not open your account plan. Refresh to try again.';
+   return;
+  }
+  const plan=await response.json();
+  if(csrf&&csrf!==plan.csrf)reset();
+  csrf=plan.csrf;rows=plan.spots;signIn.hidden=true;accessStatus.textContent='Signed in as '+plan.profileLabel+'.';
+  render();
+ }catch{csrf=null;rows=[];reset();render();signIn.hidden=true;accessStatus.textContent='Could not open your account plan. Refresh to try again.';}
+ finally{loading=false;}
+}
+async function updatePlan(input){
+ if(!csrf||changing||loading)throw Error('Wait for your planting plan to finish loading.');
+ changing=true;
+ try{
+  const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json','X-Hari-CSRF':csrf},
+   body:JSON.stringify(input),signal:AbortSignal.timeout(8000)});
+  const result=await response.json();
+  if(!response.ok){
+   const message=result.error;
+   if([401,403,409].includes(response.status)){changing=false;reset();await loadPlan();}
+   throw Error(message??'The plan was not updated.');
+  }
+  rows=result.spots;
+  return result.changedId;
+ }finally{changing=false;}
+}
 let editing=null,catalogue=null,cataloguePending=false,catalogueFailed=false;
 const requestedIdea=()=>{
  const value=new URLSearchParams(location.hash.slice(1)).get('idea');
@@ -22,9 +60,10 @@ function loadCatalogue(){
   .finally(()=>{cataloguePending=false;render();});
 }
 
-function changeIdea(row,sku,save){
+async function changeIdea(row,sku,save){
  try{
-  const next=changeSpotIdea(localStorage,row.id,row.revision,sku,save);
+  await updatePlan({action:save?'add-idea':'remove-idea',id:row.id,revision:row.revision,sku});
+  const next=rows.find(r=>r.id===row.id);
   if(editing?.id===row.id&&editing.revision===row.revision)editing=next;
   render();
   notice.textContent=save?'Product idea saved to '+next.label+'.':'Product idea removed from '+next.label+'.';
@@ -63,10 +102,8 @@ function control(name,aria,action){
  return button;
 }
 function render(){
- let rows;
- try{rows=readSpots(localStorage)}
- catch{notice.textContent='This browser doesn’t allow saving planting spots.';form.hidden=true;return;}
- form.hidden=false;
+ form.hidden=!csrf;
+ if(!csrf){list.replaceChildren();summary.textContent='';notice.textContent='';ideaPanel.hidden=true;return;}
  const idea=requestedIdea(),product=idea?catalogue?.get(idea):null;
  ideaPanel.hidden=!idea;
  if(idea)ideaMessage.textContent=product?
@@ -89,9 +126,9 @@ function render(){
    form.elements.namedItem('stage').value=row.stage;
    form.elements.namedItem('note').value=row.note;
    submit.textContent='Save changes';cancel.hidden=false;notice.textContent='Editing '+row.label+'.';label.focus();
-  }),control('Remove','Remove '+row.label,()=>{
+  }),control('Remove','Remove '+row.label,async()=>{
    try{
-    removeSpot(localStorage,row.id,row.revision);
+    await updatePlan({action:'remove',id:row.id,revision:row.revision});
     if(editing?.id===row.id)reset();
     render();notice.textContent='Removed '+row.label+'.';
     label.focus();
@@ -112,22 +149,25 @@ function render(){
   list.append(item);
  }
 }
-form.addEventListener('submit',event=>{
+form.addEventListener('submit',async event=>{
  event.preventDefault();
  try{
   const fields=Object.fromEntries(new FormData(form));
-  const spot=saveSpot(localStorage,editing?.id??crypto.randomUUID(),editing?.revision??0,fields);
+  const id=await updatePlan({...fields,action:editing?'edit':'create',id:editing?.id,revision:editing?.revision});
+  const spot=rows.find(row=>row.id===id);
   reset();render();
   notice.textContent='Saved '+spot.label+'.';
   label.focus();
  }catch(error){notice.textContent=error.message;}
 });
 cancel.addEventListener('click',()=>{reset();notice.textContent='Edit cancelled.';label.focus()});
-window.addEventListener('storage',e=>{if(e.key===PLAN_KEY||e.key===null)render()});
+
 ideaDone.addEventListener('click',()=>{
  history.replaceState(history.state,'',location.pathname+location.search);
  render();document.getElementById('planting-plan').querySelector('h1').focus();
 });
 window.addEventListener('hashchange',render);
-window.addEventListener('pageshow',e=>{if(e.persisted){catalogue=null;catalogueFailed=false;render();}});
-render();
+window.addEventListener('pagehide',e=>{if(e.persisted){csrf=null;rows=[];reset();render();accessStatus.textContent='Checking sign-in…';}});
+window.addEventListener('pageshow',e=>{if(e.persisted){catalogue=null;catalogueFailed=false;void loadPlan();}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void loadPlan();});
+void loadPlan();

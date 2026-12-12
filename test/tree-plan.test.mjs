@@ -36,7 +36,7 @@ test('planting planner is linked from the storefront and not indexed',async t=>{
  assert.equal(planner.status,200);
  assert.equal(planner.headers.get('x-robots-tag'),'noindex, nofollow');
  assert.equal(planner.headers.get('cache-control'),'no-store');
- assert.match(await planner.text(),/Your plan stays in this browser/);
+ assert.match(await planner.text(),/Your plan follows your signed-in demo shopper profile/);
  assert.match(await (await fetch(base)).text(),/href="\/tree-plan">Open my planting plan/);
  assert.match(await (await fetch(base+'/products/pot')).text(),/href="\/tree-plan#idea=pot">Save as a planting idea/);
  assert.equal((await fetch(base+'/tree-plan',{method:'POST'})).status,404);

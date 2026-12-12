@@ -1,3 +1,4 @@
+import {accountPlan,migrateAccountPlan} from './account-planting-plan.mjs';
 import {migrateStaffAccess} from './staff-access.mjs';
 import {migrateOwnerAccess} from './owner-access.mjs';
 import {photoBytes} from './product-photo.mjs';
@@ -140,6 +141,7 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
  migrateMessages(db);
  migrateIntegrations(db);
  migrateCustomerDemo(db);
+ migrateAccountPlan(db);
  migrateCheckoutOtp(db);
  return db;
 }
@@ -223,6 +225,11 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
  const server=createServer(async(req,res)=>{
   try{
    const path=req.url.split('?',1)[0];
+   if(path==='/api/account/planting-plan'){
+    if(!['GET','POST'].includes(req.method)){res.setHeader('Allow','GET, POST');throw problem(405,'Use the signed-in planting planner.');}
+    if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open the signed-in planting planner.');
+    return json(res,200,accountPlan(db,req,now,customerOtpEnabled,req.method==='POST'?await body(req):null));
+   }
    if(path==='/account'||path.startsWith('/account/'))return await customerDemo(db,req,res,path,headers,{enabled:customerOtpEnabled,port:smtpCapturePort,now});
    if(path==='/admin'||path.startsWith('/admin/'))return await admin(db,req,res,path,headers,{origin:canonicalOrigin,now,smtpCapturePort,integrationRefs,customerOtpEnabled});
    if(req.method==='GET'&&path.startsWith('/media/products/')){
