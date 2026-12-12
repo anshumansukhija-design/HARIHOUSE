@@ -8,6 +8,7 @@ export function summaryMarkup(order){
  const when=dates.format(new Date(order.placedAt.replace(' ','T')+'Z'));
  return `<h1>Demo order summary</h1>
  <p class="summary-notice"><strong>No payment taken.</strong> Not a tax invoice, payment receipt or shipping label.</p>
+ ${order.cancelled?'<p><strong>Cancelled.</strong> This order will not be packed. The amounts below are the original demo totals.</p>':''}
  ${order.paymentDemo==='cod-demo'?'<p>Cash-on-delivery simulation only. No cash is due.</p>':''}
  <dl class="summary-meta"><dt>Order reference</dt><dd>${h(order.reference)}</dd><dt>Placed</dt><dd>${h(when)} IST</dd></dl>
  <h2>Items ordered</h2>

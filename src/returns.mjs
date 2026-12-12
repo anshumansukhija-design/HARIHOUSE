@@ -37,7 +37,7 @@ function findCase(db,id){
  const row=db.prepare(`SELECT c.id,c.order_id,c.sku,c.quantity,c.reason,c.state,c.version,i.name,
    i.quantity AS ordered,i.unit_minor,coalesce(p.state,'placed') AS delivery_state
   FROM support_cases c JOIN order_items i ON i.order_id=c.order_id AND i.product_id=c.sku
-  LEFT JOIN order_progress p ON p.order_id=c.order_id WHERE c.id=?`).get(id);
+  LEFT JOIN demo_order_states p ON p.order_id=c.order_id WHERE c.id=?`).get(id);
  if(!row)throw fail(404,'Demo support case not found.');
  return row;
 }

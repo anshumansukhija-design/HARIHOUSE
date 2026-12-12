@@ -81,8 +81,22 @@ secret part of the link stays in the URL fragment rather than a server URL.
 Track requests are not cached or indexed, and never include staff notes,
 internal identities, customer details or order amounts. Repeating the same
 checkout request returns the original order and tracking link without sending
-a message. This is not real dispatch or a carrier integration. Cancellation,
-returns, refunds and actual fulfilment are not enabled.
+a message. This is not real dispatch or a carrier integration. No actual
+returns, refunds or fulfilment occur.
+
+
+### Cancel a placed demo order
+
+Open **Admin → Demo orders → Order → Cancel demo order** as the owner.
+Enter an internal reason and confirm before anyone starts packing. A
+cancellation returns the tracked units to the latest stock balance in the
+same transaction, adds an inventory ledger adjustment, and preserves the
+original order and stock deduction. Untracked SKUs stay untracked.
+Cancelled orders no longer appear in packing lists; recheck older printed
+lists before picking. The private buyer tracking page and summary show
+Cancelled without exposing the reason. Reports still show original order
+values. Nothing ships, no refund or message is sent, and coupon usage
+is not reset.
 
 ## Demo order support
 

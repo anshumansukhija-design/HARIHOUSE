@@ -144,7 +144,7 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
   ORDER BY v.position`);
  const getProduct=db.prepare('SELECT * FROM public_variants WHERE id=?');
  const siblings=db.prepare('SELECT id,name FROM public_variants WHERE listing_id=? ORDER BY position');
- const findOrder=db.prepare('SELECT id,cart_json,subtotal_minor,currency FROM orders WHERE request_key=?');
+ const findOrder=db.prepare('SELECT o.id,o.cart_json,o.subtotal_minor,o.currency,p.state FROM orders o JOIN demo_order_states p ON p.order_id=o.id WHERE o.request_key=?');
  const addOrder=db.prepare('INSERT INTO orders(id,request_key,cart_json,currency,subtotal_minor) VALUES(?,?,?,?,?)');
  const addLine=db.prepare('INSERT INTO order_items VALUES(?,?,?,?,?)');
  const catalogueLines=items=>items.map(item=>{
@@ -172,7 +172,7 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
       if(pin!==saved.pin||coupon!==(promotion?.code??null))throw problem(409,'That retry key belongs to a different cart or delivery review.');
       const tracking=trackingPath(db,previous.id,key,now());
       db.exec('COMMIT');
-      return {status:200,trackingPath:tracking,id:previous.id,currency:previous.currency,subtotalMinor:previous.subtotal_minor,...paymentFields(choice),...withShipping(saved,previous.subtotal_minor,promotion)};
+      return {status:200,trackingPath:tracking,id:previous.id,...(previous.state==='cancelled'?{cancelled:true}:{}),currency:previous.currency,subtotalMinor:previous.subtotal_minor,...paymentFields(choice),...withShipping(saved,previous.subtotal_minor,promotion)};
     }
     if(choice==='cod-demo'&&!demoCodEnabled(db))throw problem(409,'The cash-on-delivery simulation is off. Review your cart again.');
     if(choice==='cod-demo'&&pin===undefined)throw problem(409,'Review synthetic delivery before choosing cash on delivery.');

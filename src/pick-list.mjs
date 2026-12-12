@@ -5,8 +5,8 @@ import {escapeHtml as h} from '../public/html.mjs';
 const path='/admin/orders/pick-list',maxOrders=15,pageSize=25;
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const demoRef=id=>'Demo '+id.slice(0,8).toUpperCase();
-const from=`FROM orders o LEFT JOIN order_progress p ON p.order_id=o.id`;
-const state="coalesce(p.state,'placed')";
+const from=`FROM orders o LEFT JOIN demo_order_states p ON p.order_id=o.id`;
+const state="p.state";
 const openStates=new Set(['placed','packing']);
 function staff(user){
  if(!['staff','owner'].includes(user.role))throw fail(403,'Staff access required.');
@@ -67,7 +67,7 @@ export function packingList(db,user,form){
  <nav class="order-summary-controls" aria-label="Packing list actions"><a href="${path}">Choose different orders</a>
  <button id="summary-print" type="button" class="pill" hidden>Print or save as PDF</button></nav>
  <h1>Demo batch packing list</h1>
- <p class="summary-notice"><strong>Demo only.</strong> Not a shipping label. This list does not mark anything packed or shipped.</p>
+ <p class="summary-notice"><strong>Demo only.</strong> Not a shipping label. Recheck order status before picking from a printed copy.</p>
  <p>${orders.length} order(s) · ${picks.length} SKU(s) · ${units} unit(s)</p>
  <h2>Pick totals by SKU</h2>
  <table><thead><tr><th scope="col">SKU</th><th scope="col">Name as ordered</th><th scope="col">Units</th><th scope="col">Picked</th></tr></thead>
