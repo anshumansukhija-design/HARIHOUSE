@@ -241,6 +241,8 @@ to one per 30 seconds, and five wrong guesses exhaust a code. The challenge
 is single use and the separate shopper session expires after one hour.
 Signing out revokes the shopper session. Orders require shopper sign-in. Admin sign-in is separate; real Google and phone OTP are not enabled. This does not associate prior guest orders with a sample profile.
 
+See [Customer identity boundary](docs/customer-identity-boundary.md) for the dormant Google and phone account-linking foundation. It does not enable any sign-in provider.
+
 ## Optional verification for signed-in demo checkout
 
 Admin → **Checkout OTP** allows the owner to require a separate sample code
