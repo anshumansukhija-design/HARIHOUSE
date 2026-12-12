@@ -1,6 +1,6 @@
 import {audit,fail,transaction} from './catalogue.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
-import {cancellationSettingsPath,cancellationConditionsText} from './cancellation-conditions.mjs';
+import {cancellationSettingsPath,cancellationConditionsText,deadlineForCancellation} from './cancellation-conditions.mjs';
 
 const maxRules=100;
 export function migrateProductCancellation(db){
@@ -127,24 +127,33 @@ export function captureOrderCancellationRules(db,id){
   SELECT i.order_id,i.product_id,s.published_rule,(SELECT MAX(v.revision) FROM product_cancellation_versions v WHERE v.rule_id=s.published_rule)
   FROM order_items i JOIN sku_cancellation_rules s ON s.sku=i.product_id WHERE i.order_id=? AND s.published_rule IS NOT NULL`).run(id);
 }
-export function orderedCancellationRules(db,id){
- return db.prepare(`SELECT v.*,o.sku,i.name FROM ordered_cancellation_rules o
-  JOIN order_items i ON i.order_id=o.order_id AND i.product_id=o.sku
-  JOIN product_cancellation_versions v ON v.rule_id=o.rule_id AND v.revision=o.revision
-  WHERE o.order_id=? ORDER BY o.sku`).all(id);
+function orderCancellationLines(db,id){
+ return db.prepare(`SELECT i.product_id AS sku,i.name,i.quantity,o.created_at,v.rule_id,v.title,v.revision,v.window_minutes,v.notes
+  FROM order_items i JOIN orders o ON o.id=i.order_id
+  LEFT JOIN ordered_cancellation_rules r ON r.order_id=i.order_id AND r.sku=i.product_id
+  LEFT JOIN product_cancellation_versions v ON v.rule_id=r.rule_id AND v.revision=r.revision
+  WHERE i.order_id=? ORDER BY i.product_id`).all(id);
 }
 export function effectiveCancellationConditions(db,id,fallback){
- const rules=orderedCancellationRules(db,id);
- const hasDefault=!rules.length||Boolean(db.prepare(`SELECT 1 FROM order_items i WHERE i.order_id=? AND NOT EXISTS(
-  SELECT 1 FROM ordered_cancellation_rules r WHERE r.order_id=i.order_id AND r.sku=i.product_id) LIMIT 1`).get(id));
+ const lines=orderCancellationLines(db,id);
+ const rules=lines.filter(line=>line.rule_id!==null);
+ const hasDefault=!lines.length||lines.some(line=>line.rule_id===null);
  const windows=[...rules.map(r=>r.window_minutes),...(hasDefault&&fallback?[fallback.window_minutes]:[])].filter(Boolean);
- return {rules,hasDefault,window_minutes:windows.length?Math.min(...windows):0};
+ return {lines,rules,hasDefault,window_minutes:windows.length?Math.min(...windows):0};
 }
+const cutoffDate=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'});
 export function displayOrderCancellationRules(effective,fallback){
- const {rules,hasDefault}=effective;
- return `${rules.length?'<p>For a whole-order request, the earliest cutoff among the ordered products applies, and packing always closes the request window.</p>':''}
+ const {lines,rules,hasDefault}=effective;
+ const breakdown=lines.map(line=>{
+  const policy=line.rule_id===null?fallback:line;
+  const deadline=deadlineForCancellation(line,policy);
+  const cutoff=deadline===null?'Before packing starts':cutoffDate.format(deadline)+' IST, or earlier if packing starts';
+  return `<li><strong>${h(line.name)}</strong> · SKU ${h(line.sku)} · ${line.quantity} ordered<br>
+  ${h(policy.title??'Store default')} (version ${policy.revision}) · ${h(cutoff)}</li>`;
+ }).join('');
+ return `<h4>Cancellation window by ordered item</h4><ul>${breakdown}</ul>
+ <p>Only the entire order can be requested for cancellation. The earliest item cutoff applies, and packing closes the request window.</p>
  ${hasDefault&&fallback?`${rules.length?'<h4>Store default for other items</h4>':''}${cancellationConditionsText(fallback)}`:''}
  ${rules.map(r=>`<section><h4>${h(r.name)} · ${h(r.title)} (version ${r.revision})</h4>
  ${cancellationConditionsText(r,true)}</section>`).join('')}`;
 }
-

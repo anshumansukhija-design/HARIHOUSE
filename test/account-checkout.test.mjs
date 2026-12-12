@@ -168,6 +168,8 @@ test('account checkout isolates stock holds, follows policy and saves one accoun
  assert.equal((await form(settings+'/save',{csrf,version:3,window_minutes:1,notes:'New instructions for new requests.'},owner)).status,303);
  assert.equal((await form(settings+'/publish',{csrf,version:4,reviewed:'on'},owner)).status,303);
  for(const html of [await (await get(reloaded.auth,detail)).text(),await (await get(owner,'/admin/orders/'+saved.order.id)).text()]){
+  assert.match(html,/Cancellation window by ordered item/);
+  assert.match(html,/SKU pot · \d+ ordered<br>\s+Store default \(version 2\) · Before packing starts/);
   assert.match(html,/Version 2/);
   assert.match(html,/full basket &lt;demo&gt;/);
   assert.doesNotMatch(html,/New instructions for new requests/);
