@@ -21,7 +21,7 @@ export function migrateStaffAccess(db){
 function owner(user){
  if(user.role!=='owner')throw fail(403,'Only the owner can manage staff access.');
 }
-function fresh(db,user,hash){
+export function recentOwnerAuth(db,user,hash){
  return !!db.prepare(`SELECT 1 FROM recent_owner_auth r JOIN sessions s ON s.hash=r.session_hash
   JOIN operators o ON o.name=s.actor WHERE s.hash=? AND s.actor=? AND o.role='owner' AND min(r.until_ms,s.expires)>?`)
   .get(hash,user.name,Date.now());
@@ -30,7 +30,7 @@ function fresh(db,user,hash){
 export function manageStaff(db,user,hash,form){
  owner(user);
  return transaction(db,()=>{
-  if(!fresh(db,user,hash))throw fail(403,'Sign in again as owner before changing staff access.');
+  if(!recentOwnerAuth(db,user,hash))throw fail(403,'Sign in again as owner before changing staff access.');
   const name=(form.get('name')??'').trim(),action=form.get('action');
   if(!namePattern.test(name))throw fail(422,'Use a short name starting with a lowercase letter, with only lowercase letters, numbers or hyphens.');
   const row=db.prepare(`SELECT o.role,coalesce(s.disabled,0) disabled,coalesce(s.version,0) version
@@ -65,7 +65,7 @@ export function manageStaff(db,user,hash,form){
 
 export function staffPanel(db,user,hash){
  owner(user);
- const canChange=fresh(db,user,hash);
+ const canChange=recentOwnerAuth(db,user,hash);
  const rows=db.prepare(`SELECT o.name,coalesce(s.disabled,0) disabled,coalesce(s.version,0) version
   FROM operators o LEFT JOIN staff_access s ON s.actor=o.name WHERE o.role='staff' ORDER BY o.name`).all();
  const hidden=(name,value)=>`<input name="${name}" type="hidden" value="${h(value)}">`;

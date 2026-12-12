@@ -20,6 +20,7 @@ export function backupPanel(user){
  <form method="post" action="/admin/catalogue-backup/download">
  <input type="hidden" name="csrf" value="${h(user.csrf)}">
  <button>Download catalogue backup</button></form>
+ <p><a href="/admin/operations-backup">Back up demo orders and operations</a> in a separate file.</p>
  <section aria-labelledby="photo-backup-title">
  <h2 id="photo-backup-title">Product photo backup</h2>
  <p>The catalogue JSON does not include photos. Download a separate ZIP with the stored JPEG copies, draft and published versions, and their accessibility descriptions. Keep both backups private, especially unpublished images.</p>

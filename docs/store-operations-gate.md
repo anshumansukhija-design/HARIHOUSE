@@ -18,6 +18,6 @@ Start at **Admin → Store operations**. The canonical local checks and producti
 | SEO and sitemap | Edit a listing’s search details, then generate and inspect XML at `/admin/sitemap`. | Public origin, domain ownership and search-engine access require verification. |
 | Growth and messages | Create a synthetic offer in `/admin/coupons` and check the applicable basket. Preview templates in `/admin/messages`. | Offers are demo-only. Local message capture does not verify production delivery. |
 | OTP and integrations | Review `/admin/integrations` and `/admin/checkout-otp`; exercise verification with the local test inbox when configured. | Not production-ready. Environment configuration and local capture setup require technical access. Verify real identity delivery and recovery independently. |
-| Backup and restore | Download, check and rehearse a catalogue snapshot in `/admin/catalogue-backup`. | **Not ready for store recovery.** Rehearsal rebuilds in memory. No in-app full-store restore for orders, accounts, settings and stock history. |
+| Backup and restore | Download, check and rehearse a catalogue snapshot in `/admin/catalogue-backup`. | **Not ready for store recovery.** A private operations export adds orders, settings and stock history without account secrets. Catalogue rehearsal rebuilds in memory; no in-app full-store restore. |
 
 For release acceptance, record the build, operator role, outcome and evidence for each exercise. Keep the gate open whenever the owner needs technical help for a routine step or a production dependency is unverified.
