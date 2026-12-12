@@ -1,3 +1,4 @@
+import {cancellationSettingsPath,cancellationConditionsPanel,saveCancellationConditions} from './cancellation-conditions.mjs';
 import {exportOperationsBackup,operationsBackupPanel} from './operations-backup.mjs';
 import {manageStaff,staffPanel,staffCodePanel} from './staff-access.mjs';
 import {issueSession,enroll,enrollmentOpen,passphraseLogin,recoverOwner} from './owner-access.mjs';
@@ -140,6 +141,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const integrationContext={origin,refs:integrationRefs,smtpCapturePort};
     if(post){
       if(form.get('csrf')!==user.csrf)throw fail(403,'Invalid form token.');
+      if([cancellationSettingsPath+'/save',cancellationSettingsPath+'/publish'].includes(path)){
+        saveCancellationConditions(db,user,form,parts[1]);
+        return redirect(cancellationSettingsPath);
+      }
       if(path==='/admin/staff-access'){
         const issued=manageStaff(db,user,digest(cookie[1]),form);
         return issued?reply(200,screen('Local staff sign-in code',staffCodePanel(issued))):redirect(path);
@@ -315,6 +320,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(path==='/admin/support')return reply(200,screen('Demo order support',supportQueue(db,req)));
     if(caseRoute)return reply(200,screen('Demo support case',supportDetail(db,user,caseRoute[1])));
     if(path==='/admin/orders/pick-list')return reply(200,screen('Build a packing list',pickListPanel(db,req,user)));
+    if(path===cancellationSettingsPath)return reply(200,screen('Cancellation conditions',cancellationConditionsPanel(db,user)));
     if(path==='/admin/orders')return reply(200,screen('Demo orders',ordersPanel(db,req)));
     if(['/approve-request','/decline-request','/cancel'].includes(orderRoute?.[2]))throw fail(405,'Use the cancellation form on the order page.');
     if(orderRoute?.[2]==='/summary')return reply(200,adminOrderSummary(db,orderRoute[1]));

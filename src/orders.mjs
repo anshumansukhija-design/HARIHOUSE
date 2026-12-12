@@ -1,3 +1,4 @@
+import {migrateCancellationConditions,currentCancellationConditions,requestCancellationConditions,cancellationWindowOpen,cancellationConditionsText,cancellationSettingsPath} from './cancellation-conditions.mjs';
 import {orderPaymentChoice,orderPaymentFilter,orderPaymentLabel,orderPaymentModeSql,readOrderPaymentFilter} from './demo-payment.mjs';
 import {savedCouponUse} from './coupons.mjs';
 import {createHash,createHmac,randomBytes} from 'node:crypto';
@@ -62,6 +63,7 @@ export function migrateOrders(db){
     expires_ms INTEGER NOT NULL
   ) STRICT;
  `);
+ migrateCancellationConditions(db);
  db.prepare('INSERT OR IGNORE INTO local_tracking_secret VALUES(1,?)').run(randomBytes(32).toString('hex'));
 }
 
@@ -105,11 +107,18 @@ export function requestCancellation(db,token,now){
  return transaction(db,()=>recordCancellationRequest(db,guestOrderId(db,token,now)));
 }
 
-export function requestAccountCancellation(db,profile,id){
+export function requestAccountCancellation(db,profile,id,revision,now){
  return transaction(db,()=>{
   if(!db.prepare('SELECT 1 FROM demo_account_orders WHERE profile_id=? AND order_id=?').get(profile,id))
    throw fail(404,'Demo order not found.');
-  return recordCancellationRequest(db,id);
+  const existing=requestStatus(db,id);
+  if(existing)return {status:existing};
+  const order=adminOrder(db,id),conditions=currentCancellationConditions(db);
+  if(revision!==String(conditions.revision))throw fail(409,'Cancellation conditions changed. Reopen the order and review them before requesting cancellation.');
+  if(!cancellationWindowOpen(order,conditions,now))throw fail(409,'The cancellation request window has ended.');
+  const result=recordCancellationRequest(db,id);
+  db.prepare('INSERT INTO cancellation_request_conditions VALUES(?,?)').run(id,conditions.revision);
+  return result;
  });
 }
 
@@ -211,6 +220,7 @@ export function ordersPanel(db,req){
  <nav aria-label="Cancellation review"><a href="${h(url(1,state,'1'))}">Pending cancellation requests (${pendingTotal} overall)</a> · <a href="/admin/orders">View all orders</a></nav>
  <p><a href="/admin/orders/pick-list">Build a batch packing list</a></p>
  <ul>${stages.map(s=>`<li><a href="${h(url(1,s))}">${labels[s]} · ${stats.find(r=>r.state===s)?.count??0}</a></li>`).join('')}</ul>
+ <p><a href="${cancellationSettingsPath}">Cancellation conditions settings (owner)</a></p>
  <form method="get" action="/admin/orders">
   <label>Order status<select name="state"><option value="">All statuses</option>${stages.map(s=>`<option value="${s}" ${s===state?'selected':''}>${labels[s]}</option>`).join('')}</select></label>
   ${orderPaymentFilter(payment)}
@@ -221,14 +231,25 @@ export function ordersPanel(db,req){
  <nav aria-label="Order pages">${page>1?`<a href="${h(url(page-1))}">Previous page</a> · `:''}Page ${page}${rows.length>20?` · <a href="${h(url(page+1))}">Next page</a>`:''}</nav>`;
 }
 
-function requestPanel(db,user,order){
+function requestPanel(db,user,order,manual){
  const status=requestStatus(db,order.id);
- if(!status)return '';
- const labels={pending:'Pending owner review',approved:'Approved',declined:'Declined',packing:'Closed when packing started'};
+ const linked=db.prepare('SELECT 1 FROM demo_account_orders WHERE order_id=?').get(order.id);
+ if(!status&&!linked)return manual;
+ const captured=status?requestCancellationConditions(db,order.id):null;
+ const conditions=captured??(!status&&linked?currentCancellationConditions(db):null);
+ const choices={pending:'Pending owner review',approved:'Approved',declined:'Declined',packing:'Closed when packing started'};
  const form=(action,label)=>`<form method="post" action="/admin/orders/${h(order.id)}/${action}">
  <input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="version" value="${order.version}"><button>${label}</button></form>`;
- return `<section><h2>Buyer cancellation request</h2><strong>${labels[status]}</strong>
- ${status==='pending'&&user.role==='owner'?form('approve-request','Approve and cancel demo order')+form('decline-request','Decline request'):''}</section>`;
+ return `<div class="cancellation-grid">
+ <section aria-labelledby="review-conditions"><h2 id="review-conditions">Cancellation conditions</h2>
+ ${conditions?`<p>${captured?'Shown to the customer when they submitted':'Current conditions for new requests'} · Version ${conditions.revision}</p>${cancellationConditionsText(conditions)}`:
+  '<p>No saved conditions on this request. It may predate versioned conditions or have come from legacy guest tracking.</p>'}</section>
+ <section aria-labelledby="review-decision"><h2 id="review-decision">Cancellation decision</h2>
+ <p>Current fulfilment status: <strong>${labels[order.state]}</strong></p>
+ ${status?`<p>Buyer cancellation request: <strong>${choices[status]}</strong></p>`:'<p>No buyer cancellation request.</p>'}
+ ${status==='pending'&&order.state==='placed'&&user.role==='owner'?
+  '<p>Approving cancels the entire demo order and restores tracked stock. No refund or message is sent.</p>'+form('approve-request','Approve and cancel demo order')+form('decline-request','Decline request'):''}
+ ${manual}</section></div>`;
 }
 
 export function orderDetails(db,user,id,slip=false){
@@ -242,8 +263,15 @@ export function orderDetails(db,user,id,slip=false){
  const events=db.prepare(`SELECT state,actor,note,at,version FROM order_progress_events WHERE order_id=?
    UNION ALL SELECT 'cancelled',actor,reason,at,version FROM demo_order_cancellations WHERE order_id=? ORDER BY version DESC`).all(id,id);
  const next=nextFor(order.state);
+ const manual=user.role==='owner'&&order.state==='placed'?`<details><summary>Cancel demo order</summary>
+ <p>This stops packing and returns only the tracked units deducted by this order. It does not send a message, refund money, or reset coupon usage.</p>
+ <form method="post" action="/admin/orders/${h(id)}/cancel">
+ <input type="hidden" name="csrf" value="${h(user.csrf)}">
+ <input type="hidden" name="version" value="${order.version}">
+ <label>Internal cancellation reason<input name="reason" required maxlength="240"></label>
+ <button>Confirm demo cancellation</button></form></details>`:'';
  return `<a href="/admin/orders">Back to orders</a><p>Status: <strong>${labels[order.state]}</strong> · No payment taken</p>
- ${requestPanel(db,user,order)}
+ ${requestPanel(db,user,order,manual)}
  ${orderPaymentChoice(db,id)==='cod-demo'?'<p>Cash-on-delivery simulation recorded. Do not collect cash.</p>':''}
  <p>Placed ${h(order.created_at)} UTC</p><p>Synthetic PIN: ${h(order.synthetic_pin??'not supplied')}${dispatched(order.state)?' · Test dispatch reference '+trackingRef(id):''}</p>
  <h2>Original order items</h2><ul>${cards}</ul>
@@ -257,12 +285,6 @@ export function orderDetails(db,user,id,slip=false){
  <label>Internal packing note (optional)<input name="note" maxlength="240"></label>
  <button>Mark ${labels[next].toLowerCase()}</button>
  </form>`:order.state==='cancelled'?'<p>Do not pack or dispatch this order. Any tracked units have been returned to demo stock. No refund or message was sent.</p>':'<p>This demo workflow is complete.</p>'}
- ${user.role==='owner'&&order.state==='placed'?`<details><summary>Cancel demo order</summary>
- <p>This stops packing and returns only the tracked units deducted by this order. It does not send a message, refund money, or reset coupon usage.</p>
- <form method="post" action="/admin/orders/${h(id)}/cancel">
- <input type="hidden" name="csrf" value="${h(user.csrf)}">
- <input type="hidden" name="version" value="${order.version}">
- <label>Internal cancellation reason<input name="reason" required maxlength="240"></label>
- <button>Confirm demo cancellation</button></form></details>`:''}
+
  <h2>Staff activity</h2>${events.length?`<ol>${events.map(e=>`<li>${labels[e.state]} · ${h(e.actor)} · ${h(e.at)} UTC${e.note?' · '+h(e.note):''}</li>`).join('')}</ol>`:'<p>No updates yet.</p>'}`;
 }

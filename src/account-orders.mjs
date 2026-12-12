@@ -1,3 +1,4 @@
+import {currentCancellationConditions,requestCancellationConditions,cancellationWindowOpen,cancellationConditionsText,deadlineForCancellation} from './cancellation-conditions.mjs';
 import {fail} from './catalogue.mjs';
 import {requireShopper,requireShopperWrite} from './shopper-data.mjs';
 import {accountOrderSummary} from './order-summary.mjs';
@@ -38,14 +39,23 @@ const cancellationMessages={
  packing:'Request closed because packing started. This order will continue through fulfilment.',
 };
 
-function cancellationPanel(order,id,csrf,status){
+function cancellationPanel(db,order,id,csrf,status,now){
+ const saved=status?requestCancellationConditions(db,id):null;
+ const conditions=saved??(!status?currentCancellationConditions(db):null);
+ const dated={created_at:order.placedAt};
+ const deadline=conditions?deadlineForCancellation(dated,conditions):null;
  let content;
  if(status)content=`<p><strong>${h(cancellationMessages[status])}</strong></p>`;
- else if(order.state==='placed')content=`<p>Ask Hari House to cancel this demo order before packing starts. A request does not cancel it automatically.</p>
- <form action="${ordersPath}/${id}/request-cancellation" method="post"><input type="hidden" name="csrf" value="${h(csrf)}"><button class="pill" type="submit">Request cancellation</button></form>`;
+ else if(order.state==='placed'&&!cancellationWindowOpen(dated,conditions,now))content='<p>The cancellation request window has ended.</p>';
+ else if(order.state==='placed')content=`<p>Review the conditions above before sending a whole-order request.</p>
+ <form action="${ordersPath}/${id}/request-cancellation" method="post"><input type="hidden" name="csrf" value="${h(csrf)}"><input type="hidden" name="conditions_revision" value="${conditions.revision}"><button class="pill" type="submit">Request cancellation</button></form>`;
  else if(order.state==='cancelled')content='<p>This demo order is already cancelled.</p>';
  else content='<p>This order has reached packing or a later stage. Cancellation requests are closed.</p>';
- return `<section class="order-cancellation" aria-labelledby="cancellation-title"><h2 id="cancellation-title">Cancellation</h2>${content}</section>`;
+ return `<section class="order-cancellation" aria-labelledby="cancellation-title"><h2 id="cancellation-title">Cancellation</h2>
+ <h3>Cancellation conditions${conditions?' · Version '+conditions.revision:''}</h3>
+ ${conditions?cancellationConditionsText(conditions):'<p>Conditions were not saved with this earlier request.</p>'}
+ ${deadline!==null?`<p>Request deadline: ${h(date.format(deadline))} IST, or earlier if packing starts.</p>`:''}
+ ${content}</section>`;
 }
 
 async function cancellationForm(req){
@@ -78,7 +88,7 @@ export async function accountOrders(db,req,res,path,headers,now,enabled){
    const [,id]=cancel;
    const form=await cancellationForm(req),tokens=form.getAll('csrf');
    requireShopperWrite(req,shopper,tokens.length===1?tokens[0]:null);
-   requestAccountCancellation(db,shopper.id,id);
+   requestAccountCancellation(db,shopper.id,id,form.get('conditions_revision'),now());
    return res.writeHead(303,{...headers,'Cache-Control':'private, no-store','X-Robots-Tag':'noindex, nofollow',Location:ordersPath+'/'+id}).end();
   }
   if(path===ordersPath){
@@ -102,12 +112,12 @@ export async function accountOrders(db,req,res,path,headers,now,enabled){
   const controls=print?`<a href="${ordersPath}/${id}">Back to order</a><button id="summary-print" type="button" class="pill" hidden>Print or save as PDF</button>`:
    `<a href="${ordersPath}">Back to My Orders</a><a href="${ordersPath}/${id}/print">Open printable summary</a>`;
   return reply(200,'Demo order summary',`<nav class="order-summary-controls" aria-label="Order controls">${controls}</nav>
-  <article>${summaryMarkup(order)}<p><strong>Order status:</strong> ${h(labels[order.state])}</p></article>${print?'':cancellationPanel(order,id,shopper.csrf,requestStatus(db,id))}`,Boolean(print));
+  <article>${summaryMarkup(order)}<p><strong>Order status:</strong> ${h(labels[order.state])}</p></article>${print?'':cancellationPanel(db,order,id,shopper.csrf,requestStatus(db,id),now())}`,Boolean(print));
  }catch(error){
   if(error.status===401)return reply(401,'Sign in to My Orders','<h1>Sign in to view your orders</h1><p>Orders are linked to your account, not this device.</p><a href="/account">Go to account sign-in</a>');
   if(error.status===404)return reply(404,'Order not found',notFound);
   if(cancel&&[403,409,413,415].includes(error.status))return reply(error.status,'Cancellation request',`<h1>Cancellation request</h1>
-   <p role="alert">${h(error.message)}</p><a href="/account/orders">Back to My Orders</a>`);
+   <p role="alert">${h(error.message)}</p><a href="${ordersPath}/${cancel[1]}">Back to order and conditions</a>`);
   throw error;
  }
 }
