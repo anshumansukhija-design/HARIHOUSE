@@ -76,6 +76,33 @@ test('operations backup is fresh-owner-only, consistent, bounded and excludes ac
  const panel=await (await get(path,owner)).text();
  assert.match(panel,/Check a saved operations backup/);
  assert.match(panel,/operations-backup-check\.js/);
+ assert.match(panel,/Run operations recovery rehearsal/);
+ const rehearsePath=path+'/rehearse';
+ const run=(body,user=owner,overrides={})=>fetch(base+rehearsePath,{method:'POST',
+  headers:{origin:base,cookie:user?.cookie??'','x-hari-csrf':user?.csrf??'','Content-Type':'application/json',...overrides},body});
+ assert.equal((await get(rehearsePath,owner)).status,405);
+ assert.equal((await run(raw,null)).status,401);
+ assert.equal((await run(raw,staff)).status,403);
+ assert.equal((await run(raw,owner,{'x-hari-csrf':'wrong'})).status,403);
+ assert.equal((await run(raw,owner,{origin:'https://example.test'})).status,403);
+ assert.equal((await run(raw,owner,{'Content-Type':'text/plain'})).status,415);
+ assert.equal((await run('X'.repeat(maxOperationsBytes+1))).status,413);
+ const before=new Map(['orders','stock_movements','demo_stock_consumptions','support_cases','sessions','audit'].map(table=>
+  [table,db.prepare('SELECT * FROM '+table).all()]));
+ let recovery=await run(raw);
+ assert.equal(recovery.status,200,await recovery.clone().text());
+ assert.match(recovery.headers.get('cache-control'),/no-store/);
+ const report=(await recovery.json()).report;
+ assert.deepEqual(report,{...checked,recoveryScope:'in-memory demo operations',storeChanged:false});
+ assert.doesNotMatch(JSON.stringify(report),/Synthetic delivery question|Check demo packaging|backup-owner/);
+ const inconsistent=altered(d=>{d.operations.stock_movements[0].balance=9});
+ assert.equal(checkOperationsBackup(inconsistent).orders,1);
+ recovery=await run(inconsistent);
+ assert.equal(recovery.status,422);
+ assert.doesNotMatch(await recovery.text(),/Synthetic delivery question|Check demo packaging|backup-owner/);
+ assert.equal((await run(altered(d=>{d.operations.order_progress[0].state='wrong-state'}))).status,422);
+ assert.equal((await run(altered(d=>{d.operations.delivery_rules=[]}))).status,422);
+ for(const [table,rows] of before)assert.deepEqual(db.prepare('SELECT * FROM '+table).all(),rows);
  assert.equal(snapshot.format,'hari-house-demo-operations-backup');
  assert.equal(snapshot.version,1);
  assert.equal(snapshot.demo,true);
@@ -111,6 +138,7 @@ test('operations backup is fresh-owner-only, consistent, bounded and excludes ac
  db.exec('UPDATE recent_owner_auth SET until_ms=0');
  assert.doesNotMatch(await (await get(path,owner)).text(),/<button>Download operations backup/);
  assert.equal((await post(path,{},owner)).status,403);
+ assert.equal((await run(raw)).status,403);
  assert.equal(hits(),1);
  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
 });
