@@ -1,3 +1,4 @@
+import {packagingPresetsPath,packagingPresetPanel,packagingPresetPicker,availablePackagingPresets,changePackagingPreset} from './packaging-presets.mjs';
 import {batchPackedPath,batchPackedPanel,batchPackedReview,batchPackedResult} from './batch-packed.mjs';
 import {savedRepliesPath,savedRepliesPanel,editSavedReply} from './saved-support-replies.mjs';
 import {cancellationRulePanel,cancellationRuleSelector,editCancellationRule,skuCancellationRule} from './product-cancellation.mjs';
@@ -173,6 +174,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const parts=path.split('/').slice(2);
     const orderRoute=/^\/admin\/orders\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(\/(?:packing-slip|summary|cancel|approve-request|decline-request))?$/.exec(path);
     const cancellationRuleRoute=/^\/admin\/cancellation-conditions\/rules(?:\/([1-9][0-9]{0,8})(?:\/(save|publish))?)?$/.exec(path);
+    const packagingPresetRoute=/^\/admin\/packaging-presets\/([1-9][0-9]{0,8})(?:\/(save|archive|restore))?$/.exec(path);
     const careTemplateRoute=/^\/admin\/care-templates\/([1-9][0-9]{0,8})(?:\/(save|archive|restore))?$/.exec(path);
     const copyRoute=/^\/admin\/copy-listing\/([a-z][a-z0-9-]{0,39})$/.exec(path);
     const savedReplyRoute=/^\/admin\/support-replies\/([1-9][0-9]{0,8})(?:\/(save|archive|restore))?$/.exec(path);
@@ -188,6 +190,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       if(copyRoute){
         const id=copyProductDraft(db,user,copyRoute[1],form);
         return redirect('/admin/listing/'+id);
+      }
+      if(path===packagingPresetsPath+'/create'||packagingPresetRoute?.[2]){
+        const id=changePackagingPreset(db,user,packagingPresetRoute?.[1],form,packagingPresetRoute?.[2]??'create');
+        return redirect(packagingPresetsPath+'/'+id);
       }
       if(path===careTemplatesPath+'/create'||careTemplateRoute?.[2]){
         const id=editCareTemplate(db,user,careTemplateRoute?.[1],form,careTemplateRoute?.[2]??'create');
@@ -344,9 +350,9 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         updateDelivery(db,user,form,action);
         return redirect('/admin/delivery');
       }
-      if(!(path==='/admin/create'||(parts.length===2&&/^[a-z][a-z0-9-]{0,39}$/.test(parts[0])&&['edit','variant','publish','unpublish','care-profile','apply-care-template','product-seo'].includes(action))))throw fail(404,'Action not found.');
+      if(!(path==='/admin/create'||(parts.length===2&&/^[a-z][a-z0-9-]{0,39}$/.test(parts[0])&&['edit','variant','publish','unpublish','care-profile','apply-care-template','apply-packaging-preset','product-seo'].includes(action))))throw fail(404,'Action not found.');
       const id=save(db,user,parts.length===2?parts[0]:null,form,action);
-      return redirect('/admin/listing/'+id+(['care-profile','apply-care-template'].includes(action)?'#growing-requirements':action==='product-seo'?'?seo='+encodeURIComponent(form.get('sku'))+'#seo-'+encodeURIComponent(form.get('sku')):''));
+      return redirect('/admin/listing/'+id+(['care-profile','apply-care-template'].includes(action)?'#growing-requirements':action==='apply-packaging-preset'?'#packaging-'+encodeURIComponent(form.get('sku')):action==='product-seo'?'?seo='+encodeURIComponent(form.get('sku'))+'#seo-'+encodeURIComponent(form.get('sku')):''));
     }
     if(path==='/admin/reports/orders/download'){
       const file=reportDownload(db,req,user,now());
@@ -426,6 +432,12 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(path==='/admin/sign-in-setup')return reply(200,screen('Sign-in setup',signInSetup(db,user,digest(cookie[1]),{customerOtpEnabled,smtpCapturePort})));
     if(path==='/admin/staff-access')return reply(200,screen('Staff access',staffPanel(db,user,digest(cookie[1]))));
     if(path==='/admin/operations-backup')return reply(200,screen('Demo operations backup',operationsBackupPanel(db,user,digest(cookie[1]))));
+    if(path===packagingPresetsPath||packagingPresetRoute&&!packagingPresetRoute[2]){
+      const from=new URL(req.url,'http://localhost').searchParams.get('from');
+      const source=path===packagingPresetsPath&&user.role==='owner'&&/^[a-z][a-z0-9-]{0,39}$/.test(from??'')?
+        db.prepare('SELECT id,parcel_g AS weight,shipping FROM products WHERE id=?').get(from):null;
+      return reply(200,screen('Packaging presets',packagingPresetPanel(db,user,packagingPresetRoute?.[1]??null,source)));
+    }
     if(path===careTemplatesPath||careTemplateRoute&&!careTemplateRoute[2]){
       const row=careTemplateRoute?careTemplate(db,careTemplateRoute[1]):null;
       if(row?.archived&&user.role!=='owner')throw fail(404,'Care template not found.');
@@ -453,13 +465,14 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(parts.length!==2||parts[0]!=='listing')throw fail(404,'Page not found.');
     const l=db.prepare('SELECT * FROM listings WHERE id=?').get(parts[1]);
     if(!l)throw fail(404,'Listing not found.');
+    const packagingPresets=availablePackagingPresets(db);
     const variants=db.prepare('SELECT * FROM products WHERE listing_id=? ORDER BY rowid').all(l.id);
     const actions=l.status==='active'?['unpublish']:['publish'];
     if(l.published_version!==null)actions.unshift('publish');
     const openedSeo=new URL(req.url,'http://localhost').searchParams.get('seo');
     const actionLabel={publish:l.retired?'Restore and publish':l.status==='active'?'Publish revision':'Publish listing',unpublish:'Retire listing'};
     return reply(200,screen(l.id,`<p>${h(listingState(l))} · Working revision ${l.version}</p>
-      ${variants.map(v=>`<section><h2>${h(v.name)}</h2><a href="/admin/preview/${h(v.id)}">Preview ${h(v.id)}</a> · <a href="/admin/copy-listing/${h(v.id)}">Copy as new draft</a>${editor(db,user,l,v)}${photoPanel(db,l,v,user)}${seoEditor(l,v,user,productSeo(db,v.id,true),v.id===openedSeo)}</section>`).join('')}
+      ${variants.map(v=>`<section><h2>${h(v.name)}</h2><a href="/admin/preview/${h(v.id)}">Preview ${h(v.id)}</a> · <a href="/admin/copy-listing/${h(v.id)}">Copy as new draft</a>${editor(db,user,l,v)}${packagingPresetPicker(user,l,v,packagingPresets)}${photoPanel(db,l,v,user)}${seoEditor(l,v,user,productSeo(db,v.id,true),v.id===openedSeo)}</section>`).join('')}
       ${careEditor(l,user,careProfile(db,l.id,true),careTemplates(db))}
       <script src="/product-photo.js" type="module"></script>
       <details><summary>Add variant</summary>${editor(db,user,l)}</details>

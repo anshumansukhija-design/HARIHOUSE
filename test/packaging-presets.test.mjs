@@ -1,0 +1,64 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createApp,openDatabase} from '../src/server.mjs';
+import {issueTicket} from '../src/access.mjs';
+import {deliveryLines} from '../src/delivery.mjs';
+
+test('owner packaging presets copy into one variant draft without changing the published shipping fields',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'hari-packaging-')),dbPath=join(dir,'store.sqlite'),db=openDatabase(dbPath);
+ const app=createApp({dbPath});
+ await new Promise(r=>app.listen(0,'127.0.0.1',r));
+ t.after(async()=>{await new Promise(r=>app.close(r));db.close();await rm(dir,{recursive:true,force:true});});
+ const base='http://127.0.0.1:'+app.address().port;
+ const get=(path,cookie='')=>fetch(base+path,{headers:{cookie}});
+ const post=(path,data,user={})=>fetch(base+path,{method:'POST',redirect:'manual',headers:{origin:base,cookie:user.cookie??''},
+  body:new URLSearchParams({csrf:user.csrf??'',...data})});
+ const login=async(name,role)=>{
+  const r=await post('/admin/login',{code:issueTicket(db,name,role)});
+  assert.equal(r.status,303);
+  const cookie=r.headers.getSetCookie()[0].split(';')[0],html=await (await get('/admin',cookie)).text();
+  return {cookie,csrf:html.match(/name="csrf" value="([^"]+)"/)[1]};
+ };
+ const owner=await login('packaging-owner','owner'),staff=await login('packaging-staff','staff');
+ const listing='/admin/listing/pot',library='/admin/packaging-presets',apply='/admin/pot/apply-packaging-preset';
+ const fields={title:'Large pot box <sample>',weight:1200,shipping:'bulky'};
+ const published=()=>deliveryLines(db,[{id:'pot',quantity:1}])[0];
+ const original=published();
+ assert.equal((await get(library)).status,401);
+ assert.equal((await post(library+'/create',fields,staff)).status,403);
+ assert.equal((await post(library+'/create',{...fields,weight:0},owner)).status,422);
+ assert.equal((await post(library+'/create',{...fields,shipping:'arbitrary'},owner)).status,422);
+ const created=await post(library+'/create',fields,owner);
+ assert.equal(created.status,303);
+ const record=created.headers.get('location'),id=record.split('/').at(-1);
+ assert.match(await (await get(record,staff.cookie)).text(),/Large pot box &lt;sample&gt;/);
+ assert.doesNotMatch(await (await get(record,staff.cookie)).text(),/Save preset changes/);
+ const form={version:1,sku:'pot',preset:id+':1',checked:'on'};
+ assert.equal((await post(apply,{...form,sku:'basil'},staff)).status,404);
+ assert.equal((await post(apply,{...form,checked:''},staff)).status,422);
+ assert.equal((await post(apply,form,{...staff,csrf:'wrong'})).status,403);
+ const applied=await post(apply,form,staff);
+ assert.equal(applied.status,303);
+ assert.equal(applied.headers.get('location'),listing+'#packaging-pot');
+ assert.deepEqual(published(),original);
+ const working=db.prepare("SELECT parcel_g,shipping,price_minor FROM products WHERE id='pot'").get();
+ assert.deepEqual({...working},{parcel_g:1200,shipping:'bulky',price_minor:original.unitMinor});
+ assert.match(await (await get(library+'?from=pot',owner.cookie)).text(),/value="1200"/);
+ assert.equal((await post(record+'/save',{...fields,revision:1,weight:1600},owner)).status,303);
+ assert.equal((await post(apply,{...form,version:2},staff)).status,409);
+ assert.equal((await post('/admin/pot/publish',{version:2},staff)).status,403);
+ assert.equal((await post('/admin/pot/publish',{version:2},owner)).status,303);
+ assert.equal(published().weightG,1200);
+ assert.equal(published().shipping,'bulky');
+ assert.equal((await post(record+'/archive',{revision:2},owner)).status,303);
+ assert.equal((await get(record,staff.cookie)).status,404);
+ assert.equal((await post(apply,{...form,version:3,preset:id+':3'},staff)).status,409);
+ assert.equal(published().weightG,1200);
+ assert.equal((await post(record+'/restore',{revision:3},owner)).status,303);
+ assert.match(await (await get(listing,staff.cookie)).text(),/1600 g · bulky/);
+ assert.equal(db.prepare('SELECT count(*) n FROM orders').get().n,0);
+});
+

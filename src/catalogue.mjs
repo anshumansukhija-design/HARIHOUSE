@@ -1,3 +1,4 @@
+import {packagingPresetForCopy} from './packaging-presets.mjs';
 import {publishSkuCancellationRules,assignDraftCancellationRule,skuCancellationRule} from './product-cancellation.mjs';
 import {lightOptions,publishedSpaces,validPlantingSpace} from '../public/catalogue-browse.mjs';
 import {randomBytes, createHash} from 'node:crypto';
@@ -379,7 +380,7 @@ export function editCareTemplate(db,user,raw,form,action){
 export function save(db,user,id,form,action) {
   return transaction(db,()=>{
     const listing=id && db.prepare('SELECT * FROM listings WHERE id=?').get(id);
-    if((id||['care-profile','apply-care-template','product-seo'].includes(action))&&!listing)throw fail(404,'Listing not found.');
+    if((id||['care-profile','apply-care-template','apply-packaging-preset','product-seo'].includes(action))&&!listing)throw fail(404,'Listing not found.');
     if((action==='publish'||action==='unpublish')&&user.role!=='owner')throw fail(403,'Owner access required.');
     if(listing && String(listing.version)!==form.get('version'))throw fail(409,'Another edit was saved. Reopen this listing before trying again.');
     const version=listing?listing.version+1:1;
@@ -388,6 +389,14 @@ export function save(db,user,id,form,action) {
       if((listing.status==='active')===active && !(active && listing.published_version!==null))throw fail(409,'Listing status already changed.');
       if(active)validatePublication(db,listing);
       setListingPublication(db,id,version,active);
+    } else if(action==='apply-packaging-preset'){
+      const sku=field(form.get('sku'),'SKU',40);
+      if(!db.prepare('SELECT 1 FROM products WHERE id=? AND listing_id=?').get(sku,id))throw fail(404,'Variant not found in this listing.');
+      if(form.get('checked')!=='on')throw fail(422,'Confirm that the shipping class and packed weight fit this variant.');
+      const preset=packagingPresetForCopy(db,form.get('preset'));
+      freezeListing(db,listing);
+      db.prepare('UPDATE products SET parcel_g=?,shipping=? WHERE id=?').run(preset.weight,preset.shipping,sku);
+      db.prepare('UPDATE listings SET version=? WHERE id=?').run(version,id);
     } else if(action==='product-seo'){
       const sku=field(form.get('sku'),'SKU',40);
       if(!db.prepare('SELECT 1 FROM products WHERE id=? AND listing_id=?').get(sku,id))throw fail(404,'Variant not found in this listing.');
@@ -426,7 +435,7 @@ export function save(db,user,id,form,action) {
       }
       assignDraftCancellationRule(db,v.sku,form.get('cancellation_rule'));
     }
-    audit(db,user.name,action,id,version,['create','edit','variant','product-seo'].includes(action)?form.get('sku'):null);
+    audit(db,user.name,action,id,version,['create','edit','variant','product-seo','apply-packaging-preset'].includes(action)?form.get('sku'):null);
     return id;
   });
 }
