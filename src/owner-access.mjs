@@ -1,3 +1,4 @@
+import {recentOwnerAuth} from './staff-access.mjs';
 import {randomBytes,scrypt,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
 import {audit,digest,fail,token,transaction} from './catalogue.mjs';
@@ -6,6 +7,15 @@ const derive=promisify(scrypt);
 const dummySalt=randomBytes(16);
 const dummyHash=Buffer.alloc(32);
 const operatorName=/^[a-z][a-z0-9-]{0,31}$/;
+const emailLocal=/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}$/;
+const emailDomain=/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+function emailAlias(raw){
+ const v=(raw??'').trim().toLowerCase();
+ if(v.length>254)return null;
+ const [local,domain,extra]=v.split('@');
+ return extra===undefined&&emailLocal.test(local)&&domain&&emailDomain.test(domain)&&
+  !local.startsWith('.')&&!local.endsWith('.')&&!local.includes('..')?v:null;
+}
 const recoveryFormat=/^[a-f0-9]{64}$/;
 const recoveryDigest=code=>Buffer.from(digest('hari-house-owner-recovery-v1:'+code),'hex');
 const windowMs=15*60*1000;
@@ -18,6 +28,10 @@ export function migrateOwnerAccess(db){
   ) STRICT;
   CREATE TABLE IF NOT EXISTS owner_enrollment (
     session_hash TEXT PRIMARY KEY REFERENCES sessions(hash) ON DELETE CASCADE, until_ms INTEGER NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS owner_email_aliases (
+    actor TEXT PRIMARY KEY REFERENCES operators(name),
+    email TEXT UNIQUE, revision INTEGER NOT NULL CHECK(revision>=1)
   ) STRICT;
   CREATE TABLE IF NOT EXISTS owner_recovery (
     actor TEXT PRIMARY KEY REFERENCES operators(name),
@@ -120,10 +134,33 @@ export async function recoverOwner(db,form){
  });
 }
 
+export function aliasSettings(db,user,hash){
+ if(user.role!=='owner')throw fail(403,'Only the owner can manage Admin sign-in.');
+ const row=db.prepare('SELECT email,revision FROM owner_email_aliases WHERE actor=?').get(user.name);
+ const enrolled=!!db.prepare('SELECT 1 FROM owner_passphrases WHERE actor=?').get(user.name);
+ return {email:row?.email??null,revision:row?.revision??0,enrolled,fresh:recentOwnerAuth(db,user,hash)};
+}
+export function saveOwnerAlias(db,user,hash,form){
+ return transaction(db,()=>{
+  const cfg=aliasSettings(db,user,hash);
+  if(!cfg.fresh||!cfg.enrolled)throw fail(403,'Sign in again as an enrolled owner before changing the email label.');
+  if(form.get('revision')!==String(cfg.revision))throw fail(409,'The email label changed. Reopen sign-in setup and try again.');
+  const raw=(form.get('email')??'').trim(),email=emailAlias(raw);
+  if(raw&&!email)throw fail(422,'Enter a valid email address or leave it blank to remove it.');
+  if(email===cfg.email)return;
+  if(email&&db.prepare('SELECT 1 FROM owner_email_aliases WHERE email=? AND actor<>?').get(email,user.name))
+   throw fail(409,'That email label is already in use.');
+  db.prepare(`INSERT INTO owner_email_aliases(actor,email,revision) VALUES(?,?,?)
+   ON CONFLICT(actor) DO UPDATE SET email=excluded.email,revision=excluded.revision`).run(user.name,email,cfg.revision+1);
+  db.prepare('DELETE FROM sessions WHERE actor=? AND hash<>?').run(user.name,hash);
+  audit(db,user.name,email?'set-admin-email-label':'remove-admin-email-label',user.name,cfg.revision+1);
+ });
+}
+
 export async function passphraseLogin(db,form){
- const denied=()=>fail(401,'Invalid operator name or passphrase.');
- const name=form.get('name')??'',value=form.get('passphrase')??'';
- if(!operatorName.test(name)||!value||Buffer.byteLength(value)>256)throw denied();
+ const denied=()=>fail(401,'Invalid operator name, email label, or passphrase.');
+ const name=form.get('name')??'',value=form.get('passphrase')??'',isName=operatorName.test(name),alias=isName?null:emailAlias(name);
+ if((!isName&&!alias)||!value||Buffer.byteLength(value)>256)throw denied();
  if(busy)throw fail(429,'Please try again later.');
  const now=Date.now();
  // Reserve an attempt before asynchronous work. One shared row bounds unknown-name traffic.
@@ -137,13 +174,15 @@ export async function passphraseLogin(db,form){
   db.exec('UPDATE owner_login_budget SET attempts=attempts+1 WHERE id=1');
   return row.started;
  });
- const lookup=db.prepare("SELECT salt,verifier FROM owner_passphrases JOIN operators ON actor=name WHERE name=? AND role='owner'");
- const stored=lookup.get(name);
+ const lookup=db.prepare(isName?
+  "SELECT p.actor,p.salt,p.verifier FROM owner_passphrases p JOIN operators o ON p.actor=o.name WHERE o.name=? AND o.role='owner'":
+  "SELECT p.actor,p.salt,p.verifier FROM owner_email_aliases a JOIN owner_passphrases p ON a.actor=p.actor JOIN operators o ON a.actor=o.name WHERE a.email=? AND o.role='owner'");
+ const lookupKey=isName?name:alias,stored=lookup.get(lookupKey);
  const candidate=await verifier(value,stored?.salt??dummySalt);
  return transaction(db,()=>{
-  const current=lookup.get(name);
-  if(!timingSafeEqual(candidate,current?.verifier??dummyHash)||!current)throw denied();
+  const current=lookup.get(lookupKey);
+  if(!timingSafeEqual(candidate,current?.verifier??dummyHash)||!current||stored?.actor!==current.actor)throw denied();
   db.prepare('UPDATE owner_login_budget SET attempts=max(0,attempts-1) WHERE started=?').run(started);
-  return issueSession(db,name);
+  return issueSession(db,current.actor);
  });
 }

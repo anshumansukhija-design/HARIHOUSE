@@ -2,7 +2,7 @@ import {cancellationRulePanel,cancellationRuleSelector,editCancellationRule,skuC
 import {cancellationSettingsPath,cancellationConditionsPanel,saveCancellationConditions} from './cancellation-conditions.mjs';
 import {exportOperationsBackup,operationsBackupPanel} from './operations-backup.mjs';
 import {manageStaff,staffPanel,staffCodePanel} from './staff-access.mjs';
-import {issueSession,enroll,enrollmentOpen,passphraseLogin,recoverOwner} from './owner-access.mjs';
+import {issueSession,enroll,enrollmentOpen,passphraseLogin,recoverOwner,aliasSettings,saveOwnerAlias} from './owner-access.mjs';
 import {storeOperations} from './store-operations.mjs';
 import {photoBytes,photoPanel,receivePhoto} from './product-photo.mjs';
 import {packingList,pickListPanel} from './pick-list.mjs';
@@ -72,6 +72,24 @@ function editor(db,user,listing,variant){
     <button>Save draft</button></form>`;
 }
 
+function signInSetup(db,user,hash,{customerOtpEnabled,smtpCapturePort}){
+ const cfg=aliasSettings(db,user,hash);
+ const aliasForm=cfg.fresh&&cfg.enrolled?`<form method="post" action="/admin/sign-in-setup">
+  ${hidden('csrf',user.csrf)}${hidden('revision',cfg.revision)}
+  <label>Admin email label<input type="email" name="email" maxlength="254" autocomplete="off" value="${h(cfg.email??'')}"></label>
+  <p>Leave it blank to remove the label. A change signs out your other Admin sessions.</p><button>Save Admin email label</button></form>`:
+  cfg.enrolled?'<p><a href="/admin/login">Sign in again as owner</a> to change the label.</p>':
+  '<p><a href="/admin/owner-access">Set an owner passphrase first</a> before adding a label.</p>';
+ return `<p><a href="/admin/operations">Back to Store operations</a></p><div class="operations-grid">
+ <section><h2>Customer sign-in</h2><p>New orders require a shopper account. Guest checkout is off.</p>
+ <ul><li>Local sample sign-in: ${customerOtpEnabled&&smtpCapturePort!==null?'enabled with local test inbox':'off or test inbox missing'}.</li>
+ <li><a href="/admin/integrations/google-signin">Google sign-in setup</a>: not connected.</li>
+ <li>Phone OTP: not connected. The local inbox test sends no SMS.</li></ul></section>
+ <section><h2>Separate Admin sign-in</h2><p>Use your local owner passphrase with either the operator name or your private Admin email label. The label is not a verified mailbox, Google sign-in, or passwordless access. Nothing is emailed.</p>
+ <p><strong>Current label:</strong> ${cfg.email?h(cfg.email):'Not set'}.</p>${aliasForm}
+ <p>Keep your operator name for the local recovery-code flow. Staff still use separate access codes.</p></section></div>`;
+}
+
 function copyListingEditor(source,user){
  const sku=h(source.id), target='/admin/copy-listing/'+sku;
  const price=new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(source.price_minor/100);
@@ -121,7 +139,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       return reply(200,recoverySaved(code));
     }
     if(path==='/admin/login'||path==='/admin/passphrase-login'){
-      if(!post)return reply(200,screen('Local sign-in','<form method="post" action="/admin/login"><label>One-time code<input name="code" type="password" required autocomplete="off"></label><button>Sign in</button></form><h2>Enrolled owner</h2><form method="post" action="/admin/passphrase-login"><label>Operator name<input name="name" required maxlength="32" autocomplete="username"></label><label>Passphrase<input type="password" name="passphrase" required maxlength="256" autocomplete="current-password"></label><button>Sign in with passphrase</button></form><p><a href="/admin/owner-recovery">Forgot your owner passphrase?</a></p>'));
+      if(!post)return reply(200,screen('Local sign-in','<form method="post" action="/admin/login"><label>One-time code<input name="code" type="password" required autocomplete="off"></label><button>Sign in</button></form><h2>Enrolled owner</h2><form method="post" action="/admin/passphrase-login"><label>Operator name or Admin email label<input name="name" required maxlength="254" autocomplete="username" autocapitalize="none" spellcheck="false"></label><label>Passphrase<input type="password" name="passphrase" required maxlength="256" autocomplete="current-password"></label><button>Sign in with passphrase</button></form><p><a href="/admin/owner-recovery">Forgot your owner passphrase?</a></p>'));
       const form=await readForm(req);
       const session=path==='/admin/passphrase-login'?await passphraseLogin(db,form):transaction(db,()=>{
         const ticket=db.prepare('DELETE FROM tickets WHERE hash=? AND expires>? RETURNING actor').get(digest(form.get('code')??''),Date.now());
@@ -179,6 +197,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       if([cancellationSettingsPath+'/save',cancellationSettingsPath+'/publish'].includes(path)){
         saveCancellationConditions(db,user,form,parts[1]);
         return redirect(cancellationSettingsPath);
+      }
+      if(path==='/admin/sign-in-setup'){
+        saveOwnerAlias(db,user,digest(cookie[1]),form);
+        return redirect(path);
       }
       if(path==='/admin/staff-access'){
         const issued=manageStaff(db,user,digest(cookie[1]),form);
@@ -381,6 +403,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         <button>Save local passphrase</button></form>`:
         '<p>To enroll or rotate, sign in with a new local owner ticket and open this page within five minutes.</p><a href="/admin/login">Open local sign-in</a>'}`));
     }
+    if(path==='/admin/sign-in-setup')return reply(200,screen('Sign-in setup',signInSetup(db,user,digest(cookie[1]),{customerOtpEnabled,smtpCapturePort})));
     if(path==='/admin/staff-access')return reply(200,screen('Staff access',staffPanel(db,user,digest(cookie[1]))));
     if(path==='/admin/operations-backup')return reply(200,screen('Demo operations backup',operationsBackupPanel(db,user,digest(cookie[1]))));
     if(path===careTemplatesPath||careTemplateRoute&&!careTemplateRoute[2]){

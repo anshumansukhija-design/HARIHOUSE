@@ -28,7 +28,7 @@ export function storeOperations(user){
   ]],
   ...(owner?[
    ['Integrations and checkout','Check local configuration and test policies. Live payment processing and customer verification still require production setup.',[
-    ['/admin/integrations','Review integration settings'],['/admin/checkout-otp','Manage demo checkout verification'],['/admin/demo-payment','Manage simulated payment choices']
+    ['/admin/sign-in-setup','Manage sign-in setup'],['/admin/integrations','Review integration settings'],['/admin/checkout-otp','Manage demo checkout verification'],['/admin/demo-payment','Manage simulated payment choices']
    ]],
    ['Backup and recovery','Download and check a private catalogue export or rehearse recovery in memory. Full-store restoration still needs a recovery workflow.',[
     ['/admin/catalogue-backup','Back up the catalogue'],['/admin/operations-backup','Back up demo orders and operations']
