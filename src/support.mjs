@@ -44,48 +44,58 @@ function validText(raw,label,max,required=false){
  if((required&&!v)||v.length>max||/[\x00-\x08\x0b-\x1f\x7f]/.test(v))throw fail(422,'Check '+label+' and its character limit.');
  return v;
 }
-function guestCase(row,db){
+function shopperCase(row,db){
  return {id:row.id,sku:row.sku,reason:kinds[row.reason],quantity:row.quantity,message:row.message,state:row.state,
   status:statusLabel[row.state],createdAt:row.created_at,
   returnReview:guestReturn(db,row.id),replies:db.prepare("SELECT reply,created_at AS createdAt FROM support_events WHERE case_id=? AND reply<>'' ORDER BY version").all(row.id)};
 }
-export function guestSupport(db,token,now){
- const id=guestOrderId(db,token,now);
+function orderSupport(db,id){
  const state=db.prepare("SELECT state FROM demo_order_states WHERE order_id=?").get(id)?.state??'placed';
  return {demo:true,items:db.prepare('SELECT product_id AS sku,name,quantity FROM order_items WHERE order_id=? ORDER BY product_id').all(id),
   reasons:Object.entries(kinds).filter(([key])=>!['damaged','wrong-item','missing'].includes(key)||['dispatched','delivered'].includes(state))
     .map(([key,label])=>({key,label})),
-  cases:db.prepare('SELECT * FROM support_cases WHERE order_id=? ORDER BY created_at DESC,id DESC LIMIT 24').all(id).map(r=>guestCase(r,db))};
+  cases:db.prepare('SELECT * FROM support_cases WHERE order_id=? ORDER BY created_at DESC,id DESC LIMIT 24').all(id).map(r=>shopperCase(r,db))};
 }
 
+function ownedSupportOrder(db,profile,id){
+ if(!db.prepare('SELECT 1 FROM demo_account_orders WHERE profile_id=? AND order_id=?').get(profile,id))
+  throw fail(404,'Demo order not found.');
+ return id;
+}
+export function guestSupport(db,token,now){return orderSupport(db,guestOrderId(db,token,now));}
+export function accountSupport(db,profile,id){return orderSupport(db,ownedSupportOrder(db,profile,id));}
 export function openSupportCase(db,input,now){
- const orderId=guestOrderId(db,input?.token,now);
+ return transaction(db,()=>recordSupportCase(db,guestOrderId(db,input?.token,now),input));
+}
+export function openAccountSupportCase(db,profile,id,input){
+ return transaction(db,()=>recordSupportCase(db,ownedSupportOrder(db,profile,id),input));
+}
+
+function recordSupportCase(db,orderId,input){
  const {sku,reason,quantity,requestKey}=input;
  if(typeof sku!=='string'||!/^[a-z][a-z0-9-]{0,39}$/.test(sku)||typeof reason!=='string'||!Object.hasOwn(kinds,reason)||
   !Number.isInteger(quantity)||quantity<1||quantity>99||typeof requestKey!=='string'||!uuid.test(requestKey))
   throw fail(422,'Choose an item, issue reason and valid quantity.');
  const message=validText(input.message,'the issue description',500,true);
- return transaction(db,()=>{
-  const previous=db.prepare('SELECT * FROM support_cases WHERE order_id=? AND request_key=?').get(orderId,requestKey);
-  if(previous){
-   if(previous.sku!==sku||previous.reason!==reason||previous.quantity!==quantity||previous.message!==message)
-    throw fail(409,'That request belongs to a different issue.');
-   return {status:200,data:guestCase(previous,db)};
-  }
-  const line=db.prepare('SELECT quantity FROM order_items WHERE order_id=? AND product_id=?').get(orderId,sku);
-  if(!line||quantity>line.quantity)throw fail(422,'Select an item and quantity from this order.');
-  const state=db.prepare("SELECT state FROM demo_order_states WHERE order_id=?").get(orderId)?.state??'placed';
-  if(['damaged','wrong-item','missing'].includes(reason)&&!['dispatched','delivered'].includes(state))
-   throw fail(422,'Use a delivery question until this demo order has been dispatched.');
-  const existing=db.prepare("SELECT 1 FROM support_cases WHERE order_id=? AND sku=? AND reason=? AND state<>'resolved'").get(orderId,sku,reason);
-  if(existing)throw fail(409,'There is already an open case for this item and reason.');
-  if(db.prepare('SELECT count(*) AS n FROM support_cases WHERE order_id=?').get(orderId).n>=24)
-   throw fail(429,'This demo order has reached its case limit.');
-  const id=randomUUID();
-  db.prepare("INSERT INTO support_cases(id,order_id,sku,request_key,reason,quantity,message,state,version) VALUES(?,?,?,?,?,?,?,'open',1)")
-   .run(id,orderId,sku,requestKey,reason,quantity,message);
-  return {status:201,data:guestCase(db.prepare('SELECT * FROM support_cases WHERE id=?').get(id),db)};
- });
+ const previous=db.prepare('SELECT * FROM support_cases WHERE order_id=? AND request_key=?').get(orderId,requestKey);
+ if(previous){
+  if(previous.sku!==sku||previous.reason!==reason||previous.quantity!==quantity||previous.message!==message)
+   throw fail(409,'That request belongs to a different issue.');
+  return {status:200,data:shopperCase(previous,db)};
+ }
+ const line=db.prepare('SELECT quantity FROM order_items WHERE order_id=? AND product_id=?').get(orderId,sku);
+ if(!line||quantity>line.quantity)throw fail(422,'Select an item and quantity from this order.');
+ const state=db.prepare("SELECT state FROM demo_order_states WHERE order_id=?").get(orderId)?.state??'placed';
+ if(['damaged','wrong-item','missing'].includes(reason)&&!['dispatched','delivered'].includes(state))
+  throw fail(422,'Use a delivery question until this demo order has been dispatched.');
+ const existing=db.prepare("SELECT 1 FROM support_cases WHERE order_id=? AND sku=? AND reason=? AND state<>'resolved'").get(orderId,sku,reason);
+ if(existing)throw fail(409,'There is already an open case for this item and reason.');
+ if(db.prepare('SELECT count(*) AS n FROM support_cases WHERE order_id=?').get(orderId).n>=24)
+  throw fail(429,'This demo order has reached its case limit.');
+ const id=randomUUID();
+ db.prepare("INSERT INTO support_cases(id,order_id,sku,request_key,reason,quantity,message,state,version) VALUES(?,?,?,?,?,?,?,'open',1)")
+  .run(id,orderId,sku,requestKey,reason,quantity,message);
+ return {status:201,data:shopperCase(db.prepare('SELECT * FROM support_cases WHERE id=?').get(id),db)};
 }
 
 function byCase(db,id){
