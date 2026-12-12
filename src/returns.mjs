@@ -1,3 +1,4 @@
+import {savedItemPricing,unitDiscount} from './cancellation-estimate.mjs';
 import {fail,transaction} from './catalogue.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 const labels={pending:'Awaiting owner review',approved:'Demo return approved',rejected:'Demo return declined'};
@@ -30,6 +31,8 @@ export function migrateReturns(db){
   const columns=db.prepare('PRAGMA table_info(demo_return_reviews)').all();
   if(!columns.some(c=>c.name==='coupon_deduction_minor'))
    db.exec('ALTER TABLE demo_return_reviews ADD COLUMN coupon_deduction_minor INTEGER NOT NULL DEFAULT 0 CHECK(coupon_deduction_minor BETWEEN 0 AND amount_minor)');
+  if(!columns.some(c=>c.name==='unit_positions'))
+   db.exec('ALTER TABLE demo_return_reviews ADD COLUMN unit_positions TEXT');
  });
 
 }
@@ -44,10 +47,37 @@ function findCase(db,id){
 function existing(db,id){
  return db.prepare('SELECT * FROM demo_return_reviews WHERE case_id=?').get(id);
 }
-function remaining(db,c){
- const used=db.prepare(`SELECT coalesce(sum(quantity),0) AS n FROM demo_return_reviews
-   WHERE order_id=? AND sku=? AND state IN ('pending','approved')`).get(c.order_id,c.sku).n;
- return Math.min(c.quantity,Math.max(0,c.remaining-used));
+const inconsistent='Estimate unavailable. Saved item prices or coupon allocations do not reconcile.';
+const legacy='Estimate unavailable. An earlier return on this item has no saved unit allocation for its discount.';
+function allocation(db,c){
+ const line=savedItemPricing(db,c.order_id)?.lines.find(l=>l.product_id===c.sku);
+ if(!line)return {problem:inconsistent};
+ // Approved item cancellation used the earliest original unit positions.
+ const start=c.ordered-c.remaining,taken=new Set();
+ let legacyUnits=0;
+ const rows=db.prepare(`SELECT quantity,coupon_deduction_minor,unit_positions FROM demo_return_reviews
+  WHERE order_id=? AND sku=? AND state IN ('pending','approved')`).all(c.order_id,c.sku);
+ for(const row of rows){
+  if(row.unit_positions===null){
+   if(line.discount||row.coupon_deduction_minor)return {problem:legacy};
+   legacyUnits+=row.quantity;
+   continue;
+  }
+  let slots;
+  try{slots=JSON.parse(row.unit_positions);}catch{return {problem:inconsistent};}
+  if(!Array.isArray(slots)||slots.length!==row.quantity)return {problem:inconsistent};
+  let discount=0n;
+  for(const i of slots){
+   if(!Number.isInteger(i)||i<start||i>=c.ordered||taken.has(i))return {problem:inconsistent};
+   taken.add(i);discount+=unitDiscount(line,i);
+  }
+  if(discount!==BigInt(row.coupon_deduction_minor))return {problem:inconsistent};
+ }
+ const available=[];
+ for(let i=start;i<c.ordered;i++)if(!taken.has(i))available.push(i);
+ if(available.length<legacyUnits)return {problem:inconsistent};
+ // Legacy positions are interchangeable only for an undiscounted line.
+ return {line,available:available.slice(legacyUnits,legacyUnits+c.quantity)};
 }
 function validNote(raw,max){
  const note=(raw??'').trim();
@@ -64,15 +94,17 @@ export function returnDecision(db,user,id,form){
    if(prev)throw fail(409,'This case already has a demo return review.');
    if(c.state!=='in_review'||c.delivery_state!=='delivered'||!refundable.has(c.reason))
     throw fail(422,'Only an in-review damaged or wrong-item case on a delivered demo order can be proposed.');
+   const slots=allocation(db,c);
+   if(slots.problem)throw fail(409,slots.problem);
    const raw=form.get('quantity')??'',units=Number(raw);
-   if(!/^\d{1,2}$/.test(raw)||units<1||units>remaining(db,c))
+   if(!/^\d{1,2}$/.test(raw)||units<1||units>slots.available.length)
     throw fail(422,'Choose a quantity within this case and the unallocated units on the order line.');
    const note=validNote(form.get('note'),240);
-   const allocated=db.prepare('SELECT discount_minor FROM demo_coupon_allocations WHERE order_id=? AND sku=?').get(c.order_id,c.sku);
-   const deduction=allocated?Math.ceil(allocated.discount_minor*units/c.ordered):0;
+   const positions=slots.available.slice(0,units);
+   const deduction=positions.reduce((sum,i)=>sum+unitDiscount(slots.line,i),0n);
    db.prepare(`INSERT INTO demo_return_reviews(
-     case_id,order_id,sku,quantity,unit_minor,amount_minor,state,proposed_by,proposed_note,coupon_deduction_minor)
-     VALUES(?,?,?,?,?,?,'pending',?,?,?)`).run(id,c.order_id,c.sku,units,c.unit_minor,units*c.unit_minor,user.name,note,deduction);
+     case_id,order_id,sku,quantity,unit_minor,amount_minor,state,proposed_by,proposed_note,coupon_deduction_minor,unit_positions)
+     VALUES(?,?,?,?,?,?,'pending',?,?,?,?)`).run(id,c.order_id,c.sku,units,c.unit_minor,units*c.unit_minor,user.name,note,deduction,JSON.stringify(positions));
   }else if(action==='approve'||action==='reject'){
    if(user.role!=='owner')throw fail(403,'Only the owner can make a return decision.');
    if(!prev||prev.state!=='pending'||c.state!=='in_review')throw fail(409,'There is no pending return decision for this case.');
@@ -107,8 +139,10 @@ export function returnsQueue(db,req){
 }
 
 export function returnPanel(db,user,id){
- const c=findCase(db,id),r=existing(db,id),limit=remaining(db,c);
- const canPropose=!r&&c.state==='in_review'&&c.delivery_state==='delivered'&&refundable.has(c.reason)&&limit>0;
+ const c=findCase(db,id),r=existing(db,id);
+ const eligible=!r&&c.state==='in_review'&&c.delivery_state==='delivered'&&refundable.has(c.reason);
+ const slots=eligible?allocation(db,c):null,limit=slots?.available?.length??0;
+ const canPropose=eligible&&limit>0;
  const formStart=`<form method="post"><input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="version" value="${c.version}">`;
  return `<p><a href="/admin/returns">Return queue</a> · <a href="/admin/support/${h(id)}">Back to case</a></p>
  <h2>${h(c.name)}</h2>
@@ -122,5 +156,6 @@ export function returnPanel(db,user,id){
  <button name="action" value="propose">Send for owner review</button></form>`:''}
  ${r?.state==='pending'&&user.role==='owner'?formStart+`<label>Shopper-visible explanation<textarea name="note" required rows="3" maxlength="500"></textarea></label>
  <button name="action" value="approve">Approve demo return</button><button name="action" value="reject">Decline demo return</button></form>`:''}
- ${!r&&!canPropose?'<p>No proposal can be made. An eligible damaged or wrong-item case must be in review, the order delivered, and units still unallocated.</p>':''}`;
+ ${slots?.problem?'<p role="alert">'+h(slots.problem)+'</p>':''}
+ ${!r&&!canPropose&&!slots?.problem?'<p>No proposal can be made. An eligible damaged or wrong-item case must be in review, the order delivered, and units still unallocated.</p>':''}`;
 }
