@@ -1,4 +1,4 @@
-import {publishSkuCancellationRules,assignDraftCancellationRule} from './product-cancellation.mjs';
+import {publishSkuCancellationRules,assignDraftCancellationRule,skuCancellationRule} from './product-cancellation.mjs';
 import {lightOptions,publishedSpaces,validPlantingSpace} from '../public/catalogue-browse.mjs';
 import {randomBytes, createHash} from 'node:crypto';
 
@@ -220,6 +220,35 @@ function addVariant(db,id,v){
 function addDraft(db,v){
   db.prepare("INSERT INTO listings(id,type,care,status) VALUES(?,?,?,'draft')").run(v.sku,v.type,v.care);
   addVariant(db,v.sku,v);
+}
+
+export function draftCopySource(db,sku){
+ const source=db.prepare(`SELECT p.id,p.listing_id,p.name,p.details,p.price_minor,p.shipping,p.parcel_g,
+  l.type,l.care,l.version FROM products p JOIN listings l ON l.id=p.listing_id WHERE p.id=?`).get(sku);
+ if(!source)throw fail(404,'Source product not found.');
+ return {...source,profile:careProfile(db,source.listing_id,true),cancellationRule:skuCancellationRule(db,sku,true)};
+}
+
+export function copyProductDraft(db,user,sourceSku,form){
+ if(!['owner','staff'].includes(user.role))throw fail(403,'Staff access required to copy a listing.');
+ return transaction(db,()=>{
+  const source=draftCopySource(db,sourceSku);
+  if(form.get('version')!==String(source.version))throw fail(409,'The source draft changed. Reopen the copy page and review the latest details.');
+  if(form.get('rule_version')!==(source.cancellationRule?String(source.cancellationRule.revision):''))
+   throw fail(409,'The assigned cancellation rule changed. Reopen the copy page before continuing.');
+  const [pack,...note]=source.details.split(' · ');
+  const draft=variantFields(new URLSearchParams({
+   sku:form.get('sku')??'',name:form.get('name')??'',type:source.type,care:source.care,pack,note:note.join(' · '),
+   price:String(source.price_minor),weight:source.parcel_g??'',shipping:source.shipping,
+  }));
+  if(db.prepare('SELECT 1 FROM products WHERE id=?').get(draft.sku)||db.prepare('SELECT 1 FROM listings WHERE id=?').get(draft.sku))
+   throw fail(409,'That SKU already exists. Choose a new SKU.');
+  addDraft(db,draft);
+  if(source.profile)db.prepare('INSERT INTO listing_care_profiles(listing_id,draft) VALUES(?,?)').run(draft.sku,JSON.stringify(source.profile));
+  if(source.cancellationRule)assignDraftCancellationRule(db,draft.sku,String(source.cancellationRule.rule_id));
+  audit(db,user.name,'copy-product-draft',draft.sku,1,sourceSku);
+  return draft.sku;
+ });
 }
 
 export function createCatalogueDrafts(db,user,forms,{preview=false}={}){

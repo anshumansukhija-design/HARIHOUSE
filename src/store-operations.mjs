@@ -6,7 +6,7 @@ export function storeOperations(user){
    ['/admin','Edit an existing listing'],['/admin/new','Create a product draft'],['/admin/inventory',owner?'Receive or adjust stock':'Inspect SKU balances'],
    ...(owner?[['/admin/bulk-products','Import draft products'],['/admin/publish-drafts','Review drafts for publication']]:[])
   ]],
-  ['Reusable templates and rules','Set up common information once. Apply it where needed instead of starting over.',[
+  ['Reusable templates and rules','Set up common information once. To reuse a product, open it in the catalogue and choose Copy as new draft.',[
    ['/admin/care-templates',owner?'Manage growing care templates':'Browse growing care templates'],
    ...(owner?[['/admin/cancellation-conditions/rules','Manage product cancellation rules']]:[]),
    ['/admin/messages','Edit order-message templates']
