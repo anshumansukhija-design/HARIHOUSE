@@ -4,7 +4,8 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {createApp,openDatabase} from '../src/server.mjs';
+import {createHistoricalFixtureApp as createApp} from '../test-support/historical-order-fixtures.mjs';
+import {openDatabase} from '../src/server.mjs';
 import {issueTicket} from '../src/access.mjs';
 
 test('batch packing sums original SKUs, excludes sensitive data, and never advances orders',async t=>{

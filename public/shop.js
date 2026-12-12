@@ -1,6 +1,6 @@
 import {loadAccountCheckout,changeAccountCheckout,setAccountQuantity,cartMessage} from "./account-cart.js";
 import {browseProducts,lightChoices,lightOptions,publishedLight,plantingSpaces,validPlantingSpace,publishedSpaces} from "./catalogue-browse.mjs";
-import {MAX_QUANTITY} from "./cart-store.mjs";
+import {MAX_QUANTITY} from "./cart-limits.mjs";
 import {escapeHtml} from "./html.mjs";
 
 const color = value => /^#[a-f0-9]{6}$/i.test(value) ? value : "inherit";

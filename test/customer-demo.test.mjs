@@ -63,7 +63,7 @@ test('loopback sample OTP expires, resends safely, enforces attempt limits and s
  assert.match(await (await get('/account',shopper)).text(),/Signed in as Sample Gardener/);
  assert.equal((await get('/admin',shopper)).status,401);
  const checkout=await fetch(base+'/api/demo-orders',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':randomUUID()},body:JSON.stringify({items:[{id:'pot',quantity:1}]})});
- assert.equal(checkout.status,201);
+ assert.equal(checkout.status,404);
  assert.equal((await post('/account/signout',{},shopper)).status,303);
  assert.doesNotMatch(await (await get('/account',shopper)).text(),/Signed in as Sample Gardener/);
  assert.equal(db.prepare('SELECT count(*) n FROM demo_customer_sessions').get().n,0);

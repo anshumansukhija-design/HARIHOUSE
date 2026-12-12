@@ -1,3 +1,4 @@
+import {orderWriter} from './order-writer.mjs';
 import {skuCancellationRule} from './product-cancellation.mjs';
 import {accountCheckout,migrateAccountCheckout} from './account-checkout.mjs';
 import {accountCart,migrateAccountCart} from './account-cart.mjs';
@@ -6,26 +7,25 @@ import {accountPlan,migrateAccountPlan} from './account-planting-plan.mjs';
 import {migrateStaffAccess} from './staff-access.mjs';
 import {migrateOwnerAccess} from './owner-access.mjs';
 import {photoBytes} from './product-photo.mjs';
-import {demoCodEnabled,migrateDemoPayment,orderPaymentChoice,paymentChoice,paymentFields,saveOrderPaymentChoice} from './demo-payment.mjs';
+import {migrateDemoPayment} from './demo-payment.mjs';
 import {migratePolicies,policyPage} from './policies.mjs';
 import {migrateReorderLevels} from './inventory.mjs';
 import {helpPage,migrateHelp} from './help.mjs';
 import {publishedLight,publishedSpaces} from '../public/catalogue-browse.mjs';
 import {accountOrders} from './account-orders.mjs';
 import {guestOrderSummary} from './order-summary.mjs';
-import {assertCheckoutOtp,checkoutOtpForHold,checkoutOtpPolicy,migrateCheckoutOtp,sendCheckoutOtp,verifyCheckoutOtp} from './checkout-otp.mjs';
+import {migrateCheckoutOtp} from './checkout-otp.mjs';
 import {customerDemo,customerDemoAllowed,migrateCustomerDemo} from './customer-demo.mjs';
 import {integrationPresence,migrateIntegrations} from './integrations.mjs';
 import {migrateMessages} from './messages.mjs';
 import {smtpPort} from './smtp-sample.mjs';
-import {migrateCoupons,normalizeCoupon,quoteDemoCheckout,saveCouponUse,savedCouponUse} from './coupons.mjs';
+import {migrateCoupons,quoteDemoCheckout} from './coupons.mjs';
 import {guideIndex,guidePage,migrateGuides} from './guides.mjs';
 import {migrateSitemap,publicOrigin,robotsText,sitemapDocument} from './sitemap.mjs';
 import {migrateStorefront,renderHome} from './storefront.mjs';
 import {migrateReturns} from './returns.mjs';
 import {guestSupport,migrateSupport,openSupportCase} from './support.mjs';
 import {createServer} from 'node:http';
-import {randomUUID} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync, readFileSync} from 'node:fs';
 import {dirname, resolve} from 'node:path';
@@ -33,15 +33,15 @@ import {fileURLToPath} from 'node:url';
 import {missingProduct, productPage} from './product-page.mjs';
 import {admin} from './admin.mjs';
 import {migrate,careProfile,productSeo,variantPhotoInfo,transaction} from './catalogue.mjs';
-import {availableStock,expireReservations,holdBasket,migrateReservations,releaseBasket,validateAndConsume} from './reservations.mjs';
+import {availableStock,migrateReservations} from './reservations.mjs';
 import seed from './seed.mjs';
-import {guestTracking,requestCancellation,migrateOrders,trackingPath} from './orders.mjs';
+import {guestTracking,requestCancellation,migrateOrders} from './orders.mjs';
 import {migrateDelivery} from './delivery.mjs';
 
 const assets = new Map([
   ['/shop.css', ['shop.css','text/css; charset=utf-8']],
   ['/html.mjs', ['html.mjs','text/javascript; charset=utf-8']],
-  ['/cart-store.mjs', ['cart-store.mjs','text/javascript; charset=utf-8']],
+  ['/cart-limits.mjs', ['cart-limits.mjs','text/javascript; charset=utf-8']],
   ['/product-delivery.js', ['product-delivery.js','text/javascript; charset=utf-8']],
   ['/account-cart.js', ['account-cart.js','text/javascript; charset=utf-8']],
   ['/product-cart.js', ['product-cart.js','text/javascript; charset=utf-8']],
@@ -52,7 +52,6 @@ const assets = new Map([
   ['/catalogue-backup-check.js', ['catalogue-backup-check.js','text/javascript; charset=utf-8']],
   ['/catalogue-browse.mjs', ['catalogue-browse.mjs','text/javascript; charset=utf-8']],
   ['/bulk-products.js', ['bulk-products.js','text/javascript; charset=utf-8']],
-  ['/checkout-recovery.mjs', ['checkout-recovery.mjs','text/javascript; charset=utf-8']],
   ['/product-photo.js', ['product-photo.js','text/javascript; charset=utf-8']],
   ['/shop.js', ['shop.js','text/javascript; charset=utf-8']],
   ['/order-summary', ['order-summary.html','text/html; charset=utf-8']],
@@ -75,7 +74,6 @@ const headers = {
 };
 const json = (res,status,value)=>res.writeHead(status,{...headers,'Content-Type':'application/json; charset=utf-8'}).end(JSON.stringify(value));
 const problem=(status,message)=>Object.assign(new Error(message),{status});
-const keyPattern=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 async function body(req){
  if(!/^application\/json(?:\s*;|\s*$)/i.test(req.headers['content-type']||''))throw problem(415,'Expected JSON.');
@@ -167,65 +165,11 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
   ORDER BY v.position`);
  const getProduct=db.prepare('SELECT * FROM public_variants WHERE id=?');
  const siblings=db.prepare('SELECT id,name FROM public_variants WHERE listing_id=? ORDER BY position');
- const findOrder=db.prepare('SELECT o.id,o.cart_json,o.subtotal_minor,o.currency,p.state FROM orders o JOIN demo_order_states p ON p.order_id=o.id WHERE o.request_key=?');
- const addOrder=db.prepare('INSERT INTO orders(id,request_key,cart_json,currency,subtotal_minor) VALUES(?,?,?,?,?)');
- const addLine=db.prepare('INSERT INTO order_items VALUES(?,?,?,?,?)');
- const catalogueLines=items=>items.map(item=>{
-   const product=getProduct.get(item.id);
-   if(!product)throw problem(404,'One of the products is no longer available.');
-   return {...item,name:product.name,unitMinor:product.price_minor};
+ transaction(db,()=>{
+  db.prepare("UPDATE demo_holds SET status='released' WHERE status='held' AND request_key NOT GLOB 'acct-*'").run();
+  db.prepare("DELETE FROM checkout_otp_challenges WHERE request_key NOT GLOB 'acct-*'").run();
  });
- const orderDelivery=id=>{
-   const d=db.prepare('SELECT shipping_minor AS shippingMinor,synthetic_pin AS pin FROM demo_order_delivery WHERE order_id=?').get(id);
-   return d??{};
- };
- const withShipping=(shipping,subtotalMinor,coupon)=>shipping.pin?{pin:shipping.pin,shippingMinor:shipping.shippingMinor,
-  totalMinor:subtotalMinor+shipping.shippingMinor-(coupon?.discountMinor??0),
-  ...(coupon?{couponCode:coupon.code,discountMinor:coupon.discountMinor}:{})}:{};
- const saveOrderInTransaction=(items,key,pin,coupon,choice,localCheckout,account=false)=>{
-   const cart=JSON.stringify(items);
-    const previous=findOrder.get(key);
-    if(previous){
-      if(previous.cart_json!==cart)throw problem(409,'That retry key belongs to a different cart.');
-      if(choice!==orderPaymentChoice(db,previous.id))throw problem(409,'That retry key belongs to another demo payment choice.');
-      const saved=orderDelivery(previous.id);
-      const promotion=savedCouponUse(db,previous.id);
-      if(pin!==saved.pin||coupon!==(promotion?.code??null))throw problem(409,'That retry key belongs to a different cart or delivery review.');
-      const tracking=account?{}:{trackingPath:trackingPath(db,previous.id,key,now())};
-      return {status:200,...tracking,id:previous.id,...(previous.state==='cancelled'?{cancelled:true}:{}),currency:previous.currency,subtotalMinor:previous.subtotal_minor,...paymentFields(choice),...withShipping(saved,previous.subtotal_minor,promotion)};
-    }
-    if(choice==='cod-demo'&&!demoCodEnabled(db))throw problem(409,'The cash-on-delivery simulation is off. Review your cart again.');
-    if(choice==='cod-demo'&&pin===undefined)throw problem(409,'Review synthetic delivery before choosing cash on delivery.');
-    const lines=catalogueLines(items);
-    const checkedAt=now();
-    expireReservations(db,checkedAt);
-    const subtotalMinor=lines.reduce((sum,item)=>sum+item.quantity*item.unitMinor,0);
-    const savedQuote=db.prepare('SELECT quote_json FROM demo_hold_delivery WHERE request_key=?').get(key);
-    const heldChoice=savedQuote?JSON.parse(savedQuote.quote_json).paymentDemo??'none':'none';
-    if(choice!==heldChoice)throw problem(409,'Review the cart before changing its demo payment choice.');
-    if(checkoutOtpPolicy(db,customerOtpEnabled,heldChoice)){
-      if(!localCheckout)throw problem(403,'This demo requires local checkout verification.');
-      assertCheckoutOtp(db,key,checkedAt);
-    }
-    let delivery;
-    if(savedQuote||pin!==undefined||coupon){
-      if(!savedQuote)throw problem(409,'Review the basket and delivery fee before confirming.');
-      try{delivery={...quoteDemoCheckout(db,pin,items,coupon??'',checkedAt),...paymentFields(choice)};}
-      catch(error){if(error.status===422)throw problem(409,'Delivery or coupon terms changed. Review your cart again.');throw error;}
-      if(!delivery.allEligible||savedQuote.quote_json!==JSON.stringify(delivery))
-        throw problem(409,'Delivery or price changed. Review your cart again.');
-    }
-    const id=randomUUID();
-    addOrder.run(id,key,cart,'INR',subtotalMinor);
-    validateAndConsume(db,key,cart,lines,checkedAt,id);
-    for(const line of lines)addLine.run(id,line.id,line.name,line.quantity,line.unitMinor);
-    if(delivery)db.prepare('INSERT INTO demo_order_delivery VALUES(?,?,?,?)').run(id,delivery.shippingMinor,delivery.rulesVersion,delivery.pin);
-    saveCouponUse(db,id,delivery,checkedAt);
-    saveOrderPaymentChoice(db,id,choice);
-    const tracking=account?{}:{trackingPath:trackingPath(db,id,key,checkedAt)};
-    return {status:201,...tracking,id,currency:'INR',subtotalMinor,...paymentFields(choice),...withShipping(delivery??{},subtotalMinor,delivery?.coupon)};
- };
- const createOrder=(...args)=>transaction(db,()=>saveOrderInTransaction(...args));
+ const checkoutWriter=orderWriter(db,now,customerOtpEnabled);
  const server=createServer(async(req,res)=>{
   try{
    const path=req.url.split('?',1)[0];
@@ -233,7 +177,7 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
     if(!['GET','POST'].includes(req.method)){res.setHeader('Allow','GET, POST');throw problem(405,'Open signed-in checkout.');}
     if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open signed-in checkout.');
     const {status,...value}=await accountCheckout(db,req,now,customerOtpEnabled,smtpCapturePort,
-     req.method==='POST'?await body(req):null,{catalogueLines,saveOrderInTransaction});
+     req.method==='POST'?await body(req):null,checkoutWriter);
     return json(res,status,value);
    }
    if(path==='/api/account/planting-plan'||path==='/api/account/saved-items'||path==='/api/account/cart'){
@@ -321,52 +265,8 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
     const draft=await body(req);
     return json(res,200,quoteDemoCheckout(db,draft.pin,normalize(draft),draft.coupon,now()));
    }
-   if((path==='/api/demo-checkout-otp/send'||path==='/api/demo-checkout-otp/verify')&&req.method==='POST'){
-    if(!customerDemoAllowed(req,customerOtpEnabled))throw problem(404,'Local checkout verification is off.');
-    const host=req.headers.host,origin=req.headers.origin;
-    if(origin!=='http://'+host&&origin!=='https://'+host)
-     throw problem(403,'Open the local checkout to request or verify a code.');
-    const key=req.headers['idempotency-key'];
-    if(!keyPattern.test(key||''))throw problem(400,'Missing or invalid checkout key.');
-    if(!checkoutOtpPolicy(db,customerOtpEnabled,'cod-demo'))
-     return json(res,404,{verificationRequired:false,error:'Local checkout verification is off.'});
-    const data=await body(req);
-    if(!checkoutOtpForHold(db,key.toLowerCase(),now(),customerOtpEnabled).required)
-     return json(res,409,{verificationRequired:false,error:'This demo basket does not require verification.'});
-    if(path.endsWith('/send'))await sendCheckoutOtp(db,key.toLowerCase(),smtpCapturePort,now);
-    else verifyCheckoutOtp(db,key.toLowerCase(),data?.code,now());
-    return json(res,200,{demo:true,verified:path.endsWith('/verify')});
-   }
-   if(path==='/api/demo-holds'&&(req.method==='POST'||req.method==='DELETE')){
-    if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open the development store to review a demo basket.');
-    const key=req.headers['idempotency-key'];
-    if(!keyPattern.test(key||''))throw problem(400,'Missing or invalid retry key.');
-    if(req.method==='DELETE'){
-     releaseBasket(db,key.toLowerCase(),now());
-     return res.writeHead(204,headers).end();
-    }
-    const draft=await body(req);
-    const items=normalize(draft);
-    const coupon=normalizeCoupon(draft.coupon);
-    const choice=paymentChoice(draft.paymentDemo);
-    if(choice==='cod-demo'&&!demoCodEnabled(db))throw problem(409,'The cash-on-delivery simulation is off.');
-    if(choice==='cod-demo'&&draft.pin===undefined)throw problem(422,'Enter a test PIN to simulate cash on delivery.');
-    if(coupon&&draft.pin===undefined)throw problem(422,'Enter a test PIN to use a coupon.');
-    const delivery=draft.pin===undefined?undefined:{pin:draft.pin,coupon,choice,quote:()=>({...quoteDemoCheckout(db,draft.pin,items,coupon??'',now()),...paymentFields(choice)})};
-    const result=holdBasket(db,key.toLowerCase(),JSON.stringify(items),()=>catalogueLines(items),now(),delivery);
-    return json(res,result.status,{...result.value,verificationRequired:checkoutOtpPolicy(db,customerOtpEnabled,choice)});
-   }
-   if(path==='/api/demo-orders'&&req.method==='POST'){
-    if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open the development store to place a demo order.');
-    const key=req.headers['idempotency-key'];
-    if(!keyPattern.test(key||''))throw problem(400,'Missing or invalid retry key.');
-    const draft=await body(req);
-    const {status,...order}=createOrder(normalize(draft),key.toLowerCase(),draft.pin,normalizeCoupon(draft.coupon),
-     paymentChoice(draft.paymentDemo),customerDemoAllowed(req,customerOtpEnabled));
-    return json(res,status,{...order,demo:true});
-   }
-   if(path==='/api/products'||path==='/api/demo-orders'||path==='/api/demo-holds'||path==='/api/demo-delivery'||path==='/api/demo-cancellation-request'||path==='/api/demo-tracking'||path==='/api/demo-order-summary'||path==='/api/demo-support'||path==='/api/demo-support/create'){
-    res.setHeader('Allow',path==='/api/products'?'GET':path==='/api/demo-holds'?'POST, DELETE':'POST');
+   if(path==='/api/products'||path==='/api/demo-delivery'||path==='/api/demo-cancellation-request'||path==='/api/demo-tracking'||path==='/api/demo-order-summary'||path==='/api/demo-support'||path==='/api/demo-support/create'){
+    res.setHeader('Allow',path==='/api/products'?'GET':'POST');
     return json(res,405,{error:'Method not allowed.'});
    }
    return json(res,404,{error:'Not found.'});

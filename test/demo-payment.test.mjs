@@ -4,7 +4,8 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {createApp,openDatabase} from '../src/server.mjs';
+import {createHistoricalFixtureApp as createApp} from '../test-support/historical-order-fixtures.mjs';
+import {openDatabase} from '../src/server.mjs';
 import {issueTicket} from '../src/access.mjs';
 
 test('cash-on-delivery simulation starts off, binds a synthetic hold, and never changes a saved order',async t=>{

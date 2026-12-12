@@ -1,5 +1,5 @@
 import {loadAccountCart,setAccountQuantity,cartMessage} from './account-cart.js';
-import {MAX_QUANTITY} from './cart-store.mjs';
+import {MAX_QUANTITY} from './cart-limits.mjs';
 
 const buy=document.querySelector('[data-cart-product]');
 const sku=buy.dataset.cartProduct,button=buy.querySelector('button'),status=buy.querySelector('[role="status"]');

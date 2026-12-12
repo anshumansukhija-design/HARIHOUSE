@@ -59,7 +59,7 @@ export function saveCheckoutOtp(db,user,form,available){
 }
 export function checkoutOtpPanel(db,user,available,demoMode){
  const s=state(db);
- return `<p>Separate from customer sign-in and staff codes. This verifies only a reserved local demo basket, not a phone number or cash-on-delivery payment.</p>
+ return `<p>Separate from customer sign-in and staff codes. This verifies only a reserved basket for a signed-in demo shopper, not a phone number or cash-on-delivery payment.</p>
  <p>Status: <strong>${checkoutOtpPolicy(db,demoMode,'cod-demo')?scopes[s.scope]:'Off'}</strong>. ${available?'Local capture configured.':'Local demo mode and the test inbox are required to enable verification.'}</p>
  ${user.role==='owner'?`<form method="post" action="/admin/checkout-otp/save">
  <input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="revision" value="${s.revision}">
@@ -96,7 +96,7 @@ export async function sendCheckoutOtp(db,key,port,now){
    ON CONFLICT(request_key) DO UPDATE SET answer=excluded.answer,sent_ms=excluded.sent_ms,expires_ms=excluded.expires_ms,attempts=0,ready=0,verified=0`)
    .run(key,answer(db,key,code).toString('hex'),start,exp);
  });
- try{await sendLocalSample(port,{subject:'Demo guest checkout code',body:'Demo checkout code: '+code+'\nUse only to verify the current demo basket. This code becomes invalid when the basket hold expires.'});}
+ try{await sendLocalSample(port,{subject:'Signed-in demo checkout code',body:'Demo checkout code: '+code+'\nUse only to verify the current demo basket. This code becomes invalid when the basket hold expires.'});}
  catch{throw fail(503,'The local test inbox did not accept the sample checkout code.');}
  const updated=db.prepare('UPDATE checkout_otp_challenges SET ready=1 WHERE request_key=? AND sent_ms=? AND expires_ms>?').run(key,start,now());
  if(!updated.changes)throw fail(410,'The sample checkout code or cart hold expired.');
