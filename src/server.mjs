@@ -10,6 +10,7 @@ import {migratePolicies,policyPage} from './policies.mjs';
 import {migrateReorderLevels} from './inventory.mjs';
 import {helpPage,migrateHelp} from './help.mjs';
 import {publishedLight,publishedSpaces} from '../public/catalogue-browse.mjs';
+import {accountOrders} from './account-orders.mjs';
 import {guestOrderSummary} from './order-summary.mjs';
 import {assertCheckoutOtp,checkoutOtpForHold,checkoutOtpPolicy,migrateCheckoutOtp,sendCheckoutOtp,verifyCheckoutOtp} from './checkout-otp.mjs';
 import {customerDemo,customerDemoAllowed,migrateCustomerDemo} from './customer-demo.mjs';
@@ -240,6 +241,7 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
     const feature=path.endsWith('/cart')?accountCart:path.endsWith('/saved-items')?accountSaved:accountPlan;
     return json(res,200,feature(db,req,now,customerOtpEnabled,req.method==='POST'?await body(req):null));
    }
+   if(path==='/account/orders'||path.startsWith('/account/orders/'))return accountOrders(db,req,res,path,headers,now,customerOtpEnabled);
    if(path==='/account'||path.startsWith('/account/'))return await customerDemo(db,req,res,path,headers,{enabled:customerOtpEnabled,port:smtpCapturePort,now});
    if(path==='/admin'||path.startsWith('/admin/'))return await admin(db,req,res,path,headers,{origin:canonicalOrigin,now,smtpCapturePort,integrationRefs,customerOtpEnabled});
    if(req.method==='GET'&&path.startsWith('/media/products/')){
@@ -324,59 +326,56 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
     if(origin!=='http://'+host&&origin!=='https://'+host)
      throw problem(403,'Open the local checkout to request or verify a code.');
     const key=req.headers['idempotency-key'];
-    if(!keyPattern.test(key||''))throw problem(400,'Missing or invalid checkout key.');
-    if(!checkoutOtpPolicy(db,customerOtpEnabled,'cod-demo'))
-     return json(res,404,{verificationRequired:false,error:'Local checkout verification is off.'});
-    const data=await body(req);
-    if(!checkoutOtpForHold(db,key.toLowerCase(),now(),customerOtpEnabled).required)
-     return json(res,409,{verificationRequired:false,error:'This demo basket does not require verification.'});
-    if(path.endsWith('/send'))await sendCheckoutOtp(db,key.toLowerCase(),smtpCapturePort,now);
-    else verifyCheckoutOtp(db,key.toLowerCase(),data?.code,now());
-    return json(res,200,{demo:true,verified:path.endsWith('/verify')});
-   }
-   if(path==='/api/demo-holds'&&(req.method==='POST'||req.method==='DELETE')){
-    if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open the development store to review a demo basket.');
-    const key=req.headers['idempotency-key'];
-    if(!keyPattern.test(key||''))throw problem(400,'Missing or invalid retry key.');
-    if(req.method==='DELETE'){
-     releaseBasket(db,key.toLowerCase(),now());
-     return res.writeHead(204,headers).end();
-    }
-    const draft=await body(req);
-    const items=normalize(draft);
-    const coupon=normalizeCoupon(draft.coupon);
-    const choice=paymentChoice(draft.paymentDemo);
-    if(choice==='cod-demo'&&!demoCodEnabled(db))throw problem(409,'The cash-on-delivery simulation is off.');
-    if(choice==='cod-demo'&&draft.pin===undefined)throw problem(422,'Enter a test PIN to simulate cash on delivery.');
-    if(coupon&&draft.pin===undefined)throw problem(422,'Enter a test PIN to use a coupon.');
-    const delivery=draft.pin===undefined?undefined:{pin:draft.pin,coupon,choice,quote:()=>({...quoteDemoCheckout(db,draft.pin,items,coupon??'',now()),...paymentFields(choice)})};
-    const result=holdBasket(db,key.toLowerCase(),JSON.stringify(items),()=>catalogueLines(items),now(),delivery);
-    return json(res,result.status,{...result.value,verificationRequired:checkoutOtpPolicy(db,customerOtpEnabled,choice)});
-   }
-   if(path==='/api/demo-orders'&&req.method==='POST'){
-    if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open the development store to place a demo order.');
-    const key=req.headers['idempotency-key'];
-    if(!keyPattern.test(key||''))throw problem(400,'Missing or invalid retry key.');
-    const draft=await body(req);
-    const {status,...order}=createOrder(normalize(draft),key.toLowerCase(),draft.pin,normalizeCoupon(draft.coupon),
-     paymentChoice(draft.paymentDemo),customerDemoAllowed(req,customerOtpEnabled));
-    return json(res,status,{...order,demo:true});
-   }
-   if(path==='/api/products'||path==='/api/demo-orders'||path==='/api/demo-holds'||path==='/api/demo-delivery'||path==='/api/demo-cancellation-request'||path==='/api/demo-tracking'||path==='/api/demo-order-summary'||path==='/api/demo-support'||path==='/api/demo-support/create'){
-    res.setHeader('Allow',path==='/api/products'?'GET':path==='/api/demo-holds'?'POST, DELETE':'POST');
-    return json(res,405,{error:'Method not allowed.'});
-   }
-   return json(res,404,{error:'Not found.'});
-  }catch(error){
-   if(!error.status)console.error(error);
-   if(!res.destroyed)json(res,error.status||500,{error:error.status?error.message:'Unexpected server error.'});
-  }
- });
- server.requestTimeout=15_000;
- server.on('close',()=>db.close());
- return server;
+    if(!keyPattern.test(key||''))throw problem(400,'Missing or invalid checko…2645 tokens truncated…/head>
+ <body><main class="wrap admin"><a href="/">Back to Hari House</a><h1>Demo customer account</h1>
+ <p>Local demo only. No real email address or phone number is collected.</p>${body}</main></body></html>`;
 }
-if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- const port=Number(process.env.PORT||3000);
- createApp().listen(port,'0.0.0.0',()=>console.log('Hari House listening on port '+port));
+function signInPanel(challenge,port){
+ return (challenge&&challenge.attempts<maxAttempts?`<form method="post" action="/account/verify">
+   <label>Six-digit sample code<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
+   <button>Verify sample code</button></form>`:'<p>Request a sample code to start. Codes expire after five minutes.</p>')+
+   (port===null?'<p>The local test inbox needs configuration.</p>':`<form method="post" action="/account/request"><label for="demo-shopper-profile">Demo shopper</label><select id="demo-shopper-profile" name="profile">${Object.entries(profiles).map(([id,label])=>`<option value="${id}"${challenge?.profile_id===id?' selected':''}>${h(label)}</option>`).join('')}</select><button>${challenge?'Resend sample code':'Send sample code'}</button></form><p>Sample delivery uses only the local test inbox. Resends are limited to once every 30 seconds.</p>`);
+}
+
+export async function customerDemo(db,req,res,path,headers,{enabled,port,now}){
+ const secureHeaders={...headers,'Content-Type':'text/html; charset=utf-8','X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'same-origin'};
+ const reply=(status,html)=>res.writeHead(status,secureHeaders).end(page(html));
+ const redirect=()=>res.writeHead(303,{...secureHeaders,Location:'/account'}).end();
+ if(!customerDemoAllowed(req,enabled))return reply(404,'<p>Page unavailable.</p>');
+ const token=received(req,challengesCookie),session=received(req,sessionCookie);
+ try{
+  if(req.method==='GET'&&path==='/account'){
+   const shopper=shopperSession(db,req,now());
+   if(shopper)return reply(200,`<p>Signed in as ${h(shopper.label)}.</p><p><a href="/tree-plan">Open account planting plan</a> · <a href="/saved">Open account Saved items</a> · <a href="/#cart">Open account cart</a> · <a href="/account/orders">My Orders</a></p><p>This test profile is separate from guest orders and staff access.</p><form method="post" action="/account/signout"><button>Sign out</button></form>`);
+   return reply(200,signInPanel(current(db,token,now()),port));
+  }
+  if(req.method!=='POST')return reply(404,'<p>Page unavailable.</p>');
+  const origin=req.headers.origin,host=req.headers.host;
+  if(origin!=='http://'+host&&origin!=='https://'+host)throw fail(403,'Open the local sign-in page to continue.');
+  const form=await readForm(req);
+  if(path==='/account/request'){
+   if(shopperSession(db,req,now()))return redirect();
+   const profile=form.get('profile')??defaultProfile;
+   if(!Object.hasOwn(profiles,profile))throw fail(422,'Choose a demo shopper.');
+   const fresh=await sendChallenge(db,port,now,profile);
+   res.setHeader('Set-Cookie',cookie(challengesCookie,fresh,life/1000));
+   return redirect();
+  }
+  if(path==='/account/verify'){
+   const result=verifyCode(db,token,form.get('code'),now());
+   if(!result.session)throw fail(401,result.blocked?'This code expired, was replaced or reached the attempt limit. Request another code.':'The code was not accepted. Try again.');
+   if(session)db.prepare('DELETE FROM demo_customer_sessions WHERE hash=?').run(digest(session));
+   res.setHeader('Set-Cookie',[cookie(challengesCookie,'',0),cookie(sessionCookie,result.session,sessionLife/1000)]);
+   return redirect();
+  }
+  if(path==='/account/signout'){
+   if(session)db.prepare('DELETE FROM demo_customer_sessions WHERE hash=?').run(digest(session));
+   res.setHeader('Set-Cookie',cookie(sessionCookie,'',0));
+   return redirect();
+  }
+  return reply(404,'<p>Page unavailable.</p>');
+ }catch(error){
+  if(!error.status)throw error;
+  return reply(error.status,`<p role="alert">${h(error.message)}</p><a href="/account">Back to sign-in</a>`);
+ }
 }

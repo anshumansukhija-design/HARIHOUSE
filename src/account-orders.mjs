@@ -1,0 +1,72 @@
+import {requireShopper} from './shopper-data.mjs';
+import {accountOrderSummary} from './order-summary.mjs';
+import {labels} from './orders.mjs';
+import {escapeHtml as h} from '../public/html.mjs';
+import {summaryMarkup} from '../public/order-summary.mjs';
+
+const ordersPath='/account/orders';
+const idPattern='[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+const idOnly=new RegExp('^'+idPattern+'$');
+const detailPath=new RegExp('^'+ordersPath+'/('+idPattern+')(/print)?$');
+const limit=20;
+const date=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'});
+const inr=new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'});
+const notFound='<h1>Order not found</h1><p>This order is not available in your account.</p><a href="/account/orders">Back to My Orders</a>';
+const formatDate=value=>date.format(new Date(value.replace(' ','T')+'Z'))+' IST';
+
+function list(db,profile,after){
+ let cursor;
+ if(after!==null){
+  if(!idOnly.test(after))return null;
+  cursor=db.prepare('SELECT o.id,o.created_at FROM demo_account_orders a JOIN orders o ON o.id=a.order_id WHERE a.profile_id=? AND o.id=?').get(profile,after);
+  if(!cursor)return null;
+ }
+ return db.prepare(`SELECT o.id,o.created_at,p.state,
+  o.subtotal_minor+d.shipping_minor-coalesce(c.discount_minor,0) AS total_minor
+  FROM demo_account_orders a JOIN orders o ON o.id=a.order_id JOIN demo_order_states p ON p.order_id=o.id
+  LEFT JOIN demo_order_delivery d ON d.order_id=o.id LEFT JOIN demo_coupon_uses c ON c.order_id=o.id
+  WHERE a.profile_id=? ${cursor?'AND (o.created_at,o.id)<(?,?)':''}
+  ORDER BY o.created_at DESC,o.id DESC LIMIT ?`).all(profile,...(cursor?[cursor.created_at,cursor.id]:[]),limit+1);
+}
+
+export function accountOrders(db,req,res,path,headers,now,enabled){
+ const reply=(status,title,body,printable=false)=>res.writeHead(status,{
+  ...headers,'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','X-Robots-Tag':'noindex, nofollow',
+ }).end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+ <title>${title} | Hari House</title><link rel="stylesheet" href="/shop.css">${printable?'<script type="module" src="/print-order.js"></script>':''}</head>
+ <body class="order-summary"><main class="wrap admin">${body}</main></body></html>`);
+ if(req.method!=='GET'){
+  res.setHeader('Allow','GET');
+  return reply(405,'My Orders','<h1>My Orders</h1><p>Open My Orders to view your orders.</p>');
+ }
+ try{
+  const shopper=requireShopper(db,req,now,enabled);
+  if(path===ordersPath){
+   const after=new URL(req.url,'http://localhost').searchParams.get('after');
+   const rows=list(db,shopper.id,after);
+   if(!rows)return reply(404,'My Orders',notFound);
+   const visible=rows.slice(0,limit);
+   return reply(200,'My Orders',`<a href="/account">Back to account</a><h1>My Orders</h1>
+   <p>Only demo orders placed while signed in to this account appear here. No payment is taken and nothing ships.</p>
+   ${visible.length?`<ul class="summary-lines">${visible.map(row=>`<li><div><strong><a href="${ordersPath}/${h(row.id)}">Demo order ${h(row.id.slice(0,8).toUpperCase())}</a></strong>
+    <span>${h(formatDate(row.created_at))} · ${h(labels[row.state])}</span></div>
+    <strong>${row.total_minor===null?'Total unavailable':inr.format(row.total_minor/100)}</strong></li>`).join('')}</ul>`:
+    after!==null?'<p>No more orders.</p>':'<p>You have no demo orders yet. <a href="/#cart">Open your account cart</a>.</p>'}
+   <nav class="order-summary-controls" aria-label="Order history pages">${after!==null?'<a href="/account/orders">Newest orders</a>':''}
+   ${rows.length>limit?`<a href="${ordersPath}?after=${h(visible.at(-1).id)}">Older orders</a>`:''}</nav>`);
+  }
+  const match=detailPath.exec(path);
+  if(!match)return reply(404,'Order not found',notFound);
+  const [,id,print]=match;
+  const order=accountOrderSummary(db,id,shopper.id);
+  const controls=print?`<a href="${ordersPath}/${id}">Back to order</a><button id="summary-print" type="button" class="pill" hidden>Print or save as PDF</button>`:
+   `<a href="${ordersPath}">Back to My Orders</a><a href="${ordersPath}/${id}/print">Open printable summary</a>`;
+  return reply(200,'Demo order summary',`<nav class="order-summary-controls" aria-label="Order controls">${controls}</nav>
+  <article>${summaryMarkup(order)}<p><strong>Order status:</strong> ${h(labels[order.state])}</p></article>`,Boolean(print));
+ }catch(error){
+  if(error.status===401)return reply(401,'Sign in to My Orders','<h1>Sign in to view your orders</h1><p>Orders are linked to your account, not this device.</p><a href="/account">Go to account sign-in</a>');
+  if(error.status===404)return reply(404,'Order not found',notFound);
+  throw error;
+ }
+}
+

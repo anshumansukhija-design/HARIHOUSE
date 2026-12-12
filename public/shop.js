@@ -110,8 +110,13 @@ function renderCheckout(){
  }
  const order=checkout?.order;
  $("checkoutReceipt").hidden=!order||Boolean(review);
- if(order)$("checkoutReceipt").textContent="Demo order "+order.id.slice(0,8).toUpperCase()+
-  (order.state==="cancelled"?" was cancelled.":" saved to this account. Original total: "+money(order.totalMinor/100)+". No payment or shipment.");
+ if(order){
+  const link=document.createElement("a");
+  link.href="/account/orders/"+encodeURIComponent(order.id);
+  link.textContent="View demo order";
+  $("checkoutReceipt").replaceChildren("Demo order "+order.id.slice(0,8).toUpperCase()+
+   (order.state==="cancelled"?" was cancelled. ":" saved to this account. Original total: "+money(order.totalMinor/100)+". No payment or shipment. "),link);
+ }else $("checkoutReceipt").replaceChildren();
 }
 function renderCart(){
  const items=cart?.items??[];
