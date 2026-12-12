@@ -5,7 +5,7 @@ export const careTemplatesPath='/admin/care-templates';
 const fields={water:'Watering',placement:'Where to grow it',space:'Space when mature'};
 
 function careFields(profile){
- return ` <label>Light<select name="light">${Object.entries(lightOptions).map(([id,label])=>
+ return ` <label><span id="care-light-label">Light</span><select name="light" aria-labelledby="care-light-label">${Object.entries(lightOptions).map(([id,label])=>
  `<option value="${id}"${id===(profile?.light??'')?' selected':''}>${h(label)}</option>`).join('')}</select></label>
  ${Object.entries(fields).map(([id,label])=>`<label>${h(label)}<input name="${id}" maxlength="180" value="${h(profile?.[id]??'')}"></label>`).join('')}
  <fieldset><legend>Browse by planting space</legend><p>Select tags only after checking the item and its requirements. These tags are not a guarantee that an item fits every site.</p>
@@ -18,7 +18,7 @@ export function careEditor(listing,user,profile,templates=[]){
  <p>Shared by all variants. Changes only go live when the owner publishes this listing.</p>
  <p><a href="${careTemplatesPath}">Browse care templates</a>${user.role==='owner'&&profile?` · <a href="${careTemplatesPath}?from=${encodeURIComponent(listing.id)}#new-care-template">Save this draft as a template</a>`:''}</p>
  ${templates.length?`<form method="post" action="/admin/${h(listing.id)}/apply-care-template">${hidden}
- <label>Care template<select name="template" required><option value="">Choose a template</option>
+ <label><span id="care-template-label">Care template</span><select name="template" aria-labelledby="care-template-label" required><option value="">Choose a template</option>
  ${templates.map(t=>`<option value="${t.id}:${t.version}">${h(t.name)}</option>`).join('')}</select></label>
  <p>Copies the template into this listing’s draft. You can adjust it for this plant. Review the planting tags before publishing.</p>
  ${profile?'<label class="policy-confirm"><input type="checkbox" name="replace" required> Replace the saved growing requirements draft.</label>':''}
