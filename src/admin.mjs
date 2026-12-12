@@ -16,7 +16,7 @@ import {backupPanel,currentCatalogueSkus,exportCatalogue} from './catalogue-back
 import {launchPanel} from './launch.mjs';
 import {changeHelp,helpPage,helpPanel} from './help.mjs';
 import {seoEditor} from './product-seo.mjs';
-import {careEditor,careTemplatesPath,careTemplatePanel} from './plant-care.mjs';
+import {careDetails,careEditor,careTemplatesPath,careTemplatePanel} from './plant-care.mjs';
 import {adminOrderSummary} from './order-summary.mjs';
 import {reportPanel,reportDownload} from './reports.mjs';
 import {checkoutOtpPanel,saveCheckoutOtp} from './checkout-otp.mjs';
@@ -32,7 +32,7 @@ import {advanceOrder,cancelOrder,declineRequest,orderDetails,ordersPanel} from '
 import {deliveryPanel,deliveryLines,quoteDelivery,updateDelivery} from './delivery.mjs';
 import {recordMovement,inventoryOverview,stockDetail,saveReorderLevel,restockDownload} from './inventory.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
-import {careTemplates,careTemplate,editCareTemplate,digest,transaction,fail,save,careProfile,productSeo,variantPhotoInfo,saveVariantPhoto,listingState,types,shippingClasses} from './catalogue.mjs';
+import {careTemplates,careTemplate,editCareTemplate,draftCopySource,copyProductDraft,digest,transaction,fail,save,careProfile,productSeo,variantPhotoInfo,saveVariantPhoto,listingState,types,shippingClasses} from './catalogue.mjs';
 import {productPage} from './product-page.mjs';
 
 const passphraseFields=`<label>New passphrase<input name="passphrase" type="password" required minlength="15" maxlength="256" autocomplete="new-password"></label>
@@ -70,6 +70,24 @@ function editor(db,user,listing,variant){
     ${select('Shipping class','shipping',shippingClasses,variant?.shipping)}
     ${cancellationRuleSelector(db,variant?.id)}
     <button>Save draft</button></form>`;
+}
+
+function copyListingEditor(source,user){
+ const sku=h(source.id), target='/admin/copy-listing/'+sku;
+ const price=new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(source.price_minor/100);
+ return `<p><a href="/admin/listing/${h(source.listing_id)}">Back to source listing</a></p>
+ <p>Copy one product variant from its working revision into a separate, unpublished listing. The source stays unchanged.</p>
+ <section><h2>What this copies</h2>
+ <p><strong>${h(source.name)}</strong> · SKU ${sku} · ${h(types[source.type])}</p>
+ <p>${h(source.details)} · ${h(price)} · Shipping class: ${h(source.shipping)}${source.parcel_g?` · ${source.parcel_g} g`:''}</p>
+ ${source.care?`<p>Care notes: ${h(source.care)}</p>`:''}${careDetails(source.profile)}
+ <p>Cancellation rule: ${h(source.cancellationRule?.title??'Store default')}.</p></section>
+ <p>Stock, photos, search overrides, other variants and order history aren’t copied. Review the new draft before publishing.</p>
+ <form method="post" action="${target}">
+ ${hidden('csrf',user.csrf)}${hidden('version',source.version)}${hidden('rule_version',source.cancellationRule?.revision??'')}
+ ${input('New SKU','sku','','required maxlength="40" pattern="[a-z][a-z0-9\\-]*"')}
+ ${input('New product name','name','','required maxlength="100"')}
+ <button>Create separate draft</button></form>`;
 }
 
 async function readForm(req){
@@ -136,6 +154,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const orderRoute=/^\/admin\/orders\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(\/(?:packing-slip|summary|cancel|approve-request|decline-request))?$/.exec(path);
     const cancellationRuleRoute=/^\/admin\/cancellation-conditions\/rules(?:\/([1-9][0-9]{0,8})(?:\/(save|publish))?)?$/.exec(path);
     const careTemplateRoute=/^\/admin\/care-templates\/([1-9][0-9]{0,8})(?:\/(save|archive|restore))?$/.exec(path);
+    const copyRoute=/^\/admin\/copy-listing\/([a-z][a-z0-9-]{0,39})$/.exec(path);
     const caseRoute=/^\/admin\/support\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(path);
     const returnRoute=/^\/admin\/returns\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(path);
     const guideRoute=/^\/admin\/guides\/([a-z][a-z0-9-]{0,59})(?:\/(save|publish|unpublish|preview))?$/.exec(path);
@@ -145,6 +164,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const integrationContext={origin,refs:integrationRefs,smtpCapturePort};
     if(post){
       if(form.get('csrf')!==user.csrf)throw fail(403,'Invalid form token.');
+      if(copyRoute){
+        const id=copyProductDraft(db,user,copyRoute[1],form);
+        return redirect('/admin/listing/'+id);
+      }
       if(path===careTemplatesPath+'/create'||careTemplateRoute?.[2]){
         const id=editCareTemplate(db,user,careTemplateRoute?.[1],form,careTemplateRoute?.[2]??'create');
         return redirect(careTemplatesPath+'/'+id);
@@ -377,6 +400,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         <h2>Recent activity</h2><ol>${history.map(r=>`<li>${h(r.at)} UTC · ${h(r.actor)} · ${h(r.action)} · ${h(r.target)}${r.sku?` / ${h(r.sku)}`:''} · v${r.version}</li>`).join('')}</ol>
         <form method="post" action="/admin/logout">${hidden('csrf',user.csrf)}<button>Sign out</button></form>`));
     }
+    if(copyRoute)return reply(200,screen('Copy product as draft',copyListingEditor(draftCopySource(db,copyRoute[1]),user)));
     if(path==='/admin/new')return reply(200,screen('Create draft',editor(db,user)));
     if(parts.length===2&&parts[0]==='preview'){
       const p=db.prepare('SELECT p.*,l.care FROM products p JOIN listings l ON l.id=p.listing_id WHERE p.id=?').get(parts[1]);
@@ -392,7 +416,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const openedSeo=new URL(req.url,'http://localhost').searchParams.get('seo');
     const actionLabel={publish:l.retired?'Restore and publish':l.status==='active'?'Publish revision':'Publish listing',unpublish:'Retire listing'};
     return reply(200,screen(l.id,`<p>${h(listingState(l))} · Working revision ${l.version}</p>
-      ${variants.map(v=>`<section><h2>${h(v.name)}</h2><a href="/admin/preview/${h(v.id)}">Preview ${h(v.id)}</a>${editor(db,user,l,v)}${photoPanel(db,l,v,user)}${seoEditor(l,v,user,productSeo(db,v.id,true),v.id===openedSeo)}</section>`).join('')}
+      ${variants.map(v=>`<section><h2>${h(v.name)}</h2><a href="/admin/preview/${h(v.id)}">Preview ${h(v.id)}</a> · <a href="/admin/copy-listing/${h(v.id)}">Copy as new draft</a>${editor(db,user,l,v)}${photoPanel(db,l,v,user)}${seoEditor(l,v,user,productSeo(db,v.id,true),v.id===openedSeo)}</section>`).join('')}
       ${careEditor(l,user,careProfile(db,l.id,true),careTemplates(db))}
       <script src="/product-photo.js" type="module"></script>
       <details><summary>Add variant</summary>${editor(db,user,l)}</details>
