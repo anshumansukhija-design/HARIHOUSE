@@ -1,3 +1,4 @@
+import {manageStaff,staffPanel,staffCodePanel} from './staff-access.mjs';
 import {issueSession,enroll,enrollmentOpen,passphraseLogin,recoverOwner} from './owner-access.mjs';
 import {storeOperations} from './store-operations.mjs';
 import {photoBytes,photoPanel,receivePhoto} from './product-photo.mjs';
@@ -102,14 +103,15 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       const form=await readForm(req);
       const session=path==='/admin/passphrase-login'?await passphraseLogin(db,form):transaction(db,()=>{
         const ticket=db.prepare('DELETE FROM tickets WHERE hash=? AND expires>? RETURNING actor').get(digest(form.get('code')??''),Date.now());
-        if(!ticket)throw fail(401,'Code invalid or expired.');
+        if(!ticket||db.prepare('SELECT 1 FROM staff_access WHERE actor=? AND disabled=1').get(ticket.actor))
+          throw fail(401,'Code invalid or expired.');
         return issueSession(db,ticket.actor,true);
       });
       res.setHeader('Set-Cookie','__Host-hari='+session+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=3600');
       return redirect('/admin');
     }
     const cookie=/(?:^|;\s*)__Host-hari=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie??'');
-    const user=cookie&&db.prepare('SELECT o.*,s.csrf FROM sessions s JOIN operators o ON o.name=s.actor WHERE s.hash=? AND s.expires>?').get(digest(cookie[1]),Date.now());
+    const user=cookie&&db.prepare('SELECT o.*,s.csrf FROM sessions s JOIN operators o ON o.name=s.actor WHERE s.hash=? AND s.expires>? AND NOT EXISTS (SELECT 1 FROM staff_access a WHERE a.actor=o.name AND a.disabled=1)').get(digest(cookie[1]),Date.now());
     if(!user) return reply(401,screen('Sign-in required','<a href="/admin/login">Sign in locally</a>'));
     if(path==='/admin/catalogue-backup/rehearse')return await adminRehearsal(req,res,headers,user);
     const photo=/^\/admin\/photos\/([a-z][a-z0-9-]{0,39})(?:\/(upload|remove))?$/.exec(path);
@@ -135,6 +137,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const integrationContext={origin,refs:integrationRefs,smtpCapturePort};
     if(post){
       if(form.get('csrf')!==user.csrf)throw fail(403,'Invalid form token.');
+      if(path==='/admin/staff-access'){
+        const issued=manageStaff(db,user,digest(cookie[1]),form);
+        return issued?reply(200,screen('Local staff sign-in code',staffCodePanel(issued))):redirect(path);
+      }
       if(path==='/admin/owner-access'){
         const recovery=await enroll(db,user,digest(cookie[1]),form);
         res.setHeader('Set-Cookie','__Host-hari=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0');
@@ -324,6 +330,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         <button>Save local passphrase</button></form>`:
         '<p>To enroll or rotate, sign in with a new local owner ticket and open this page within five minutes.</p><a href="/admin/login">Open local sign-in</a>'}`));
     }
+    if(path==='/admin/staff-access')return reply(200,screen('Staff access',staffPanel(db,user,digest(cookie[1]))));
     if(path==='/admin/operations')return reply(200,screen('Store operations',storeOperations(user)));
     if(path==='/admin'){
       const rows=db.prepare('SELECT * FROM listings ORDER BY rowid DESC').all();
