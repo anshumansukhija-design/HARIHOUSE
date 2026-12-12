@@ -65,7 +65,7 @@ export function recordMovement(db,user,sku,form){
 function inventoryFilters(req){
   const f=new URL(req?.url??'/admin/inventory','http://localhost').searchParams;
   const view=f.get('view')??'all',q=(f.get('q')??'').trim();
-  if(view!=='all'&&view!=='restock')throw fail(422,'Choose All balances or Needs restock.');
+  if(!['all','restock','opening'].includes(view))throw fail(422,'Choose All balances, Needs restock, or Needs opening count.');
   if(q.length>100||/[\x00-\x1f\x7f]/.test(q))throw fail(422,'Enter a name or SKU up to 100 characters.');
   return {view,q};
 }
@@ -88,21 +88,25 @@ function inventoryRows(db,q){
 export function inventoryOverview(db,req,user){
   const {view,q}=inventoryFilters(req);
   const {matches,needsRestock}=inventoryRows(db,q);
-  const matching=view==='restock'?needsRestock:matches;
+  const needsOpening=matches.filter(r=>r.published&&r.balance===null);
+  const matching=view==='restock'?needsRestock:view==='opening'?needsOpening:matches;
   const link=view=>'/admin/inventory?'+new URLSearchParams({view,...(q?{q}:{})});
   const download='/admin/inventory/restock.csv'+(q?'?'+new URLSearchParams({q}):'');
   return `<p>Default low-stock threshold: ${defaultThreshold} units. Start tracking a SKU with an opening count.</p>
     <nav aria-label="Inventory views"><a href="${h(link('all'))}" ${view==='all'?'aria-current="page"':''}>All balances</a> ·
-    <a href="${h(link('restock'))}" ${view==='restock'?'aria-current="page"':''}>Needs restock (${needsRestock.length})</a></nav>
+    <a href="${h(link('restock'))}" ${view==='restock'?'aria-current="page"':''}>Needs restock (${needsRestock.length})</a> ·
+    <a href="${h(link('opening'))}" ${view==='opening'?'aria-current="page"':''}>Needs opening count (${needsOpening.length})</a></nav>
     <form method="get" action="/admin/inventory">
     <input type="hidden" name="view" value="${view}">
     <label>Search by name or SKU<input type="search" name="q" value="${h(q)}" maxlength="100"></label>
     <button>Search inventory</button>${q?`<a href="/admin/inventory?view=${view}">Clear search</a>`:''}</form>
     ${view==='restock'?'<p>Published variants at or below their threshold. Uses recorded on-hand stock after demo orders, excluding temporary cart holds.</p>':''}
+    ${view==='opening'?'<p>Published variants without a recorded count. A recorded zero is tracked and does not appear here. Open a SKU to review its stock; only the owner can record a count.</p>':''}
     ${view==='restock'&&user?.role==='owner'&&matching.length?matching.length>exportLimit?
       '<p>Narrow your search to download up to 5,000 rows.</p>':`<p><a href="${h(download)}">Download restock CSV</a></p>`:''}
     ${matching.length?`<ul>${matching.map(r=>`<li><a href="/admin/inventory/${encodeURIComponent(r.id)}">${h(r.name)} (${h(r.id)})</a>
      · ${stockLabel(r.balance,r.threshold)}${r.balance==null?'':' · '+r.balance+' units'} · Threshold ${r.threshold}${r.published?'':' · Not published'}</li>`).join('')}</ul>`:
+     view==='opening'&&!q?'<p>All published variants have a recorded count, or there are no published variants.</p>':
      '<p>No SKUs match this view.</p>'}`;
 }
 

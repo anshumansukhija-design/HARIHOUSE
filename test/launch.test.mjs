@@ -68,7 +68,7 @@ test('launch readiness is private, read-only, current, and never reports demo se
  assert.match(html,/8 visible variant\(s\) without a recorded stock count/);
  assert.match(html,/Delivery: not published · Privacy: not published · Returns: not published/);
  assert.match(html,/0 demo order\(s\) with a pending cancellation request/);
- for(const route of ['/admin/policies','/admin/operations-backup','/admin/returns?state=pending','/admin/orders?pending=1','/admin/inventory']){
+ for(const route of ['/admin/policies','/admin/operations-backup','/admin/returns?state=pending','/admin/orders?pending=1','/admin/inventory?view=opening']){
   assert.ok(html.includes('href="'+route+'"'));
   assert.equal((await get(route,owner)).status,200);
  }
@@ -76,7 +76,22 @@ test('launch readiness is private, read-only, current, and never reports demo se
  assert.doesNotMatch(html,/sample-secret-must-not-render|<form/);
  assert.equal((await post(path,{action:'go-live'},owner)).status,404);
  assert.equal(auditCount.get().n,before);
- assert.equal((await post('/admin/inventory/basil',{kind:'opening',revision:0,units:25,reason:'Synthetic launch review'},owner)).status,303);
+ const opening='/admin/inventory?view=opening',basil='/admin/inventory/basil',pot='/admin/inventory/pot';
+ assert.equal((await get(opening)).status,401);
+ for(const user of [owner,staff]){
+  const view=await get(opening+'&q=Basil',user);
+  assert.equal(view.status,200);
+  const body=await view.text();
+  assert.match(body,/aria-current="page">Needs opening count \(1\)/);
+  assert.match(body,/href="\/admin\/inventory\/basil"/);
+  assert.doesNotMatch(body,/href="\/admin\/inventory\/pot"|Download restock CSV/);
+ }
+ assert.equal((await post(basil,{kind:'opening',revision:0,units:0,reason:'Synthetic launch review'},staff)).status,403);
+ assert.match(await read(opening,owner),/href="\/admin\/inventory\/basil"/);
+ assert.equal((await post(basil,{kind:'opening',revision:0,units:0,reason:'Synthetic launch review'},owner)).status,303);
+ assert.doesNotMatch(await read(opening,owner),/href="\/admin\/inventory\/basil"/);
+ assert.match(await read('/admin/inventory?view=restock',owner),/Sweet Basil Seeds.*Zero recorded/s);
+ assert.match(await read(opening,owner),/href="\/admin\/inventory\/pot"/);
  assert.equal((await post('/admin/policies/delivery/save',{version:1,body:'Private demonstration wording'},owner)).status,303);
  const draft=await read(path,owner);
  assert.match(draft,/7 visible variant\(s\) without a recorded stock count/);
@@ -88,6 +103,7 @@ test('launch readiness is private, read-only, current, and never reports demo se
  assert.match(await read(path,owner),/There is an unpublished change/);
  assert.equal((await post('/admin/help/publish',{version:2},owner)).status,303);
  assert.equal((await post('/admin/sitemap-rebuild',{version:1},owner)).status,303);
+ assert.doesNotMatch(await read(opening,owner),/href="\/admin\/inventory\/pot"/);
  const after=await read(path,owner);
  assert.match(after,/7 visible variant/);
  assert.match(after,/Delivery: published/);
