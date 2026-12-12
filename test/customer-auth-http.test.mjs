@@ -14,11 +14,16 @@ const csrf=html=>html.match(/name="csrf" value="([^"]+)"/)?.[1];
 test('preview handles browser-bound Google redirects and creates and removes a private customer session',async()=>{
  const db=openDatabase(':memory:');let now=1_800_000_000_000;
  try{
-  let nonce,subject='fixture-customer',exchanges=0;
+  let nonce,subject='fixture-customer',exchanges=0,phoneNonce,phoneHandle='sample-phone-handle',phoneSends=0;
   const auth=customerAuthHandler(db,{origin,clientId,verifierKey:randomBytes(32),client:{
    async getToken(){exchanges++;return {tokens:{id_token:'private-provider-token'}};},
    async verifyIdToken(){return {getPayload:()=>({aud:clientId,iss:'https://accounts.google.com',sub:subject,nonce})};},
-  }},()=>now);
+  },phone:{issuer:'phone:test-preview',provider:{
+   async start({nonce}){phoneNonce=nonce;phoneSends++;return {handle:phoneHandle};},
+   async resend(){phoneSends++;phoneHandle='resend-phone-handle';return {handle:phoneHandle};},
+   async verify({handle,code}){return {verified:handle===phoneHandle&&code==='123456',issuer:'phone:test-preview',
+    subject:'stable-preview-phone-owner',stableSubject:true,nonce:phoneNonce};},
+  }}},()=>now);
   const run=async(url,{method='GET',headers={},encrypted=true,data=null}={})=>{
    const req=Object.assign(Readable.from(data?[Buffer.from(new URLSearchParams(data).toString())]:[]),{url,method,
     headers:{host:'hari-house.example.com','content-type':'application/x-www-form-urlencoded',...headers},socket:{encrypted}});
@@ -144,6 +149,36 @@ test('preview handles browser-bound Google redirects and creates and removes a p
   assert.equal(signedOut.status,303);
   assert.ok(signedOut.headers['Set-Cookie'].every(value=>value.includes('Max-Age=0')));
   assert.equal(readLiveCustomerSession(db,both,now),null);
+  const phoneStart='/auth/phone/start',phoneCode='/auth/phone/code';
+  const sample=await run(path),testBrowser=cookie(sample.headers['Set-Cookie']);
+  assert.match(sample.body,/Phone code preview/);
+  const sendPhone=(phone,purpose='register')=>run(phoneStart,{method:'POST',headers:{cookie:testBrowser,origin},
+   data:{csrf:csrf(sample.body),phone,purpose}});
+  assert.equal((await sendPhone('not-a-test-number')).status,422);
+  const phoneStarted=await sendPhone('+910000000001');
+  assert.equal(phoneStarted.headers.Location,phoneCode);
+  assert.equal(phoneSends,1);
+  const attempt=cookie(phoneStarted.headers['Set-Cookie'][1]),phoneCookies=testBrowser+'; '+attempt;
+  const codePage=await run(phoneCode,{headers:{cookie:phoneCookies}});
+  assert.equal(codePage.status,200);
+  assert.doesNotMatch(codePage.body,/910000000001|sample-phone-handle|123456/);
+  const phonePost=(action,fields={},cookieValue=phoneCookies)=>run(phoneCode,{method:'POST',headers:{cookie:cookieValue,origin},
+   data:{csrf:csrf(codePage.body),action,...fields}});
+  assert.equal((await phonePost('resend')).status,429);
+  assert.equal((await phonePost('verify',{code:'000000'})).status,401);
+  assert.match((await run(phoneCode,{headers:{cookie:phoneCookies}})).body,/Attempts left: 4/);
+  now+=30_001;
+  assert.equal((await phonePost('resend')).status,303);
+  assert.equal(phoneSends,2);
+  const registeredPhone=await phonePost('verify',{code:'123456'});
+  assert.equal(registeredPhone.status,303);
+  const signedPhone=cookie(registeredPhone.headers['Set-Cookie'][0]);
+  assert.ok(readLiveCustomerSession(db,signedPhone,now)?.accountId);
+  assert.equal((await phonePost('verify',{code:'123456'})).status,401);
+  assert.equal(db.prepare('SELECT count(*) n FROM customer_phone_challenges').get().n,0);
+  const unrelated=await run(path),otherPhoneBrowser=cookie(unrelated.headers['Set-Cookie']);
+  assert.equal((await run(phoneCode,{headers:{cookie:otherPhoneBrowser+'; '+attempt}})).status,401);
+
  }finally{db.close();}
 });
 
@@ -153,7 +188,7 @@ test('default app does not mount the preview, and an explicit mount requires TLS
  await new Promise(r=>app.listen(0,'127.0.0.1',r));
  t.after(()=>new Promise(r=>app.close(r)));
  const base='http://127.0.0.1:'+app.address().port;
- for(const path of ['/auth/customer','/auth/customer/cart','/auth/customer/checkout','/auth/customer/receipt','/auth/google/start','/auth/google/callback','/auth/customer/signout'])
+ for(const path of ['/auth/customer','/auth/customer/cart','/auth/customer/checkout','/auth/customer/receipt','/auth/google/start','/auth/google/callback','/auth/customer/signout','/auth/phone/start','/auth/phone/code'])
   assert.equal((await fetch(base+path,{headers:{'x-forwarded-proto':'https'}})).status,404);
 });
 

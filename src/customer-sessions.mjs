@@ -48,6 +48,12 @@ function issueCustomerSession(db,accountId,cookieHeader,now){
  });
 }
 
+// Receives only the internal result of a trusted, completed provider flow.
+export function acceptVerifiedCustomerSession(db,result,cookieHeader,now){
+ if(!['known-account','created-account'].includes(result.status))return {status:result.status,setCookie:null};
+ return {status:result.status,setCookie:issueCustomerSession(db,result.accountId,cookieHeader,now)};
+}
+
 // The future HTTPS route supplies the configured store origin and server-owned
 // browser binding; neither should be derived from a user-specified URL.
 export function signOutLiveCustomer(db,{cookieHeader,csrf,requestOrigin,storeOrigin,binding},now){
@@ -75,8 +81,7 @@ export function googleCustomerSessionFlow(db,options,now=Date.now){
   },
   async finish({binding,state,code,cookieHeader}){
    const result=await provider.finish({binding,state,code,readSession:()=>session(cookieHeader)});
-   if(!['known-account','created-account'].includes(result.status))return {status:result.status,setCookie:null};
-   return {status:result.status,setCookie:issueCustomerSession(db,result.accountId,cookieHeader,now())};
+   return acceptVerifiedCustomerSession(db,result,cookieHeader,now());
   },
  });
 }
