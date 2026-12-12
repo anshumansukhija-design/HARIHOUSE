@@ -57,6 +57,15 @@ export function startCustomerIdentity(db,{provider,purpose,binding,session=null}
 }
 
 const failure=()=>fail(401,'Invalid or expired customer sign-in attempt.');
+export function readCustomerIdentityIntent(db,{state,binding,provider,session=null},now){
+ if(!opaque.test(state??'')||!opaque.test(binding??''))throw failure();
+ const intent=db.prepare('SELECT * FROM customer_provider_intents WHERE state_hash=? AND binding_hash=? AND expires_ms>?')
+  .get(stateHash(state),bindingHash(binding),now);
+ if(!intent||intent.provider!==provider)throw failure();
+ if(intent.purpose==='link'&&requireFreshLink(db,session,now)!==intent.account_id)throw failure();
+ return intent;
+}
+
 function stableIdentity(assertion){
  if(assertion?.verified!==true||!providers.has(assertion.provider)||
   typeof assertion.subject!=='string'||!/^[!-~]{1,255}$/.test(assertion.subject))
@@ -82,14 +91,12 @@ export function finishVerifiedCustomerIdentity(db,{state,binding,assertion,sessi
  const {provider,authority,subject}=stableIdentity(assertion);
  const key=stateHash(state);
  return transaction(db,()=>{
-  const intent=db.prepare('SELECT * FROM customer_provider_intents WHERE state_hash=? AND binding_hash=? AND expires_ms>?')
-   .get(key,bindingHash(binding),now);
-  if(!intent||intent.provider!==provider||intent.nonce_hash!==digest(assertion.nonce))throw failure();
+  const intent=readCustomerIdentityIntent(db,{state,binding,provider,session},now);
+  if(intent.nonce_hash!==digest(assertion.nonce))throw failure();
   const find=db.prepare('SELECT account_id FROM customer_provider_identities WHERE provider=? AND authority=? AND subject=?');
   const existing=find.get(provider,authority,subject);
   if(intent.purpose==='link'){
-   const target=requireFreshLink(db,session,now);
-   if(target!==intent.account_id)throw failure();
+   const target=intent.account_id;
    db.prepare('DELETE FROM customer_provider_intents WHERE state_hash=?').run(key);
    if(existing)return existing.account_id===target?{status:'linked',accountId:target}:{status:'identity-unavailable'};
    if(db.prepare('SELECT 1 FROM customer_provider_identities WHERE account_id=? AND provider=?').get(target,provider))
