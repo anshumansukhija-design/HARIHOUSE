@@ -1,3 +1,4 @@
+import {storeOperations} from './store-operations.mjs';
 import {photoBytes,photoPanel,receivePhoto} from './product-photo.mjs';
 import {packingList,pickListPanel} from './pick-list.mjs';
 import {demoPaymentPanel,saveDemoPaymentSettings} from './demo-payment.mjs';
@@ -291,10 +292,12 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     }
     if(path==='/admin/inventory')return reply(200,screen('SKU inventory',inventoryOverview(db,req,user)));
     if(parts.length===2&&parts[0]==='inventory')return reply(200,screen('Stock for '+parts[1],stockDetail(db,user,parts[1])));
+    if(path==='/admin/operations')return reply(200,screen('Store operations',storeOperations(user)));
     if(path==='/admin'){
       const rows=db.prepare('SELECT * FROM listings ORDER BY rowid DESC').all();
       const history=db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 40').all();
       return reply(200,screen('Catalogue',`<p>Signed in as ${h(user.name)} · ${h(user.role)}</p>
+        <p><a class="pill" href="/admin/operations">Store operations</a></p>
         ${user.role==='owner'?'<a href="/admin/launch">Launch readiness</a> · <a href="/admin/catalogue-backup">Catalogue backup</a> · <a href="/admin/bulk-products">Bulk draft products</a> · <a href="/admin/publish-drafts">Publish draft listings</a> · ':''}<a href="/admin/storefront">Storefront editor</a> · <a href="/admin/help">Help &amp; Contact</a> · <a href="/admin/policies">Store policies</a> · <a href="/admin/guides">Growing guides</a> · <a href="/admin/sitemap">Sitemap</a> · <a href="/admin/coupons">Coupons</a> · <a href="/admin/messages">Order messages</a> · <a href="/admin/integrations">Integrations</a> · <a href="/admin/checkout-otp">Checkout OTP</a> · <a href="/admin/demo-payment">Demo payment</a> · <a href="/admin/orders">Demo orders</a>${user.role==='owner'?' · <a href="/admin/reports/orders">Order report</a>':''} · <a href="/admin/support">Order support</a> · <a href="/admin/returns">Return reviews</a> · <a href="/admin/inventory">SKU inventory</a> · <a href="/admin/delivery">Demo delivery rules</a> · <a href="/admin/new">Create draft</a><ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.id)}</a> · ${h(listingState(r))}</li>`).join('')}</ul>
         <h2>Recent activity</h2><ol>${history.map(r=>`<li>${h(r.at)} UTC · ${h(r.actor)} · ${h(r.action)} · ${h(r.target)}${r.sku?` / ${h(r.sku)}`:''} · v${r.version}</li>`).join('')}</ol>
         <form method="post" action="/admin/logout">${hidden('csrf',user.csrf)}<button>Sign out</button></form>`));
