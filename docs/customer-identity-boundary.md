@@ -1,0 +1,15 @@
+# Customer identity boundary
+
+The local sample shopper and Admin login continue to work as before. The customer identity code has no HTTP routes or provider connections and does not issue sessions. Its tables are separate from sample profiles, baskets, orders, Admin operators, and Admin email labels. Never attach historical guest orders or synthetic profiles to these accounts.
+
+## After a provider validates the proof
+
+- Google identities use the stable subject from the verified token, never the email address. The two documented issuer spellings normalize to the same authority. See [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect).
+- A phone adapter must verify the bound challenge and supply a provider-scoped, stable subject that is not reassigned with the number. Owning a raw phone number is not enough to attach an existing account. If the chosen provider cannot distinguish reassignment, account recovery needs a separate verified factor before access can be granted.
+- Sign-in looks up an already-linked identity. Explicit registration can create a customer. Linking a new method requires a fresh authenticated customer session, and an identity cannot replace another method or move across accounts silently.
+- A server-generated browser binding, state, and challenge nonce are stored as digests. Intents are short-lived, single-use, and scoped to their provider and action. No customer email, phone number, provider token, or OTP is saved by this component.
+- The input to the application boundary is already verified by trusted server code. A flag in a browser payload is **not** verification.
+
+## Before enabling real sign-in
+
+Use the provider's maintained server verification library rather than implementing token cryptography in the callback. Verify issuer, audience, signature, permitted key and algorithm, token expiry, and the expected nonce for the configured Google client. Protect the authorization-code flow with a server-bound state and PKCE. For phone, require abuse limits plus a provider that satisfies the identity and reassignment policy above. Add tested live-customer session issuance, authenticated link consent and reauthentication, recovery/revocation, and explicit owner/provider activation gates. Admin provider login requires its own identity validation and grant; it must not share a shopper callback or automatically grant privileges. None of these provider operations are enabled by this milestone.
