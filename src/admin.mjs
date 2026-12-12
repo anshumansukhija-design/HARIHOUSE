@@ -1,3 +1,4 @@
+import {cancellationReport} from './cancellation-report.mjs';
 import {decideItem} from './item-cancellation.mjs';
 import {packagingPresetsPath,packagingPresetPanel,packagingPresetPicker,availablePackagingPresets,changePackagingPreset} from './packaging-presets.mjs';
 import {batchPackedPath,batchPackedPanel,batchPackedReview,batchPackedResult} from './batch-packed.mjs';
@@ -359,8 +360,9 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       const id=save(db,user,parts.length===2?parts[0]:null,form,action);
       return redirect('/admin/listing/'+id+(['care-profile','apply-care-template'].includes(action)?'#growing-requirements':action==='apply-packaging-preset'?'#packaging-'+encodeURIComponent(form.get('sku')):action==='product-seo'?'?seo='+encodeURIComponent(form.get('sku'))+'#seo-'+encodeURIComponent(form.get('sku')):''));
     }
-    if(path==='/admin/reports/orders/download'){
-      const file=reportDownload(db,req,user,now());
+    if(path==='/admin/reports/cancellations')return reply(200,screen('Demo cancellation report',cancellationReport(db,req,user,now())));
+    if(path==='/admin/reports/orders/download'||path==='/admin/reports/cancellations/download'){
+      const file=path==='/admin/reports/orders/download'?reportDownload(db,req,user,now()):cancellationReport(db,req,user,now(),true);
       return res.writeHead(200,{...headers,'Content-Type':'text/csv; charset=utf-8',
         'Content-Disposition':'attachment; filename="'+file.filename+'"','X-Robots-Tag':'noindex, nofollow'}).end(file.csv);
     }
@@ -410,7 +412,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(path==='/admin/orders/pick-list')return reply(200,screen('Build a packing list',pickListPanel(db,req,user)));
     if(cancellationRuleRoute&&!cancellationRuleRoute[2])return reply(200,screen('Product cancellation rules',cancellationRulePanel(db,user,cancellationRuleRoute[1]??null)));
     if(path===cancellationSettingsPath)return reply(200,screen('Cancellation conditions',cancellationConditionsPanel(db,user)));
-    if(path==='/admin/orders')return reply(200,screen('Demo orders',ordersPanel(db,req)));
+    if(path==='/admin/orders')return reply(200,screen('Demo orders',ordersPanel(db,req,user)));
     if(['/item-decision','/approve-request','/decline-request','/cancel'].includes(orderRoute?.[2]))throw fail(405,'Use the cancellation form on the order page.');
     if(orderRoute?.[2]==='/summary')return reply(200,adminOrderSummary(db,orderRoute[1]));
     if(orderRoute)return reply(200,screen(orderRoute[2]?'Packing slip':'Order '+orderRoute[1].slice(0,8).toUpperCase(),orderDetails(db,user,orderRoute[1],!!orderRoute[2])));

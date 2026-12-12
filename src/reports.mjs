@@ -16,16 +16,21 @@ function dayStart(value){
  return ms;
 }
 
-function filters(req,now,user){
+export function reportRange(req,now,user){
  if(user.role!=='owner')throw fail(403,'Only the owner can view or export order reports.');
  const query=new URL(req.url,'http://localhost').searchParams;
  const today=dayStart(date(now+india));
  const from=query.get('from')??date(today-29*day), to=query.get('to')??date(today);
- const state=query.get('state')??'', payment=readOrderPaymentFilter(query);
  const first=dayStart(from), last=dayStart(to);
  if(last<first||last-first>=366*day)throw fail(422,'Choose an ordered date range of up to 366 days.');
+ return {query,from,to,args:[dbTime(first-india),dbTime(last+day-india)]};
+}
+
+function filters(req,now,user){
+ const {query,from,to,args}=reportRange(req,now,user);
+ const state=query.get('state')??'',payment=readOrderPaymentFilter(query);
  if(state&&!stages.includes(state))throw fail(422,'Choose a valid order status.');
- return {from,to,state,payment,args:[dbTime(first-india),dbTime(last+day-india),...(state?[state]:[]),...(payment?[payment]:[])]};
+ return {from,to,state,payment,args:[...args,...(state?[state]:[]),...(payment?[payment]:[])]};
 }
 
 const matching=({state,payment})=>`FROM orders o
@@ -58,7 +63,7 @@ export function reportPanel(db,req,user,now){
    sum(o.subtotal_minor-coalesce(c.discount_minor,0)+d.shipping_minor) AS total ${where}`).get(...f.args);
  const recent=prepared(db,`SELECT ${columns} ${where} ORDER BY o.created_at DESC,o.id DESC LIMIT 20`).all(...f.args);
  const query=new URLSearchParams({from:f.from,to:f.to,state:f.state,payment:f.payment}).toString();
- return `<p>Demo orders only. These are original order amounts, not revenue, money received or refunds.
+ return `<p><a href="/admin/reports/cancellations">Cancellation report</a></p><p>Demo orders only. These are original order amounts, not revenue, money received or refunds.
   Amounts include cancelled orders when they match the filters.</p>
  <form method="get" action="${path}">
  <label>From date (IST)<input type="date" name="from" required value="${h(f.from)}" min="2000-01-01" max="2099-12-31"></label>

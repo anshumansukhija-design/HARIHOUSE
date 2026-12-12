@@ -238,7 +238,7 @@ function queryFor(req){
  if(pending&&pending!=='1')throw fail(422,'Choose a valid cancellation request filter.');
  return {state,term,page,pending,payment:readOrderPaymentFilter(parsed)};
 }
-export function ordersPanel(db,req){
+export function ordersPanel(db,req,user){
  const {state,term,page,payment,pending}=queryFor(req);
  const clauses=`FROM orders o JOIN demo_order_states p ON p.order_id=o.id
    LEFT JOIN demo_order_cod pay ON pay.order_id=o.id
@@ -253,6 +253,7 @@ export function ordersPanel(db,req){
  const pendingTotal=db.prepare("SELECT count(*) AS count FROM (SELECT order_id FROM buyer_cancel_requests WHERE status='pending' UNION SELECT order_id FROM demo_item_requests WHERE status='pending')").get().count;
  const url=(n,current=state,onlyPending=pending)=>'/admin/orders?'+new URLSearchParams({state:current,q:term,payment,...(onlyPending?{pending:onlyPending}:{}),page:String(n)});
  return `<p>Local demo orders only. No payment is taken and nothing ships.</p>
+ ${user.role==='owner'?'<p><a href="/admin/reports/cancellations">Cancellation report</a></p>':''}
  <nav aria-label="Cancellation review"><a href="${h(url(1,state,'1'))}">Pending cancellation requests (${pendingTotal} overall)</a> · <a href="/admin/orders">View all orders</a></nav>
  <p><a href="/admin/orders/pick-list">Build a batch packing list</a> · <a href="/admin/orders/batch-packed">Mark orders packed in batches</a></p>
  <ul>${stages.map(s=>`<li><a href="${h(url(1,s))}">${labels[s]} · ${stats.find(r=>r.state===s)?.count??0}</a></li>`).join('')}</ul>
