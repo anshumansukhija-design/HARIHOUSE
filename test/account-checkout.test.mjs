@@ -150,6 +150,7 @@ test('account checkout isolates stock holds, follows policy and saves one accoun
  assert.match(await (await get(owner,adminPath)).text(),/Ordered version 1/);
  assert.match(await (await get(owner,'/admin/orders?pending=1')).text(),/Pending cancellation requests \(1 overall\)/);
  assert.equal(balance(),originalBalance);
+ assert.match(await (await get(owner,'/admin/reports/cancellations?kind=item&status=pending')).text(),/1 matching record · 0 cancelled units/);
  const pendingItem=await (await get(reloaded.auth,detail)).text();
  assert.match(pendingItem,/Requested 1 × Terracotta Grow Pot/);
  assert.match(pendingItem,/Ordered 2 · Cancelled 0 · Remaining for fulfilment 2/);
@@ -205,6 +206,26 @@ test('account checkout isolates stock holds, follows policy and saves one accoun
  assert.equal(balance(),originalBalance+2);
  assert.match(await (await get(reloaded.auth,detail)).text(),/Cancellation approved/);
  const staff=cookie(await form('/admin/login',{code:issueTicket(db,'history-staff','staff')}),'__Host-hari');
+ const cancelReport='/admin/reports/cancellations';
+ const reportStart=async(user,path)=>await (await get(user,path)).text();
+ assert.match(await reportStart(owner,'/admin/orders'),/Cancellation report/);
+ assert.doesNotMatch(await reportStart(staff,'/admin/orders'),/Cancellation report/);
+ for(const path of [cancelReport,cancelReport+'/download']){
+  assert.equal((await get(staff,path)).status,403);
+  assert.equal((await get(first.auth,path)).status,401);
+  assert.equal((await get('',path)).status,401);
+ }
+ const beforeReport=balance();
+ assert.match(await reportStart(owner,cancelReport),/2 matching records · 2 cancelled units/);
+ const wholeOnly=await reportStart(owner,cancelReport+'?kind=whole&status=cancelled');
+ assert.match(wholeOnly,/1 matching record · 1 cancelled unit/);
+ const exportResponse=await get(owner,cancelReport+'/download?kind=item&status=approved');
+ assert.equal(exportResponse.headers.get('cache-control'),'no-store');
+ assert.equal(exportResponse.headers.get('x-robots-tag'),'noindex, nofollow');
+ const exportText=await exportResponse.text();
+ assert.match(exportText,/"Item request","Approved","pot","1","1"/);
+ assert.doesNotMatch(exportText,/Whole-order cancellation|checkout-owner|sample-gardener|Internal packing|@/);
+ assert.equal(balance(),beforeReport);
  const buyerHistory=await (await get(reloaded.auth,detail)).text();
  for(const page of [buyerHistory,await (await get(owner,adminPath)).text(),await (await get(staff,adminPath)).text()]){
   assert.match(page,/Requested 1 × Terracotta Grow Pot.*?<time datetime=/s);

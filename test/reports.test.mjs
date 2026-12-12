@@ -89,4 +89,25 @@ test('owner order report filters by IST dates and current stage; CSV omits priva
  db.exec("WITH RECURSIVE ids(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM ids WHERE x<5000) INSERT INTO orders SELECT printf('%08x-0000-0000-0000-000000000000',x), 'bulk-'||x,'[]','INR',100,'2026-12-11 12:00:00' FROM ids");
  assert.match(await (await get(report+range,owner)).text(),/Narrow the date range, status or payment choice to export/);
  assert.equal((await get(report+'/download'+range,owner)).status,422);
+ const cancellations='/admin/reports/cancellations';
+ db.exec(`INSERT INTO demo_order_cancellations(order_id,version,actor,reason,at)
+  SELECT id,2,'finance-owner','Private reason',created_at FROM orders WHERE request_key LIKE 'bulk-%' OR id LIKE 'aaaaaaaa-%' OR id LIKE 'cccccccc-%'`);
+ db.prepare("INSERT INTO order_items VALUES(?,'basil','Private test name',3,100)").run(first);
+ db.prepare(`INSERT INTO demo_item_requests(order_id,sku,units,status,requested_at,decided_at)
+  VALUES(?,'basil',1,'approved','2026-12-10 18:29:59','2026-12-10 18:30:00')`).run(first);
+ const priorDay='?from=2026-12-10&to=2026-12-10';
+ assert.match(await (await get(cancellations+priorDay+'&kind=item',owner)).text(),/1 matching record · 1 cancelled unit/);
+ assert.match(await (await get(cancellations+range+'&kind=whole',owner)).text(),/5001 matching records · 2 cancelled units/);
+ assert.equal((await get(cancellations+'/download'+range,owner)).status,422);
+ assert.match(await (await get(cancellations+range,owner)).text(),/5001 matching records/);
+ const outside=await (await get(cancellations+'/download?from=2026-12-10&to=2026-12-10',owner)).text();
+ assert.match(outside,/DEMO-CCCCCCCC","2026-12-10 23:59:59"/);
+ assert.doesNotMatch(outside,/Private reason|Private test name/);
+ assert.match(outside,/"Item request","Approved","basil","1","1"/);
+ for(const q of ['?status=toString','?kind=other','?from=2026-02-30']){
+  assert.equal((await get(cancellations+q,owner)).status,422);
+  assert.equal((await get(cancellations+'/download'+q,owner)).status,422);
+ }
+ assert.match(await (await get(cancellations+range+'&kind=item&status=pending',owner)).text(),/No records match/);
+
 });
