@@ -263,3 +263,6 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
 .cancellation-grid > section, .order-cancellation { padding:1rem; border:1px solid #cedacc; border-radius:.75rem; overflow-wrap:anywhere; }
 .cancellation-grid h2 { margin-top:0; }
 @media(max-width:680px) { .cancellation-grid { grid-template-columns:minmax(0,1fr); } }
+
+.preview-cart .summary-lines li > div { min-width:0; overflow-wrap:anywhere; }
+.preview-cart .summary-lines button { white-space:normal; }
