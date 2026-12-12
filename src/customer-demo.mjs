@@ -144,7 +144,7 @@ export async function customerDemo(db,req,res,path,headers,{enabled,port,now}){
  try{
   if(req.method==='GET'&&path==='/account'){
    const shopper=shopperSession(db,req,now());
-   if(shopper)return reply(200,`<p>Signed in as ${h(shopper.label)}.</p><p><a href="/tree-plan">Open account planting plan</a> · <a href="/saved">Open account Saved items</a> · <a href="/#cart">Open account cart</a></p><p>This test profile is separate from guest orders and staff access.</p><form method="post" action="/account/signout"><button>Sign out</button></form>`);
+   if(shopper)return reply(200,`<p>Signed in as ${h(shopper.label)}.</p><p><a href="/tree-plan">Open account planting plan</a> · <a href="/saved">Open account Saved items</a> · <a href="/#cart">Open account cart</a> · <a href="/account/orders">My Orders</a></p><p>This test profile is separate from guest orders and staff access.</p><form method="post" action="/account/signout"><button>Sign out</button></form>`);
    return reply(200,signInPanel(current(db,token,now()),port));
   }
   if(req.method!=='POST')return reply(404,'<p>Page unavailable.</p>');

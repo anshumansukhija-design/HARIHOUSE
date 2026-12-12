@@ -10,6 +10,7 @@ import {migratePolicies,policyPage} from './policies.mjs';
 import {migrateReorderLevels} from './inventory.mjs';
 import {helpPage,migrateHelp} from './help.mjs';
 import {publishedLight,publishedSpaces} from '../public/catalogue-browse.mjs';
+import {accountOrders} from './account-orders.mjs';
 import {guestOrderSummary} from './order-summary.mjs';
 import {assertCheckoutOtp,checkoutOtpForHold,checkoutOtpPolicy,migrateCheckoutOtp,sendCheckoutOtp,verifyCheckoutOtp} from './checkout-otp.mjs';
 import {customerDemo,customerDemoAllowed,migrateCustomerDemo} from './customer-demo.mjs';
@@ -240,6 +241,7 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
     const feature=path.endsWith('/cart')?accountCart:path.endsWith('/saved-items')?accountSaved:accountPlan;
     return json(res,200,feature(db,req,now,customerOtpEnabled,req.method==='POST'?await body(req):null));
    }
+   if(path==='/account/orders'||path.startsWith('/account/orders/'))return accountOrders(db,req,res,path,headers,now,customerOtpEnabled);
    if(path==='/account'||path.startsWith('/account/'))return await customerDemo(db,req,res,path,headers,{enabled:customerOtpEnabled,port:smtpCapturePort,now});
    if(path==='/admin'||path.startsWith('/admin/'))return await admin(db,req,res,path,headers,{origin:canonicalOrigin,now,smtpCapturePort,integrationRefs,customerOtpEnabled});
    if(req.method==='GET'&&path.startsWith('/media/products/')){
