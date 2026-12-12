@@ -1,3 +1,5 @@
+import {accountSupport,openAccountSupportCase} from './support.mjs';
+import {orderSupportPage} from './account-support.mjs';
 import {effectiveCancellationConditions,displayOrderCancellationRules} from './product-cancellation.mjs';
 import {currentCancellationConditions,requestCancellationConditions,cancellationWindowOpen,deadlineForCancellation} from './cancellation-conditions.mjs';
 import {fail} from './catalogue.mjs';
@@ -11,6 +13,7 @@ const ordersPath='/account/orders';
 const idPattern='[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const idOnly=new RegExp('^'+idPattern+'$');
 const detailPath=new RegExp('^'+ordersPath+'/('+idPattern+')(/print)?$');
+const supportPath=new RegExp('^'+ordersPath+'/('+idPattern+')/support$');
 const cancelPath=new RegExp('^'+ordersPath+'/('+idPattern+')/request-cancellation$');
 const limit=20;
 const date=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'});
@@ -60,13 +63,13 @@ function cancellationPanel(db,order,id,csrf,status,now){
  ${content}</section>`;
 }
 
-async function cancellationForm(req){
+async function orderForm(req,limit=2048){
  if((req.headers['content-type']??'').split(';',1)[0]!=='application/x-www-form-urlencoded')
-  throw fail(415,'Use the cancellation form on your order page.');
+  throw fail(415,'Use the form on your order page.');
  let size=0;const chunks=[];
  for await(const chunk of req){
   size+=chunk.length;
-  if(size>2048)throw fail(413,'The cancellation form is too large.');
+  if(size>limit)throw fail(413,'The form is too large.');
   chunks.push(chunk);
  }
  return new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
@@ -79,16 +82,35 @@ export async function accountOrders(db,req,res,path,headers,now,enabled){
  <title>${title} | Hari House</title><link rel="stylesheet" href="/shop.css">${printable?'<script type="module" src="/print-order.js"></script>':''}</head>
  <body class="order-summary"><main class="wrap admin">${body}</main></body></html>`);
  const cancel=cancelPath.exec(path);
+ const support=supportPath.exec(path);
  const method=cancel?'POST':'GET';
- if(req.method!==method){
-  res.setHeader('Allow',method);
+ if(req.method!==method&&!(support&&req.method==='POST')){
+  res.setHeader('Allow',support?'GET, POST':method);
   return reply(405,'My Orders','<h1>My Orders</h1><p>Open My Orders to view your orders.</p>');
  }
  try{
   const shopper=requireShopper(db,req,now,enabled);
+  if(support){
+   const [,id]=support,view=(status=200,problem='',draft)=>reply(status,'Order support',
+    orderSupportPage(id,shopper.csrf,accountSupport(db,shopper.id,id),{problem,draft}));
+   if(req.method==='GET')return view();
+   const form=await orderForm(req,8192),tokens=form.getAll('csrf'),fresh=requireShopper(db,req,now,enabled);
+   requireShopperWrite(req,fresh,tokens.length===1?tokens[0]:null);
+   const quantity=form.get('quantity')??'';
+   const draft={sku:form.get('sku'),reason:form.get('reason'),quantity:/^[1-9][0-9]?$/.test(quantity)?Number(quantity):null,
+    message:form.get('message'),requestKey:form.get('requestKey')};
+   try{
+    const {data}=openAccountSupportCase(db,fresh.id,id,draft);
+    return res.writeHead(303,{...headers,'Cache-Control':'private, no-store','X-Robots-Tag':'noindex, nofollow',
+     Location:ordersPath+'/'+id+'/support#case-'+data.id}).end();
+   }catch(error){
+    if([409,422,429].includes(error.status))return view(error.status,error.message,draft);
+    throw error;
+   }
+  }
   if(cancel){
    const [,id]=cancel;
-   const form=await cancellationForm(req),tokens=form.getAll('csrf');
+   const form=await orderForm(req),tokens=form.getAll('csrf');
    requireShopperWrite(req,shopper,tokens.length===1?tokens[0]:null);
    requestAccountCancellation(db,shopper.id,id,form.get('conditions_revision'),now());
    return res.writeHead(303,{...headers,'Cache-Control':'private, no-store','X-Robots-Tag':'noindex, nofollow',Location:ordersPath+'/'+id}).end();
@@ -112,12 +134,14 @@ export async function accountOrders(db,req,res,path,headers,now,enabled){
   const [,id,print]=match;
   const order=accountOrderSummary(db,id,shopper.id);
   const controls=print?`<a href="${ordersPath}/${id}">Back to order</a><button id="summary-print" type="button" class="pill" hidden>Print or save as PDF</button>`:
-   `<a href="${ordersPath}">Back to My Orders</a><a href="${ordersPath}/${id}/print">Open printable summary</a>`;
+   `<a href="${ordersPath}">Back to My Orders</a><a href="${ordersPath}/${id}/print">Open printable summary</a><a href="${ordersPath}/${id}/support">Get help with this order</a>`;
   return reply(200,'Demo order summary',`<nav class="order-summary-controls" aria-label="Order controls">${controls}</nav>
   <article>${summaryMarkup(order)}<p><strong>Order status:</strong> ${h(labels[order.state])}</p></article>${print?'':cancellationPanel(db,order,id,shopper.csrf,requestStatus(db,id),now())}`,Boolean(print));
  }catch(error){
   if(error.status===401)return reply(401,'Sign in to My Orders','<h1>Sign in to view your orders</h1><p>Orders are linked to your account, not this device.</p><a href="/account">Go to account sign-in</a>');
   if(error.status===404)return reply(404,'Order not found',notFound);
+  if(support&&[403,413,415].includes(error.status))return reply(error.status,'Order support',`<h1>Order support</h1>
+   <p role="alert">${h(error.message)}</p><a href="${ordersPath}/${support[1]}/support">Back to order support</a>`);
   if(cancel&&[403,409,413,415].includes(error.status))return reply(error.status,'Cancellation request',`<h1>Cancellation request</h1>
    <p role="alert">${h(error.message)}</p><a href="${ordersPath}/${cancel[1]}">Back to order and conditions</a>`);
   throw error;
