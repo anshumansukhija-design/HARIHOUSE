@@ -9,6 +9,8 @@ import {createApp,openDatabase} from '../src/server.mjs';
 import {issueTicket} from '../src/access.mjs';
 import {checkOperationsBackup,maxOperationsBytes} from '../public/operations-backup-format.mjs';
 
+import {recoveredRecords,recoveredPage} from '../public/recovered-records.mjs';
+
 test('operations backup is fresh-owner-only, consistent, bounded and excludes access secrets',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'operations-')),dbPath=join(dir,'store.sqlite'),db=openDatabase(dbPath);
  const now=Date.parse('2026-12-12T12:00:00.000Z'),app=createApp({dbPath,now:()=>now});
@@ -55,6 +57,22 @@ test('operations backup is fresh-owner-only, consistent, bounded and excludes ac
  for(const secret of [key,token,supportKey,owner.csrf,staff.csrf,owner.cookie.split('=')[1]])assert.ok(!raw.includes(secret));
  for(const field of ['request_key','token_hash','owner_passphrases','demo_holds','order_tracking_links','integration_settings','checkout_otp_challenges','demo_customer_sessions','verifier','product_photos','secret'])assert.ok(!raw.includes('"'+field+'"'));
  const snapshot=JSON.parse(raw),op=snapshot.operations;
+ const preview=recoveredRecords(snapshot);
+ assert.equal(preview.orders.length,1);
+ const orderFields=Object.fromEntries(preview.orders[0].fields);
+ assert.equal(orderFields.Fulfilment,'Packing');
+ assert.equal(orderFields['Original demo total'],'₹547.00');
+ assert.equal(orderFields['Ordered items'],'2 × Terracotta Grow Pot');
+ assert.equal(Object.fromEntries(preview.balances.find(r=>r.title==='Terracotta Grow Pot').fields)['Saved on-hand units'],4);
+ assert.equal(Object.fromEntries(preview.movements[0].fields)['Recorded balance at movement'],6);
+ assert.equal(Object.fromEntries(preview.support[0].fields).Status,'Open');
+ assert.doesNotMatch(JSON.stringify(preview),/Check demo packaging|Demo shelf count|Synthetic delivery question|backup-owner/);
+ assert.equal(recoveredPage(preview.orders,order.id.toUpperCase(),1).count,1);
+ assert.equal(recoveredPage(preview.orders,'pot packing',1).count,1);
+ assert.equal(recoveredPage(preview.orders,'unknown',1).count,0);
+ const many=Array.from({length:17},()=>preview.orders[0]);
+ assert.equal(recoveredPage(many,'',2).rows.length,8);
+ assert.equal(recoveredPage(many,'',99).page,3);
  const checked=checkOperationsBackup(raw);
  assert.equal(checked.generatedAt,snapshot.generatedAt);
  assert.equal(checked.orders,1);
@@ -78,6 +96,7 @@ test('operations backup is fresh-owner-only, consistent, bounded and excludes ac
  assert.match(panel,/Check a saved operations backup/);
  assert.match(panel,/operations-backup-check\.js/);
  assert.match(panel,/Run operations recovery rehearsal/);
+ assert.match(panel,/id="recovered-records-panel" hidden/);
  const rehearsePath=path+'/rehearse';
  const run=(body,user=owner,overrides={},route=rehearsePath)=>fetch(base+route,{method:'POST',
   headers:{origin:base,cookie:user?.cookie??'','x-hari-csrf':user?.csrf??'','Content-Type':'application/json',...overrides},body});

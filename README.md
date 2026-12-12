@@ -386,7 +386,13 @@ the saved business records in disposable SQLite memory, verifies integrity
 and equality, and returns counts. No previous credentials, retry keys,
 tracking links or photos are recovered. The current store is never changed.
 
-After a passing rehearsal, **Download recovered demo copy** rebuilds and
+After a passing rehearsal, **Inspect verified backup records** shows
+searchable orders, saved stock balances and movements, and support and
+return statuses directly in Admin. It reads the checked JSON in memory;
+it never opens a SQLite upload, displays free-form notes, or changes the
+store. Choosing a different file clears the view.
+
+**Download recovered demo copy** rebuilds and
 verifies the checked file again and saves a separate, inspection-only
 SQLite file (up to 32 MiB). Keep it offline: it can contain internal notes.
 It cannot be chosen as the active store, and it does not bring back photos,
