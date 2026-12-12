@@ -31,6 +31,6 @@ export function storeOperations(user){
   ]:[])
  ];
  return `<p>${owner?'Owner workspace':'Staff workspace'} · Local demo store</p>
- ${owner?'<p><a href="/admin/launch">Check launch readiness</a> for current local checks and production blockers. <a href="/admin/owner-access">Manage local owner passphrase</a> for routine sign-in. Initial tickets and recovery still require terminal access.</p>':''}
+ ${owner?'<p><a href="/admin/launch">Check launch readiness</a> for current local checks and production blockers. <a href="/admin/owner-access">Manage local owner passphrase</a> for routine sign-in. Set up an offline recovery code there. Initial tickets and recovery without a saved code still require terminal access.</p>':''}
  <div class="operations-grid">${groups.map(([title,description,links])=>`<section><h2>${title}</h2><p>${description}</p><ul>${links.map(([href,label])=>`<li><a href="${href}">${label}</a></li>`).join('')}</ul></section>`).join('')}</div>`;
 }

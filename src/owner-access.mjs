@@ -5,6 +5,9 @@ import {audit,digest,fail,token,transaction} from './catalogue.mjs';
 const derive=promisify(scrypt);
 const dummySalt=randomBytes(16);
 const dummyHash=Buffer.alloc(32);
+const operatorName=/^[a-z][a-z0-9-]{0,31}$/;
+const recoveryFormat=/^[a-f0-9]{64}$/;
+const recoveryDigest=code=>Buffer.from(digest('hari-house-owner-recovery-v1:'+code),'hex');
 const windowMs=15*60*1000;
 let busy=false;
 
@@ -15,6 +18,13 @@ export function migrateOwnerAccess(db){
   ) STRICT;
   CREATE TABLE IF NOT EXISTS owner_enrollment (
     session_hash TEXT PRIMARY KEY REFERENCES sessions(hash) ON DELETE CASCADE, until_ms INTEGER NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS owner_recovery (
+    actor TEXT PRIMARY KEY REFERENCES operators(name),
+    verifier BLOB NOT NULL CHECK(length(verifier)=32)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS owner_recovery_budget (
+    id INTEGER PRIMARY KEY CHECK(id=1), started INTEGER NOT NULL, attempts INTEGER NOT NULL
   ) STRICT;
   CREATE TABLE IF NOT EXISTS owner_login_budget (
     id INTEGER PRIMARY KEY CHECK(id=1), started INTEGER NOT NULL, attempts INTEGER NOT NULL
@@ -49,27 +59,70 @@ async function verifier(passphrase,salt){
  finally{busy=false;}
 }
 
-export async function enroll(db,user,hash,form){
- const requireFresh=()=>{if(!enrollmentOpen(db,user,hash))throw fail(403,'Sign in with a fresh owner ticket to set a passphrase.');};
- requireFresh();
+function newPassphrase(form){
  const value=form.get('passphrase')??'';
  if([...value].length<15||Buffer.byteLength(value)>256||value!==form.get('confirm'))
   throw fail(422,'Use matching passphrases of at least 15 characters and at most 256 UTF-8 bytes.');
- const salt=randomBytes(16),result=await verifier(value,salt);
- transaction(db,()=>{
+ return value;
+}
+
+function replaceCredentials(db,actor,salt,result,code,action){
+ db.prepare('INSERT INTO owner_passphrases VALUES(?,?,?) ON CONFLICT(actor) DO UPDATE SET salt=excluded.salt,verifier=excluded.verifier').run(actor,salt,result);
+ db.prepare('DELETE FROM owner_recovery WHERE actor=?').run(actor);
+ if(code)db.prepare('INSERT INTO owner_recovery VALUES(?,?)').run(actor,recoveryDigest(code));
+ db.prepare('DELETE FROM sessions WHERE actor=?').run(actor);
+ db.prepare('DELETE FROM tickets WHERE actor=?').run(actor);
+ db.exec('DELETE FROM owner_login_budget; DELETE FROM owner_recovery_budget');
+ audit(db,actor,action,actor,0);
+}
+
+export async function enroll(db,user,hash,form){
+ const requireFresh=()=>{if(!enrollmentOpen(db,user,hash))throw fail(403,'Sign in with a fresh owner ticket to set a passphrase.');};
+ requireFresh();
+ const value=newPassphrase(form),salt=randomBytes(16),result=await verifier(value,salt);
+ const code=form.get('recovery')==='1'?token():null;
+ return transaction(db,()=>{
   requireFresh();
-  db.prepare('INSERT INTO owner_passphrases VALUES(?,?,?) ON CONFLICT(actor) DO UPDATE SET salt=excluded.salt,verifier=excluded.verifier').run(user.name,salt,result);
-  db.prepare('DELETE FROM sessions WHERE actor=?').run(user.name);
-  db.prepare('DELETE FROM tickets WHERE actor=?').run(user.name);
-  db.exec('DELETE FROM owner_login_budget');
-  audit(db,user.name,'set-local-passphrase',user.name,0);
+  replaceCredentials(db,user.name,salt,result,code,'set-local-passphrase');
+  return code;
+ });
+}
+
+export async function recoverOwner(db,form){
+ const denied=()=>fail(401,'Invalid operator name or recovery code.');
+ const name=form.get('name')??'',code=form.get('code')??'';
+ if(!operatorName.test(name)||!recoveryFormat.test(code))throw denied();
+ const value=newPassphrase(form);
+ if(busy)throw fail(429,'Please try again later.');
+ const now=Date.now();
+ transaction(db,()=>{
+  const budget=db.prepare('SELECT * FROM owner_recovery_budget WHERE id=1').get();
+  if(!budget||budget.started+windowMs<=now){
+   db.prepare('INSERT OR REPLACE INTO owner_recovery_budget VALUES(1,?,1)').run(now);
+   return;
+  }
+  if(budget.attempts>=8)throw fail(429,'Please try again later.');
+  db.exec('UPDATE owner_recovery_budget SET attempts=attempts+1 WHERE id=1');
+ });
+ const read=db.prepare("SELECT r.verifier FROM owner_recovery r JOIN operators o ON r.actor=o.name JOIN owner_passphrases p ON p.actor=o.name WHERE o.name=? AND o.role='owner'");
+ const presented=recoveryDigest(code);
+ const verifyCode=()=>{
+  const found=read.get(name);
+  if(!timingSafeEqual(presented,found?.verifier??dummyHash)||!found)throw denied();
+ };
+ verifyCode();
+ const salt=randomBytes(16),result=await verifier(value,salt),next=token();
+ return transaction(db,()=>{
+  verifyCode();
+  replaceCredentials(db,name,salt,result,next,'recover-local-owner');
+  return next;
  });
 }
 
 export async function passphraseLogin(db,form){
  const denied=()=>fail(401,'Invalid operator name or passphrase.');
  const name=form.get('name')??'',value=form.get('passphrase')??'';
- if(!/^[a-z][a-z0-9-]{0,31}$/.test(name)||!value||Buffer.byteLength(value)>256)throw denied();
+ if(!operatorName.test(name)||!value||Buffer.byteLength(value)>256)throw denied();
  if(busy)throw fail(429,'Please try again later.');
  const now=Date.now();
  // Reserve an attempt before asynchronous work. One shared row bounds unknown-name traffic.

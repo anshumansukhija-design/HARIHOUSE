@@ -235,3 +235,5 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
 .operations-grid h2 { margin-top: 0; }
 .operations-grid ul { padding-left: 1.25rem; margin-bottom: 0; }
 .operations-grid a { display: inline-block; padding-block: .45rem; }
+
+.recovery-code{overflow-wrap:anywhere;user-select:all}
