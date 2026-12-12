@@ -37,6 +37,13 @@ test('owner cancellation is terminal, restores consumed units once, and stays co
  assert.equal(saved.status,201);
  const order=await saved.json(),token=order.trackingPath.split('#')[1],path='/admin/orders/'+order.id;
  const request=(token,extra={})=>json('/api/demo-cancellation-request',{token,...extra});
+ const queue=async(query='',user=staff)=>(await get('/admin/orders?pending=1'+query,user)).text();
+ const emptyQueue=async()=>{
+  const html=await queue();
+  assert.match(html,/Pending cancellation requests \(0 overall\)/);
+  assert.match(html,/No pending cancellation requests match these filters/);
+  assert.doesNotMatch(html,/class="cancel-badge"/);
+ };
  const requestState=async token=>(await (await json('/api/demo-tracking',{token})).json()).cancellationRequest;
  assert.equal(await requestState(token),null);
  assert.equal((await request(order.id)).status,404);
@@ -54,6 +61,17 @@ test('owner cancellation is terminal, restores consumed units once, and stays co
  assert.equal((await post(path+'/approve-request',{version:1,csrf:'wrong'},owner)).status,403);
  assert.equal((await post(path+'/approve-request',{version:0},owner)).status,409);
  assert.match(await (await get(path,owner)).text(),/Pending owner review/);
+ const composed=await queue('&state=placed&payment=none&q='+order.id);
+ assert.ok(composed.includes('href="'+path+'"'));
+ assert.match(composed,/class="cancel-badge">Cancellation pending/);
+ assert.doesNotMatch(composed,/approve-request|decline-request/);
+ assert.ok(!composed.includes(token));
+ for(const filter of ['&state=packing','&payment=cod-demo','&q='+randomUUID()]){
+  const narrowed=await queue(filter);
+  assert.match(narrowed,/Pending cancellation requests \(1 overall\)/);
+  assert.match(narrowed,/No pending cancellation requests match these filters/);
+  assert.doesNotMatch(narrowed,/class="cancel-badge"/);
+ }
  const cancel=(opts={},user=owner,origin=base)=>post(path+'/cancel',{version:1,reason:'Buyer asked <privately>',...opts},user,origin);
  assert.equal(physicalStock(db,'basil').balance,4);
  assert.equal(physicalStock(db,'pot').balance,5);
@@ -85,6 +103,7 @@ test('owner cancellation is terminal, restores consumed units once, and stays co
  assert.equal(db.prepare('SELECT count(*) AS n FROM demo_stock_consumptions WHERE order_id=?').get(order.id).n,2);
  assert.deepEqual(catalogueSnapshot(db,Date.now()).onHand.filter(r=>['pot','basil'].includes(r.sku))
    .map(r=>[r.sku,r.units]),[['basil',6],['pot',10]]);
+ await emptyQueue();
  const details=await (await get(path,owner)).text();
  assert.match(details,/Cancelled/);
  assert.match(details,/Approved buyer cancellation request/);
@@ -115,6 +134,7 @@ test('owner cancellation is terminal, restores consumed units once, and stays co
  const [pack,lateApprove]=await Promise.all([post(nextPath,{version:1,state:'packing'},staff),post(nextPath+'/approve-request',{version:1},owner)]);
  assert.deepEqual([pack.status,lateApprove.status].sort(),[303,409]);
  if(pack.status===303){
+ await emptyQueue();
  assert.equal(await requestState(nextToken),'packing');
  assert.equal((await post(nextPath+'/cancel',{version:2,reason:'Too late'},owner)).status,409);
  assert.equal(physicalStock(db,'basil').balance,3);
@@ -145,5 +165,27 @@ test('owner cancellation is terminal, restores consumed units once, and stays co
  assert.deepEqual(await (await request(otherToken)).json(),{status:'declined'});
  assert.equal((await (await json('/api/demo-tracking',{token:otherToken})).json()).state,'placed');
  assert.equal(physicalStock(db,'pot').balance,balance);
+ await emptyQueue();
+ // Exercise pagination through real buyer requests, including an order closed by packing.
+ const pendingOrders=[];
+ for(let i=0;i<21;i++){
+  const created=await (await json('/api/demo-orders',{items:[{id:'trowel',quantity:1}]})).json();
+  assert.equal((await request(created.trackingPath.split('#')[1])).status,200);
+  pendingOrders.push(created.id);
+ }
+ const first=await queue('&state=placed&payment=none');
+ assert.equal(first.match(/class="cancel-badge"/g).length,20);
+ const nextLink=first.match(/href="([^"]+)">Next page/)[1].replaceAll('&amp;','&');
+ const second=await (await get(nextLink,owner)).text();
+ assert.equal(second.match(/class="cancel-badge"/g).length,1);
+ assert.match(second,/Pending cancellation requests \(21 overall\)/);
+ assert.match(nextLink,/pending=1/);
+ assert.match(nextLink,/state=placed/);
+ assert.match(nextLink,/payment=none/);
+ assert.match(second,/href="\/admin\/orders">View all orders/);
+ assert.equal((await post('/admin/orders/'+pendingOrders[0],{version:1,state:'packing'},staff)).status,303);
+ const closed=await queue('&q='+pendingOrders[0]);
+ assert.match(closed,/Pending cancellation requests \(20 overall\)/);
+ assert.match(closed,/No pending cancellation requests match/);
  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
 });
