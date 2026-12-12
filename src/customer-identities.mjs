@@ -33,11 +33,16 @@ export function migrateCustomerIdentities(db){
  `);
 }
 
-function requireFreshLink(db,session,now){
+export function requireFreshLink(db,session,now){
  if(!session?.accountId||!Number.isSafeInteger(session.authenticatedAt)||session.authenticatedAt>now||now-session.authenticatedAt>=proofLife||
   !db.prepare('SELECT 1 FROM customer_identity_accounts WHERE id=?').get(session.accountId))
   throw fail(403,'Sign in again to link a sign-in method.');
  return session.accountId;
+}
+
+export function linkedCustomerMethods(db,accountId){
+ return db.prepare('SELECT provider FROM customer_provider_identities WHERE account_id=? ORDER BY provider')
+  .all(accountId).map(row=>row.provider);
 }
 
 // Internal only. The future adapter supplies a server-owned browser binding, and

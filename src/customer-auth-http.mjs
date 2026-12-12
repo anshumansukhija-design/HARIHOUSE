@@ -1,3 +1,4 @@
+import {linkedCustomerMethods} from './customer-identities.mjs';
 import {phonePreviewFlow} from './phone-preview-auth.mjs';
 import {readPreviewCheckout,reviewPreviewCheckout,confirmPreviewCheckout,readPreviewReceipt} from './preview-checkout.mjs';
 import {previewCheckoutPath,previewReceiptPath,previewCheckoutPage,previewReceiptPage} from './customer-preview-checkout.mjs';
@@ -40,9 +41,21 @@ const messages=new Map([
  ['failed','Google sign-in did not finish. Try again from this page.'],
  ['cancelled','Google sign-in was cancelled.'],
  ['phone-not-registered','No customer account is linked to that test phone identity. Register first.'],
+ ['linked','Sign-in method linked. Both methods now open the same customer account.'],
+ ['identity-unavailable','This sign-in method could not be linked. Existing accounts and carts were not changed.'],
  ['not-registered','No customer account is linked to that Google login. You can register here.'],
 ]);
-function screen(session,binding,result,phoneEnabled){
+function signInMethods(methods,binding,phoneEnabled,fresh){
+ const csrf=`<input type="hidden" name="csrf" value="${csrfFor(binding)}">`;
+ return `<section><h2>Sign-in methods</h2><ul>${methods.map(method=>`<li>${method==='google'?'Google':'Phone test code'} · Linked</li>`).join('')}</ul>
+ <p>Link another method to open this same cart and receipts. This does not merge separately registered accounts.</p>
+ ${!fresh&&(!methods.includes('google')||phoneEnabled&&!methods.includes('phone'))?'<p>Sign out and sign back in before linking another method.</p>':''}
+ ${fresh&&!methods.includes('google')?`<form action="/auth/google/start" method="post">${csrf}<button name="purpose" value="link">Link Google to this account</button></form>`:''}
+ ${fresh&&phoneEnabled&&!methods.includes('phone')?`<form action="${phoneStart}" method="post">${csrf}
+ <label>Sample phone number<input name="phone" inputmode="tel" required maxlength="13" placeholder="+910000000001" autocomplete="off"></label>
+ <p>Use a synthetic test number only.</p><button name="purpose" value="link">Link a phone code to this account</button></form>`:''}</section>`;
+}
+function screen(session,binding,result,phoneEnabled,methods,fresh){
  const message=messages.get(result);
  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
  <title>Customer sign-in preview | Hari House</title><link rel="stylesheet" href="/shop.css"></head><body>
@@ -50,7 +63,7 @@ function screen(session,binding,result,phoneEnabled){
  <p>This isolated sign-in setup does not connect to live orders, reservations or payments.</p>
  ${message?`<p role="status">${h(message)}</p>`:''}
  ${session?`<p><strong>Signed in to your customer account.</strong></p><p><a href="${previewCartPath}">Open preview cart</a> · <a href="${previewCheckoutPath}">Test checkout and receipts</a></p>
- <form action="/auth/customer/signout" method="post"><input type="hidden" name="csrf" value="${h(session.csrf)}"><button>Sign out</button></form>`:
+ <form action="/auth/customer/signout" method="post"><input type="hidden" name="csrf" value="${h(session.csrf)}"><button>Sign out</button></form>${signInMethods(methods,binding,phoneEnabled,fresh)}`:
  `<form action="/auth/google/start" method="post"><input type="hidden" name="csrf" value="${csrfFor(binding)}">
  <button name="purpose" value="sign-in">Sign in with Google</button>
  <button name="purpose" value="register">Create a customer account with Google</button></form>
@@ -94,12 +107,14 @@ export function customerAuthHandler(db,options,now=Date.now){
   if(req.method==='POST'&&req.headers.origin!==origin){reply(403,'Open the sign-in page first.');return true;}
   const query=new URL(req.url,origin).searchParams;
   const cookieHeader=req.headers.cookie,previous=getOpaqueCookie(cookieHeader);
+  const currentSession=()=>readLiveCustomerSession(db,cookieHeader,now());
   try{
    if(path===account){
-    const binding=previous??randomBytes(32).toString('hex');
+    const binding=previous??randomBytes(32).toString('hex'),session=currentSession();
     res.writeHead(200,{...headers,'Referrer-Policy':'same-origin','Content-Type':'text/html; charset=utf-8',
      'Set-Cookie':bindingCookie(binding,3600)})
-     .end(screen(readLiveCustomerSession(db,cookieHeader,now()),binding,single(query,'result'),Boolean(phone)));
+     .end(screen(session,binding,single(query,'result'),Boolean(phone),
+       session?linkedCustomerMethods(db,session.accountId):[],session&&now()-session.authenticatedAt<300_000));
    }else if(path===previewCartPath){
     const cartSession=()=>readLiveCustomerSession(db,cookieHeader,now());
     let shopper=cartSession();
@@ -154,12 +169,12 @@ export function customerAuthHandler(db,options,now=Date.now){
    }else if(path===phoneStart){
     const params=await form(req);
     if(!previous||!sameToken(single(params,'csrf'),csrfFor(previous)))throw fail(403,'Open the sign-in page first.');
-    const started=await phone.start({binding:previous,purpose:single(params,'purpose'),phone:single(params,'phone')});
+    const started=await phone.start({binding:previous,purpose:single(params,'purpose'),phone:single(params,'phone'),readSession:currentSession});
     redirect(phoneCode,[bindingCookie(previous,3600),attemptCookie(started.state,300)]);
    }else if(path===phoneCode){
     const state=getOpaqueCookie(cookieHeader,attemptName),binding=previous;
     if(!state||!binding){html(401,cartShell('<h1>Request a new test phone code</h1><a href="/auth/customer">Back to customer sign-in</a>'));return true;}
-    const model={binding,state};
+    const model={binding,state,readSession:currentSession};
     const render=(status=200,message='')=>html(status,phoneCodePage(binding,phone.status(model),message));
     if(req.method==='GET')render();
     else{
@@ -173,7 +188,7 @@ export function customerAuthHandler(db,options,now=Date.now){
        const accepted=acceptVerifiedCustomerSession(db,outcome,cookieHeader,now());
        const cleared=attemptCookie('',0);
        if(accepted.setCookie)redirect(account,[accepted.setCookie,cleared]);
-       else redirect(account+'?result=phone-not-registered',[cleared]);
+       else redirect(account+'?result='+(accepted.status==='not-registered'?'phone-not-registered':accepted.status),[cleared]);
       }else throw fail(422,'Choose verify or resend.');
      }catch(error){
       if([401,409,422,429,503].includes(error.status))render(error.status,error.message);
@@ -183,7 +198,7 @@ export function customerAuthHandler(db,options,now=Date.now){
    }else if(path==='/auth/google/start'){
     const params=await form(req),purpose=single(params,'purpose');
     if(!previous||!sameToken(single(params,'csrf'),csrfFor(previous)))throw fail(403,'Open the sign-in page first.');
-    if(!['register','sign-in'].includes(purpose))throw fail(422,'Choose sign-in or registration.');
+    if(!['register','sign-in','link'].includes(purpose))throw fail(422,'Choose sign-in or registration.');
     redirect(flow.start({binding:previous,purpose,cookieHeader}).authorizationUrl,[bindingCookie(previous,3600)]);
    }else if(path==='/auth/google/callback'){
     if((req.url??'').length>4096||!previous){redirect(account+'?result=failed');return true;}
@@ -191,7 +206,7 @@ export function customerAuthHandler(db,options,now=Date.now){
     const state=single(query,'state'),code=single(query,'code');
     const result=await flow.finish({binding:previous,state,code,cookieHeader});
     if(result.setCookie)redirect(account,[result.setCookie]);
-    else redirect(account+'?result=not-registered');
+    else redirect(account+'?result='+result.status);
    }else{
     const params=await form(req);
     const cleared=signOutLiveCustomer(db,{cookieHeader,csrf:single(params,'csrf'),requestOrigin:req.headers.origin,storeOrigin:origin,binding:previous},now());
