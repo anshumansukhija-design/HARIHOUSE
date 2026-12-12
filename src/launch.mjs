@@ -8,18 +8,26 @@ const launchGaps=[
  ['Live payments and refunds','No real payment, cash on delivery, refund or reconciliation is implemented in this build.','/admin/integrations/payments','Open payment setup'],
  ['Live delivery and returns','Only synthetic PIN rules exist. Real service areas, carrier fulfilment and return operations are not verified.','/admin/delivery','Open demo delivery rules'],
  ['Customer sign-in and notifications','Local OTP and SMTP capture are not live customer authentication, email or SMS.','/admin/integrations','Open integrations'],
- ['Hosting, policies and operations','Verify the production domain and hosting, production staff access, business policies, monitoring, and backup and restore before opening.','/admin/help','Open Help & Contact']
+ ['Store policies and support','Review and approve real delivery, returns and privacy wording and verify the support contact. A published demo page does not confirm approval.','/admin/policies','Review store policies'],
+ ['Hosting and recovery','Verify production hosting, domain, staff access, monitoring, and a tested backup and restore before opening. The local backup rehearsal is not a production restore.','/admin/operations-backup','Open demo operations backup']
 ];
 
 function snapshot(db,{origin,smtpCapturePort,customerOtpEnabled}){
  const catalogue=db.prepare(`SELECT (SELECT count(*) FROM public_variants) AS variants,
-   (SELECT count(*) FROM listings WHERE status='draft' OR published_version IS NOT NULL) AS drafts`).get();
+   (SELECT count(*) FROM listings WHERE status='draft' OR published_version IS NOT NULL) AS drafts,
+   (SELECT count(*) FROM public_variants v WHERE NOT EXISTS(SELECT 1 FROM stock_movements m WHERE m.sku=v.id)) AS untracked`).get();
  const contact=db.prepare(`SELECT (json_extract(published,'$.email')<>'' OR json_extract(published,'$.phone')<>'') AS listed,
    draft<>published AS pending FROM help_content WHERE id=1`).get();
  const rules=deliveryState(db).published.length;
  const sitemap=sitemapReadiness(db,origin);
+ const policies=db.prepare(`SELECT slug,published IS NOT NULL AS published,
+   draft<>coalesce(published,'') AS pending FROM store_policies ORDER BY slug`).all();
+ const reviews=db.prepare(`SELECT
+  (SELECT count(*) FROM (SELECT order_id FROM buyer_cancel_requests WHERE status='pending'
+    UNION SELECT order_id FROM demo_item_requests WHERE status='pending')) AS cancellations,
+  (SELECT count(*) FROM demo_return_reviews WHERE state='pending') AS returns`).get();
  const otp=db.prepare('SELECT enabled,scope FROM checkout_otp_settings WHERE id=1').get();
- return {catalogue,contact,rules,sitemap,originConfigured:Boolean(origin),captureConfigured:smtpCapturePort!==null,
+ return {catalogue,contact,rules,sitemap,policies,reviews,originConfigured:Boolean(origin),captureConfigured:smtpCapturePort!==null,
   customerOtpEnabled,checkoutOtp:otp.enabled===1,otpScope:otp.scope};
 }
 
@@ -32,9 +40,19 @@ function cards(rows){
 export function launchPanel(db,user,context){
  if(user.role!=='owner')throw fail(403,'Only the owner can view launch readiness.');
  const s=snapshot(db,context);
+ const policyLabel={delivery:'Delivery',returns:'Returns',privacy:'Privacy'};
  const local=[
   ['Catalogue',s.catalogue.variants?'Sample catalogue available':'No published products',
     `${s.catalogue.variants} visible variant(s) and ${s.catalogue.drafts} listing(s) with private or unpublished revisions. Counts do not confirm real products or stock.`,'/admin','Open catalogue'],
+  ['Inventory tracking',s.catalogue.untracked?'Demo stock counts missing':s.catalogue.variants?'All visible variants tracked':'No visible variants to count',
+    `${s.catalogue.untracked} visible variant(s) without a recorded stock count. This is not verification of real stock.`,'/admin/inventory','Review SKU inventory'],
+  ['Store policies','Publication only',
+    s.policies.map(p=>`${policyLabel[p.slug]??'Policy'}: ${p.published?'published':'not published'}${p.pending?' (unpublished draft)':''}`).join(' · ')+'. Published text has not been reviewed by this check.',
+    '/admin/policies','Review store policies'],
+  ['Order review',s.reviews.cancellations?'Cancellation requests pending':'No pending demo cancellations',
+    `${s.reviews.cancellations} demo order(s) with a pending cancellation request.`,'/admin/orders?pending=1','Review pending cancellations'],
+  ['Return review',s.reviews.returns?'Return decisions pending':'No pending demo returns',
+    `${s.reviews.returns} demo return proposal(s) awaiting owner review. No real refund or stock movement is performed here.`,'/admin/returns?state=pending','Review pending returns'],
   ['Published support details',s.contact.listed?'Contact details published':'No contact channel published',
     s.contact.pending?'There is an unpublished change. Verify the business contact channel before going live.':'Contact details are optional in the demo and have not been verified by this check.',
     '/admin/help','Open Help & Contact'],
