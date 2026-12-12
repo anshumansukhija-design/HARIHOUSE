@@ -70,7 +70,7 @@ export function checkoutOtpPanel(db,user,available,demoMode){
  <p>The cash-on-delivery choice is controlled separately in <a href="/admin/demo-payment">Demo payment</a>.</p>
  <button>Save demo OTP policy</button></form>`:''}`;
 }
-function validKey(key){if(typeof key!=='string'||!keyPattern.test(key))throw fail(400,'Missing or invalid checkout key.');}
+function validKey(key){if(typeof key!=='string'||!keyPattern.test(key.startsWith('acct-')?key.slice(5):key))throw fail(400,'Missing or invalid checkout key.');}
 function verifyHold(db,key,now){
  const row=db.prepare("SELECT expires_ms FROM demo_holds WHERE request_key=? AND status='held' AND expires_ms>?").get(key,now);
  if(!row)throw fail(410,'Review the cart again. This demo stock hold is no longer active.');

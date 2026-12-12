@@ -62,6 +62,25 @@
 <div class="subtotal"><strong>Items subtotal</strong><strong id="total"></strong></div>
 <label for="demoPin">Test PIN (not your real postal PIN)</label><input id="demoPin" value="000000" inputmode="numeric" maxlength="6">
 <button id="deliveryQuote" class="pill full" type="button">Check demo delivery</button><p id="quoteResult" role="status"></p>
-<p>Account checkout is not connected yet. The cart does not reserve stock or place an order.</p></div>
-<p id="checkoutStatus" role="status"></p></dialog><p class="sr" id="updates" role="status"></p>
+</div>
+<section id="accountCheckoutStart" hidden aria-label="Review checkout">
+<label for="accountCoupon">Demo coupon (optional)</label><input id="accountCoupon" maxlength="24" autocomplete="off">
+<div id="accountCod" hidden><label for="accountPayment">Demo payment choice</label>
+<select id="accountPayment"><option value="none">No payment (demo)</option><option value="cod-demo">Cash-on-delivery simulation</option></select></div>
+<button id="accountReview" class="pill full" type="button">Review demo checkout</button>
+</section>
+<section id="accountCheckoutReview" hidden aria-label="Active checkout review">
+<p id="activeCheckoutQuote"></p>
+<div id="accountOtp" hidden>
+<p>This checkout requires a separate code from the local test inbox.</p>
+<button id="accountSendCode" type="button">Send sample checkout code</button>
+<label for="accountCode">Six-digit checkout code</label><input id="accountCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
+<button id="accountVerifyCode" type="button">Verify checkout code</button>
+</div>
+<button id="accountConfirm" type="button" class="pill full">Confirm demo order</button>
+<button id="accountRelease" type="button" class="pill outline">Release hold and edit cart</button>
+</section>
+<p id="checkoutReceipt" hidden></p><p id="checkoutStatus" role="status"></p>
+<p>No real payment or shipment. A review holds tracked demo stock for up to five minutes.</p>
+</dialog><p class="sr" id="updates" role="status"></p>
 </body></html>

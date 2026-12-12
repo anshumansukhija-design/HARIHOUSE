@@ -471,9 +471,14 @@ to a local demo shopper profile. The basket follows that profile across
 browsers. Guest/device baskets are never copied automatically. A stale
 quantity change is rejected so it cannot overwrite another session's
 change; withdrawn products can still be removed. The cart can quote
-delivery with a synthetic PIN without reserving stock. Order placement is
-temporarily unavailable in the account cart until checkout and order
-ownership are linked. Historic demo order APIs remain for testing only.
+delivery with a synthetic PIN without reserving stock. **Review demo
+checkout** creates a short-lived stock hold owned by that account. Another
+browser signed in as the same demo shopper can resume or release it.
+Confirmation verifies the revision and current terms, saves one
+account-owned demo order, and clears that reviewed cart in the same
+operation. The account cart displays the latest confirmation. The full
+order history and account support screens are not connected yet. Historic
+guest order APIs remain separate for testing.
 
 ## Saved items
 
@@ -551,7 +556,7 @@ demo shopper profile, not to browser storage. A new session for the same
 profile sees the same plan; a different profile cannot read or change it.
 Old browser-only plans are not attached automatically. Demo profiles use
 the local test inbox only; do not enter real personal information.
-The signed-in cart is account-owned. Account checkout and order history are not connected yet; the local developer demo order APIs remain for testing.
+The signed-in cart and checkout are account-owned. Full order history remains open; older guest orders are not attached automatically.
 
 ## Product photos
 

@@ -256,3 +256,5 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
 .saved-product-actions [hidden]{display:none}
 
 .product-actions [hidden],#cartRetry[hidden]{display:none}
+
+#cart [hidden]{display:none}
