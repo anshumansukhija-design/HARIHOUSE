@@ -7,6 +7,9 @@
   <div id="shopLightGroup" hidden>
     <label for="shopLight">Light needs</label><select id="shopLight"><option value="">Any light</option></select>
   </div>
+  <div id="shopSpaceGroup" hidden>
+    <label for="shopSpace">Planting space</label><select id="shopSpace" aria-describedby="spaceFilterHelp"><option value="">Any planting space</option></select>
+  </div>
   <div>
     <label for="shopSort">Sort by</label><select id="shopSort">
       <option value="default">Catalogue order</option>
@@ -14,7 +17,7 @@
       <option value="price-desc">Price: high to low</option>
     </select>
   </div>
-</div><p id="results" class="sr" role="status"></p><div class="grid" id="products"></div><noscript>Enable JavaScript to browse products and try the demo cart.</noscript></section><section class="planner" aria-labelledby="tree-planner">
+</div><p id="spaceFilterHelp" class="muted" hidden>Shows items tagged for this space. Check light, mature size and site conditions before planting.</p><p id="results" class="sr" role="status"></p><div class="grid" id="products"></div><noscript>Enable JavaScript to browse products and try the demo cart.</noscript></section><section class="planner" aria-labelledby="tree-planner">
   <div class="wrap planner-layout">
     <div>
       <p class="eyebrow">Har ghar, kai ped.</p><h2 id="tree-planner" tabindex="-1">Plan your trees</h2>

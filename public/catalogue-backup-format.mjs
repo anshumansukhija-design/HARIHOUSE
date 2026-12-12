@@ -1,4 +1,4 @@
-import {lightOptions} from './catalogue-browse.mjs';
+import {lightOptions,validPlantingSpace} from './catalogue-browse.mjs';
 
 export const BACKUP_FORMAT='hari-house-catalogue-backup';
 export const BACKUP_VERSION=1;
@@ -31,7 +31,8 @@ function validVariant(row,published){
    (shipping.has(row.shipping)||published&&row.shipping===null)&&(!published||str(row.care,400));
 }
 const care=profile=>isRecord(profile)&&typeof profile.light==='string'&&Object.hasOwn(lightOptions,profile.light)&&
-  ['water','placement','space'].every(key=>str(profile[key],180));
+  ['water','placement','space'].every(key=>str(profile[key],180))&&
+ (!Object.hasOwn(profile,'spaces')||Array.isArray(profile.spaces)&&profile.spaces.length<=3&&new Set(profile.spaces).size===profile.spaces.length&&profile.spaces.every(validPlantingSpace));
 
 export function checkCatalogueBackup(raw){
  if(typeof raw!=='string'||new TextEncoder().encode(raw).length>MAX_BACKUP_BYTES)throw Error('Choose a catalogue JSON backup no larger than 4 MB.');
