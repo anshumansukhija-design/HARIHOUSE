@@ -41,6 +41,9 @@ test('product rule assignment respects listing publication and mixed orders pres
   order('second',[['pot','Terracotta Grow Pot']]);
   const fallback=currentCancellationConditions(db);
   const original=effectiveCancellationConditions(db,'first',fallback),latest=effectiveCancellationConditions(db,'second',fallback);
+  const breakdown=displayOrderCancellationRules(original,fallback);
+  assert.match(breakdown,/SKU pot · 1 ordered<br>\s+Potted plants \(version 1\).*1:50 pm IST/i);
+  assert.match(breakdown,/SKU basil · 1 ordered<br>\s+Store default \(version 1\) · Before packing starts/);
   assert.equal(original.hasDefault,true);
   assert.equal(original.window_minutes,20);
   assert.equal(latest.hasDefault,false);
