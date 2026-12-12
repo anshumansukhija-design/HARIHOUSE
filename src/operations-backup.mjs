@@ -30,6 +30,10 @@ export function operationsBackupPanel(db,user,hash){
  ${recentOwnerAuth(db,user,hash)?`<button type="button" data-rehearse disabled>Run operations recovery rehearsal</button>`:
  '<p>Sign in again as owner for the option to run a rehearsal.</p>'}
  <p id="operations-rehearsal-status" role="status"></p>
+ ${recentOwnerAuth(db,user,hash)?`<h3>Save a separate recovered copy</h3>
+ <p>After a successful rehearsal, download a verified SQLite copy for inspection. This sends the checked file to the local server again. It excludes credentials, old tracking links and photos. Keep it offline; the store cannot start from this copy.</p>
+ <button type="button" data-recovered-copy disabled>Download recovered demo copy</button>
+ <p id="operations-copy-status" role="status"></p>`:''}
  </section><script type="module" src="/operations-backup-check.js"></script>`;
 }
 

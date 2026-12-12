@@ -49,7 +49,7 @@ function loadOperations(db,data){
  });
 }
 
-export function rehearseOperations(raw){
+export function withRebuiltOperations(raw,work){
  const {doc,summary}=parseOperationsBackup(raw);
  return withScratchCatalogue(doc.catalogue,scratch=>{
   loadOperations(scratch,doc.operations);
@@ -60,6 +60,10 @@ export function rehearseOperations(raw){
    const wanted=doc.operations[name].map(row=>rowObject(row,fields)),order=orderBy.split(',');
    if(!isDeepStrictEqual(sortedRows(read,order),sortedRows(wanted,order)))throw Error('Scratch records did not match.');
   }
-  return {...summary,recoveryScope:'in-memory demo operations',storeChanged:false};
+  return work(scratch,summary);
  });
+}
+
+export function rehearseOperations(raw){
+ return withRebuiltOperations(raw,(_scratch,summary)=>({...summary,recoveryScope:'in-memory demo operations',storeChanged:false}));
 }

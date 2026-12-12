@@ -1,13 +1,29 @@
-import {checkOperationsBackup,maxOperationsBytes} from './operations-backup-format.mjs';
+import {checkOperationsBackup,maxOperationsBytes,maxRecoveredCopyBytes} from './operations-backup-format.mjs';
 
 const panel=document.getElementById('operations-file-check');
 const picker=panel.querySelector('input'),button=panel.querySelector('button');
 const status=panel.querySelector('[role="status"]'),summary=panel.querySelector('dl');
 const rehearse=panel.querySelector('[data-rehearse]');
 const rehearsalStatus=panel.querySelector('#operations-rehearsal-status');
-let attempt=0,checkedFile=null,busy=false;
+const download=panel.querySelector('[data-recovered-copy]');
+const copyStatus=panel.querySelector('#operations-copy-status');
+let attempt=0,checkedFile=null,rehearsedFile=null,busy=false;
+const postFile=(path,file)=>fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Hari-CSRF':panel.dataset.rehearsalCsrf},
+ body:file,signal:AbortSignal.timeout(15000)});
+function setLocked(locked){
+ busy=locked;
+ picker.disabled=button.disabled=locked;
+ if(rehearse)rehearse.disabled=locked||!checkedFile;
+ if(download)download.disabled=locked||!rehearsedFile;
+}
+function clearCopy(){
+ rehearsedFile=null;
+ if(download)download.disabled=true;
+ if(copyStatus)copyStatus.textContent='';
+}
 function clearRehearsal(){
  checkedFile=null;
+ clearCopy();
  rehearsalStatus.textContent='';
  if(rehearse)rehearse.disabled=true;
 }
@@ -53,14 +69,11 @@ button.addEventListener('click',async()=>{
 rehearse?.addEventListener('click',async()=>{
  const file=checkedFile;
  if(busy||!file||picker.files[0]!==file)return;
- busy=true;
- picker.disabled=button.disabled=rehearse.disabled=true;
+ clearCopy();
+ setLocked(true);
  rehearsalStatus.textContent='Rebuilding the saved records in temporary memory…';
  try{
-  const response=await fetch('/admin/operations-backup/rehearse',{
-   method:'POST',headers:{'Content-Type':'application/json','X-Hari-CSRF':panel.dataset.rehearsalCsrf},
-   body:file,signal:AbortSignal.timeout(15000)
-  });
+  const response=await postFile('/admin/operations-backup/rehearse',file);
   if(!(response.headers.get('content-type')??'').startsWith('application/json')){
    if(response.status===401||response.status===403)throw Error('Sign in again as owner, then check the file again.');
    throw Error('The rehearsal did not complete. Try again.');
@@ -69,12 +82,51 @@ rehearse?.addEventListener('click',async()=>{
   if(!response.ok)throw Error(data.error??'The rehearsal did not complete.');
   const report=data.report;
   if(report?.storeChanged!==false||report.recoveryScope!=='in-memory demo operations')throw Error('Could not verify the rehearsal result.');
-  rehearsalStatus.textContent='Rehearsal passed: '+report.orders+' orders, '+report.stockMovements+
-    ' stock movements and '+report.supportCases+' support cases matched. The store was not changed.';
+  rehearsedFile=file;
+  rehearsalStatus.textContent='Rehearsal passed. Matching records: orders ('+report.orders+'), stock movements ('+
+    report.stockMovements+') and support cases ('+report.supportCases+'). The store was not changed.';
  }catch(error){
   rehearsalStatus.textContent=error.name==='TimeoutError'?'The rehearsal timed out. Nothing was restored.':error.message;
  }finally{
-  busy=false;
-  picker.disabled=button.disabled=rehearse.disabled=false;
+  setLocked(false);
  }
+});
+
+
+download?.addEventListener('click',async()=>{
+ const file=rehearsedFile;
+ if(busy||!file||picker.files[0]!==file)return;
+ setLocked(true);
+ copyStatus.textContent='Building a separate recovered copy…';
+ try{
+  const response=await postFile('/admin/operations-backup/recovered-copy',file);
+  if(!response.ok){
+   if((response.headers.get('content-type')??'').startsWith('application/json')){
+    const data=await response.json();
+    throw Error(data.error??'The recovered copy was not downloaded.');
+   }
+   if(response.status===401||response.status===403)throw Error('Sign in again as owner, then check and rehearse the file again.');
+   throw Error('The recovered copy was not downloaded.');
+  }
+  const length=Number(response.headers.get('content-length'));
+  const filename=/^attachment; filename="(hari-house-recovered-demo-\d{4}-\d{2}-\d{2}\.sqlite)"$/
+    .exec(response.headers.get('content-disposition')??'')?.[1];
+  if(!filename||response.headers.get('content-type')!=='application/vnd.sqlite3'||!Number.isInteger(length)||length<100||length>maxRecoveredCopyBytes)
+   throw Error('The response was not a verified recovered copy.');
+  const blob=await response.blob();
+  if(blob.size!==length)throw Error('The recovered copy was incomplete.');
+  const objectUrl=URL.createObjectURL(blob),link=document.createElement('a');
+  try{
+   link.href=objectUrl;
+   link.download=filename;
+   document.body.append(link);
+   link.click();
+   copyStatus.textContent='Download requested: '+filename+'. The current store was not changed.';
+  }finally{
+   link.remove();
+   setTimeout(()=>URL.revokeObjectURL(objectUrl),30000);
+  }
+ }catch(error){
+  copyStatus.textContent=error.name==='TimeoutError'?'The download timed out. Try again.':error.message;
+ }finally{setLocked(false);}
 });

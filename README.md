@@ -386,6 +386,12 @@ the saved business records in disposable SQLite memory, verifies integrity
 and equality, and returns counts. No previous credentials, retry keys,
 tracking links or photos are recovered. The current store is never changed.
 
+After a passing rehearsal, **Download recovered demo copy** rebuilds and
+verifies the checked file again and saves a separate, inspection-only
+SQLite file (up to 32 MiB). Keep it offline: it can contain internal notes.
+It cannot be chosen as the active store, and it does not bring back photos,
+accounts or tracking links.
+
 ### Rehearse catalogue recovery safely
 
 For local maintenance or CI, run:

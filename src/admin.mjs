@@ -115,7 +115,8 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const user=cookie&&db.prepare('SELECT o.*,s.csrf FROM sessions s JOIN operators o ON o.name=s.actor WHERE s.hash=? AND s.expires>? AND NOT EXISTS (SELECT 1 FROM staff_access a WHERE a.actor=o.name AND a.disabled=1)').get(digest(cookie[1]),Date.now());
     if(!user) return reply(401,screen('Sign-in required','<a href="/admin/login">Sign in locally</a>'));
     if(path==='/admin/catalogue-backup/rehearse')return await adminRehearsal(req,res,headers,user);
-    if(path==='/admin/operations-backup/rehearse')return await adminRehearsal(req,res,headers,user,{db,hash:digest(cookie[1])});
+    if(path==='/admin/operations-backup/rehearse'||path==='/admin/operations-backup/recovered-copy')
+      return await adminRehearsal(req,res,headers,user,{db,hash:digest(cookie[1]),downloadCopy:path.endsWith('/recovered-copy')});
     const photo=/^\/admin\/photos\/([a-z][a-z0-9-]{0,39})(?:\/(upload|remove))?$/.exec(path);
     if(photo&&post&&photo[2]==='upload'){
       const listing=await receivePhoto(db,req,user,photo[1]);
