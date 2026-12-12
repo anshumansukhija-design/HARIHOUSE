@@ -139,8 +139,20 @@ export function guestTracking(db,token,now){
    cancellationRequest:requestStatus(db,order.id),dispatchReference:dispatched(order.state)?trackingRef(order.id):null};
 }
 
-export function advanceOrder(db,user,id,form){
+function recordProgress(db,user,current,state,note){
+ const version=current.version+1,id=current.id;
+ db.prepare(`INSERT INTO order_progress VALUES(?,?,?) ON CONFLICT(order_id)
+  DO UPDATE SET state=excluded.state,version=excluded.version`).run(id,state,version);
+ db.prepare('INSERT INTO order_progress_events(order_id,version,state,actor,note) VALUES(?,?,?,?,?)')
+  .run(id,version,state,user.name,note);
+ if(state==='packing')resolveRequest(db,id,'packing',user.name);
+}
+function requireOrderStaff(user){
  if(!['owner','staff'].includes(user.role))throw fail(403,'Staff access required.');
+}
+
+export function advanceOrder(db,user,id,form){
+ requireOrderStaff(user);
  return transaction(db,()=>{
    const current=adminOrder(db,id);
    if(form.get('version')!==String(current.version))throw fail(409,'Order status has changed. Reopen this order before trying again.');
@@ -148,12 +160,37 @@ export function advanceOrder(db,user,id,form){
    if(!state||state!==nextFor(current.state))throw fail(422,'That status is not the next packing or delivery step.');
    const note=(form.get('note')??'').trim();
    if(note.length>240||/[\x00-\x1f]/.test(note))throw fail(422,'Enter a short packing note with no control characters.');
-   const version=current.version+1;
-   db.prepare(`INSERT INTO order_progress VALUES(?,?,?) ON CONFLICT(order_id)
-     DO UPDATE SET state=excluded.state,version=excluded.version`).run(id,state,version);
-   db.prepare('INSERT INTO order_progress_events(order_id,version,state,actor,note) VALUES(?,?,?,?,?)')
-     .run(id,version,state,user.name,note);
-   if(state==='packing')resolveRequest(db,id,'packing',user.name);
+   recordProgress(db,user,current,state,note);
+ });
+}
+
+export const maxPackedBatch=15;
+const packedChoice=/^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}):([1-9][0-9]{0,9})$/;
+
+export function reviewPackedBatch(db,user,form){
+ requireOrderStaff(user);
+ const choices=form.getAll('order'),seen=new Set();
+ if(!choices.length||choices.length>maxPackedBatch)throw fail(422,'Select 1 to 15 orders currently in Packing.');
+ return choices.map(value=>{
+  const match=packedChoice.exec(value);
+  if(!match||seen.has(match[1]))throw fail(422,'Select each valid order once.');
+  const [,id,revision]=match;seen.add(id);
+  const row=db.prepare(`SELECT o.id,o.created_at,p.state,p.version,
+   (SELECT coalesce(sum(quantity),0) FROM order_items WHERE order_id=o.id) AS units
+   FROM orders o JOIN demo_order_states p ON p.order_id=o.id WHERE o.id=?`).get(id);
+  if(!row||row.state!=='packing'||String(row.version)!==revision||row.units<1)
+   throw fail(409,'One of these orders changed or is no longer in Packing. No orders in the batch were updated.');
+  return row;
+ });
+}
+
+export function markBatchPacked(db,user,form){
+ requireOrderStaff(user);
+ if(form.get('reviewed')!=='on')throw fail(422,'Confirm that you reviewed the selected orders.');
+ return transaction(db,()=>{
+  const rows=reviewPackedBatch(db,user,form);
+  for(const row of rows)recordProgress(db,user,row,'packed','Marked packed in a reviewed batch.');
+  return rows;
  });
 }
 
@@ -212,7 +249,7 @@ export function ordersPanel(db,req){
  const url=(n,current=state,onlyPending=pending)=>'/admin/orders?'+new URLSearchParams({state:current,q:term,payment,...(onlyPending?{pending:onlyPending}:{}),page:String(n)});
  return `<p>Local demo orders only. No payment is taken and nothing ships.</p>
  <nav aria-label="Cancellation review"><a href="${h(url(1,state,'1'))}">Pending cancellation requests (${pendingTotal} overall)</a> · <a href="/admin/orders">View all orders</a></nav>
- <p><a href="/admin/orders/pick-list">Build a batch packing list</a></p>
+ <p><a href="/admin/orders/pick-list">Build a batch packing list</a> · <a href="/admin/orders/batch-packed">Mark orders packed in batches</a></p>
  <ul>${stages.map(s=>`<li><a href="${h(url(1,s))}">${labels[s]} · ${stats.find(r=>r.state===s)?.count??0}</a></li>`).join('')}</ul>
  <p><a href="${cancellationSettingsPath}">Cancellation conditions settings (owner)</a></p>
  <form method="get" action="/admin/orders">

@@ -1,3 +1,4 @@
+import {batchPackedPath,batchPackedPanel,batchPackedReview,batchPackedResult} from './batch-packed.mjs';
 import {savedRepliesPath,savedRepliesPanel,editSavedReply} from './saved-support-replies.mjs';
 import {cancellationRulePanel,cancellationRuleSelector,editCancellationRule,skuCancellationRule} from './product-cancellation.mjs';
 import {cancellationSettingsPath,cancellationConditionsPanel,saveCancellationConditions} from './cancellation-conditions.mjs';
@@ -29,7 +30,7 @@ import {adminSitemapDownload,generateAdminSitemap,saveSitemapSettings,sitemapPan
 import {changeStorefront,renderHome,storefrontPanel} from './storefront.mjs';
 import {returnDecision,returnPanel,returnsQueue} from './returns.mjs';
 import {supportDetail,supportQueue,updateSupport} from './support.mjs';
-import {advanceOrder,cancelOrder,declineRequest,orderDetails,ordersPanel} from './orders.mjs';
+import {advanceOrder,cancelOrder,declineRequest,orderDetails,ordersPanel,reviewPackedBatch,markBatchPacked} from './orders.mjs';
 import {deliveryPanel,deliveryLines,quoteDelivery,updateDelivery} from './delivery.mjs';
 import {recordMovement,inventoryOverview,stockDetail,saveReorderLevel,restockDownload} from './inventory.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
@@ -242,6 +243,16 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         updateSupport(db,user,caseRoute[1],form);
         return redirect(path);
       }
+      if(path===batchPackedPath){
+        try{
+          if(form.get('action')==='review')return reply(200,screen('Review packing update',batchPackedReview(user,reviewPackedBatch(db,user,form))));
+          if(form.get('action')==='confirm')return reply(200,screen('Packing updated',batchPackedResult(markBatchPacked(db,user,form))));
+          throw fail(422,'Choose review or confirm.');
+        }catch(error){
+          if(!error.status)throw error;
+          return reply(error.status,screen('Packing was not updated',`<p role="alert">${h(error.message)}</p><a href="${batchPackedPath}">Choose orders again</a>`));
+        }
+      }
       if(path==='/admin/orders/pick-list')return reply(200,packingList(db,user,form));
       if(orderRoute?.[2]==='/decline-request'){
         declineRequest(db,user,orderRoute[1],form);
@@ -384,6 +395,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(path===savedRepliesPath||savedReplyRoute&&!savedReplyRoute[2])
       return reply(200,screen('Saved support replies',savedRepliesPanel(db,user,savedReplyRoute?.[1]??null)));
     if(caseRoute)return reply(200,screen('Demo support case',supportDetail(db,user,caseRoute[1])));
+    if(path===batchPackedPath)return reply(200,screen('Mark orders packed',batchPackedPanel(db,req,user)));
     if(path==='/admin/orders/pick-list')return reply(200,screen('Build a packing list',pickListPanel(db,req,user)));
     if(cancellationRuleRoute&&!cancellationRuleRoute[2])return reply(200,screen('Product cancellation rules',cancellationRulePanel(db,user,cancellationRuleRoute[1]??null)));
     if(path===cancellationSettingsPath)return reply(200,screen('Cancellation conditions',cancellationConditionsPanel(db,user)));
