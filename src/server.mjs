@@ -93,6 +93,11 @@ function normalize(input){
 export function openDatabase(dbPath='data/gardening.sqlite'){
  if(dbPath!==':memory:')mkdirSync(dirname(dbPath),{recursive:true});
  const db=new DatabaseSync(dbPath);
+ // A verified recovery download is for inspection; it cannot replace the active store.
+ if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='recovered_demo_copy'").get()){
+  db.close();
+  throw Error('This recovered demo copy is for inspection only and cannot start the store.');
+ }
  db.exec(`
   PRAGMA foreign_keys=ON;
   PRAGMA busy_timeout=3000;

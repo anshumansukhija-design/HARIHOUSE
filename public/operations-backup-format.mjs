@@ -1,5 +1,6 @@
 import {validateCatalogueDocument} from './catalogue-backup-format.mjs';
 
+export const maxRecoveredCopyBytes=32*1024*1024;
 export const maxOperationsBytes=8*1024*1024;
 export const maxOperationsRows=5000;
 export const operationsVersion=1;

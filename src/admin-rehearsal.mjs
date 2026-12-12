@@ -34,15 +34,23 @@ export async function adminRehearsal(req,res,headers,user,operations=null){
   if(operations){
    const fresh=()=>recentOwnerAuth(operations.db,user,operations.hash);
    if(!fresh())throw fail(403,'Sign in again as owner before starting a rehearsal.');
-   if(operationsBusy)throw fail(429,'Another operations rehearsal is already running.');
+   if(operationsBusy)throw fail(429,'Another recovery operation is already running.');
    operationsBusy=true;
    try{
     const raw=await readBackup(req,maxOperationsBytes,'demo operations');
-    const {rehearseOperations}=await import('./operations-recovery.mjs');
+    const task=operations.downloadCopy?await import('./recovered-copy.mjs'):await import('./operations-recovery.mjs');
     if(!fresh())throw fail(403,'Sign in again as owner before starting a rehearsal.');
     let report;
-    try{report=rehearseOperations(raw)}
-    catch{throw fail(422,'The file could not rebuild matching demo operations in temporary memory. Check the file and try a fresh export.')}
+    try{
+     if(operations.downloadCopy){
+      const file=task.buildRecoveredCopy(raw);
+      return res.writeHead(200,{...headers,'Content-Type':'application/vnd.sqlite3',
+       'X-Robots-Tag':'noindex, nofollow','Content-Disposition':'attachment; filename="'+file.filename+'"',
+       'Content-Length':file.body.length}).end(file.body);
+     }
+     report=task.rehearseOperations(raw);
+    }
+    catch(error){if(error.status)throw error;throw fail(422,'The file could not rebuild matching demo operations. Check the file and try a fresh export.')}
     return respond(200,{report});
    }finally{operationsBusy=false;}
   }

@@ -1,9 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {DatabaseSync} from 'node:sqlite';
 import {createApp,openDatabase} from '../src/server.mjs';
 import {issueTicket} from '../src/access.mjs';
 import {checkOperationsBackup,maxOperationsBytes} from '../public/operations-backup-format.mjs';
@@ -78,7 +79,7 @@ test('operations backup is fresh-owner-only, consistent, bounded and excludes ac
  assert.match(panel,/operations-backup-check\.js/);
  assert.match(panel,/Run operations recovery rehearsal/);
  const rehearsePath=path+'/rehearse';
- const run=(body,user=owner,overrides={})=>fetch(base+rehearsePath,{method:'POST',
+ const run=(body,user=owner,overrides={},route=rehearsePath)=>fetch(base+route,{method:'POST',
   headers:{origin:base,cookie:user?.cookie??'','x-hari-csrf':user?.csrf??'','Content-Type':'application/json',...overrides},body});
  assert.equal((await get(rehearsePath,owner)).status,405);
  assert.equal((await run(raw,null)).status,401);
@@ -102,6 +103,43 @@ test('operations backup is fresh-owner-only, consistent, bounded and excludes ac
  assert.doesNotMatch(await recovery.text(),/Synthetic delivery question|Check demo packaging|backup-owner/);
  assert.equal((await run(altered(d=>{d.operations.order_progress[0].state='wrong-state'}))).status,422);
  assert.equal((await run(altered(d=>{d.operations.delivery_rules=[]}))).status,422);
+ const copyRoute=path+'/recovered-copy';
+ const copy=(body,user=owner,overrides={})=>run(body,user,overrides,copyRoute);
+ assert.equal((await get(copyRoute,owner)).status,405);
+ assert.equal((await copy(raw,null)).status,401);
+ assert.equal((await copy(raw,staff)).status,403);
+ assert.equal((await copy(raw,owner,{'x-hari-csrf':'wrong'})).status,403);
+ assert.equal((await copy(raw,owner,{origin:'https://example.test'})).status,403);
+ const badCopy=await copy(inconsistent);
+ assert.equal(badCopy.status,422);
+ assert.equal(badCopy.headers.get('content-disposition'),null);
+ const saved=await copy(raw);
+ assert.equal(saved.status,200,await saved.clone().text());
+ assert.equal(saved.headers.get('content-disposition'),'attachment; filename="hari-house-recovered-demo-2026-12-12.sqlite"');
+ assert.equal(saved.headers.get('content-type'),'application/vnd.sqlite3');
+ assert.match(saved.headers.get('cache-control'),/no-store/);
+ assert.match(saved.headers.get('x-robots-tag'),/noindex/);
+ const binary=Buffer.from(await saved.arrayBuffer());
+ assert.equal(binary.length,Number(saved.headers.get('content-length')));
+ assert.equal(binary.subarray(0,15).toString(),'SQLite format 3');
+ for(const secret of [key,token,supportKey,owner.csrf,staff.csrf,owner.cookie.split('=')[1]])assert.ok(!binary.includes(secret));
+ const inspection=join(dir,'inspection.sqlite');
+ await writeFile(inspection,binary,{mode:0o600});
+ const rebuilt=new DatabaseSync(inspection,{readOnly:true});
+ try{
+  assert.equal(rebuilt.prepare('PRAGMA quick_check').get().quick_check,'ok');
+  assert.deepEqual(rebuilt.prepare('PRAGMA foreign_key_check').all(),[]);
+  assert.equal(rebuilt.prepare('SELECT purpose FROM recovered_demo_copy').get().purpose,'inspection only');
+  assert.equal(rebuilt.prepare('SELECT id FROM orders').get().id,order.id);
+  assert.equal(rebuilt.prepare('SELECT subtotal_minor FROM orders').get().subtotal_minor,49800);
+  assert.equal(rebuilt.prepare('SELECT units FROM demo_stock_consumptions').get().units,2);
+  assert.equal(rebuilt.prepare('SELECT message FROM support_cases').get().message,'Synthetic delivery question');
+  for(const table of ['local_tracking_secret','checkout_otp_secret','demo_customer_otp_secret','order_tracking_links',
+   'tickets','sessions','owner_passphrases','owner_recovery','product_photos']){
+   assert.equal(rebuilt.prepare('SELECT count(*) AS n FROM '+table).get().n,0);
+  }
+ }finally{rebuilt.close();}
+ assert.throws(()=>openDatabase(inspection),/inspection only/);
  for(const [table,rows] of before)assert.deepEqual(db.prepare('SELECT * FROM '+table).all(),rows);
  assert.equal(snapshot.format,'hari-house-demo-operations-backup');
  assert.equal(snapshot.version,1);
@@ -139,6 +177,7 @@ test('operations backup is fresh-owner-only, consistent, bounded and excludes ac
  assert.doesNotMatch(await (await get(path,owner)).text(),/<button>Download operations backup/);
  assert.equal((await post(path,{},owner)).status,403);
  assert.equal((await run(raw)).status,403);
+ assert.equal((await copy(raw)).status,403);
  assert.equal(hits(),1);
  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
 });
