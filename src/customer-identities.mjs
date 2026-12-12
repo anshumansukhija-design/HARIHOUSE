@@ -56,6 +56,11 @@ export function startCustomerIdentity(db,{provider,purpose,binding,session=null}
  });
 }
 
+export function revokeCustomerIdentityIntents(db,binding){
+ if(typeof binding!=='string'||!opaque.test(binding))throw fail(403,'Open your account before changing this sign-in session.');
+ db.prepare('DELETE FROM customer_provider_intents WHERE binding_hash=?').run(bindingHash(binding));
+}
+
 const failure=()=>fail(401,'Invalid or expired customer sign-in attempt.');
 export function readCustomerIdentityIntent(db,{state,binding,provider,session=null},now){
  if(!opaque.test(state??'')||!opaque.test(binding??''))throw failure();

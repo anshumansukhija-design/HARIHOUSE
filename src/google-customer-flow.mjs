@@ -32,11 +32,11 @@ export function googleCustomerFlow(db,{clientId,origin,verifierKey,client},now=D
    });
    return {authorizationUrl:url.href};
   },
-  async finish({binding,state,code,session=null}){
+  async finish({binding,state,code,session=null,readSession=()=>session}){
    if(typeof code!=='string'||code.length>2048||!/^[!-~]+$/.test(code))throw denied();
    // Check state and browser binding before using any provider resources. Success
    // rechecks stored state and consumes it in the same transaction as account changes.
-   readCustomerIdentityIntent(db,{state,binding,provider:'google',session},now());
+   readCustomerIdentityIntent(db,{state,binding,provider:'google',session:readSession()},now());
    let claims;
    try{
     const result=await client.getToken({code,codeVerifier:verifier(state,binding),redirect_uri:redirect,client_id:clientId});
@@ -46,7 +46,7 @@ export function googleCustomerFlow(db,{clientId,origin,verifierKey,client},now=D
     claims=ticket?.getPayload();
    }catch{throw denied();}
    if(!claims||claims.aud!==clientId||(claims.azp!==undefined&&claims.azp!==clientId))throw denied();
-   return finishVerifiedCustomerIdentity(db,{state,binding,session,assertion:{
+   return finishVerifiedCustomerIdentity(db,{state,binding,session:readSession(),assertion:{
     verified:true,provider:'google',issuer:claims.iss,subject:claims.sub,nonce:claims.nonce,
    }},now());
   },
