@@ -1,6 +1,7 @@
-import {requireShopper} from './shopper-data.mjs';
+import {fail} from './catalogue.mjs';
+import {requireShopper,requireShopperWrite} from './shopper-data.mjs';
 import {accountOrderSummary} from './order-summary.mjs';
-import {labels} from './orders.mjs';
+import {labels,requestStatus,requestAccountCancellation} from './orders.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 import {summaryMarkup} from '../public/order-summary.mjs';
 
@@ -8,6 +9,7 @@ const ordersPath='/account/orders';
 const idPattern='[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const idOnly=new RegExp('^'+idPattern+'$');
 const detailPath=new RegExp('^'+ordersPath+'/('+idPattern+')(/print)?$');
+const cancelPath=new RegExp('^'+ordersPath+'/('+idPattern+')/request-cancellation$');
 const limit=20;
 const date=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'});
 const inr=new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'});
@@ -29,18 +31,56 @@ function list(db,profile,after){
   ORDER BY o.created_at DESC,o.id DESC LIMIT ?`).all(profile,...(cursor?[cursor.created_at,cursor.id]:[]),limit+1);
 }
 
-export function accountOrders(db,req,res,path,headers,now,enabled){
+const cancellationMessages={
+ pending:'Request pending. Hari House has not cancelled this order yet.',
+ approved:'Cancellation approved. This demo order will not be packed.',
+ declined:'Cancellation declined. This order will continue through fulfilment.',
+ packing:'Request closed because packing started. This order will continue through fulfilment.',
+};
+
+function cancellationPanel(order,id,csrf,status){
+ let content;
+ if(status)content=`<p><strong>${h(cancellationMessages[status])}</strong></p>`;
+ else if(order.state==='placed')content=`<p>Ask Hari House to cancel this demo order before packing starts. A request does not cancel it automatically.</p>
+ <form action="${ordersPath}/${id}/request-cancellation" method="post"><input type="hidden" name="csrf" value="${h(csrf)}"><button class="pill" type="submit">Request cancellation</button></form>`;
+ else if(order.state==='cancelled')content='<p>This demo order is already cancelled.</p>';
+ else content='<p>This order has reached packing or a later stage. Cancellation requests are closed.</p>';
+ return `<section class="order-cancellation" aria-labelledby="cancellation-title"><h2 id="cancellation-title">Cancellation</h2>${content}</section>`;
+}
+
+async function cancellationForm(req){
+ if((req.headers['content-type']??'').split(';',1)[0]!=='application/x-www-form-urlencoded')
+  throw fail(415,'Use the cancellation form on your order page.');
+ let size=0;const chunks=[];
+ for await(const chunk of req){
+  size+=chunk.length;
+  if(size>2048)throw fail(413,'The cancellation form is too large.');
+  chunks.push(chunk);
+ }
+ return new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+}
+
+export async function accountOrders(db,req,res,path,headers,now,enabled){
  const reply=(status,title,body,printable=false)=>res.writeHead(status,{
   ...headers,'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','X-Robots-Tag':'noindex, nofollow',
  }).end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
  <title>${title} | Hari House</title><link rel="stylesheet" href="/shop.css">${printable?'<script type="module" src="/print-order.js"></script>':''}</head>
  <body class="order-summary"><main class="wrap admin">${body}</main></body></html>`);
- if(req.method!=='GET'){
-  res.setHeader('Allow','GET');
+ const cancel=cancelPath.exec(path);
+ const method=cancel?'POST':'GET';
+ if(req.method!==method){
+  res.setHeader('Allow',method);
   return reply(405,'My Orders','<h1>My Orders</h1><p>Open My Orders to view your orders.</p>');
  }
  try{
   const shopper=requireShopper(db,req,now,enabled);
+  if(cancel){
+   const [,id]=cancel;
+   const form=await cancellationForm(req),tokens=form.getAll('csrf');
+   requireShopperWrite(req,shopper,tokens.length===1?tokens[0]:null);
+   requestAccountCancellation(db,shopper.id,id);
+   return res.writeHead(303,{...headers,'Cache-Control':'private, no-store','X-Robots-Tag':'noindex, nofollow',Location:ordersPath+'/'+id}).end();
+  }
   if(path===ordersPath){
    const after=new URL(req.url,'http://localhost').searchParams.get('after');
    const rows=list(db,shopper.id,after);
@@ -62,10 +102,12 @@ export function accountOrders(db,req,res,path,headers,now,enabled){
   const controls=print?`<a href="${ordersPath}/${id}">Back to order</a><button id="summary-print" type="button" class="pill" hidden>Print or save as PDF</button>`:
    `<a href="${ordersPath}">Back to My Orders</a><a href="${ordersPath}/${id}/print">Open printable summary</a>`;
   return reply(200,'Demo order summary',`<nav class="order-summary-controls" aria-label="Order controls">${controls}</nav>
-  <article>${summaryMarkup(order)}<p><strong>Order status:</strong> ${h(labels[order.state])}</p></article>`,Boolean(print));
+  <article>${summaryMarkup(order)}<p><strong>Order status:</strong> ${h(labels[order.state])}</p></article>${print?'':cancellationPanel(order,id,shopper.csrf,requestStatus(db,id))}`,Boolean(print));
  }catch(error){
   if(error.status===401)return reply(401,'Sign in to My Orders','<h1>Sign in to view your orders</h1><p>Orders are linked to your account, not this device.</p><a href="/account">Go to account sign-in</a>');
   if(error.status===404)return reply(404,'Order not found',notFound);
+  if(cancel&&[403,409,413,415].includes(error.status))return reply(error.status,'Cancellation request',`<h1>Cancellation request</h1>
+   <p role="alert">${h(error.message)}</p><a href="/account/orders">Back to My Orders</a>`);
   throw error;
  }
 }

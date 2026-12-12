@@ -89,18 +89,27 @@ export function guestOrderId(db,token,now){
  return access.order_id;
 }
 
-function requestStatus(db,id){
+export function requestStatus(db,id){
  return db.prepare('SELECT status FROM buyer_cancel_requests WHERE order_id=?').get(id)?.status??null;
 }
 
+function recordCancellationRequest(db,id){
+ const existing=requestStatus(db,id);
+ if(existing)return {status:existing};
+ if(adminOrder(db,id).state!=='placed')throw fail(409,'Cancellation requests close when packing starts or an order is cancelled.');
+ db.prepare("INSERT INTO buyer_cancel_requests(order_id,status) VALUES(?,'pending')").run(id);
+ return {status:'pending'};
+}
+
 export function requestCancellation(db,token,now){
+ return transaction(db,()=>recordCancellationRequest(db,guestOrderId(db,token,now)));
+}
+
+export function requestAccountCancellation(db,profile,id){
  return transaction(db,()=>{
-  const id=guestOrderId(db,token,now);
-  const existing=requestStatus(db,id);
-  if(existing)return {status:existing};
-  if(adminOrder(db,id).state!=='placed')throw fail(409,'Requests close when packing starts or an order is cancelled.');
-  db.prepare("INSERT INTO buyer_cancel_requests(order_id,status) VALUES(?,'pending')").run(id);
-  return {status:'pending'};
+  if(!db.prepare('SELECT 1 FROM demo_account_orders WHERE profile_id=? AND order_id=?').get(profile,id))
+   throw fail(404,'Demo order not found.');
+  return recordCancellationRequest(db,id);
  });
 }
 

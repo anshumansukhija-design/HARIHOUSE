@@ -8,7 +8,7 @@ export function requireShopper(db,req,now,enabled){
  return shopper;
 }
 
-export function requireShopperWrite(req,shopper){
- if(req.headers.origin!==(req.socket.encrypted?'https://':'http://')+req.headers.host||req.headers['x-hari-csrf']!==shopper.csrf)
+export function requireShopperWrite(req,shopper,csrf=req.headers['x-hari-csrf']){
+ if(req.headers.origin!==(req.socket.encrypted?'https://':'http://')+req.headers.host||csrf!==shopper.csrf)
   throw fail(403,'Reopen the signed-in page before editing.');
 }
