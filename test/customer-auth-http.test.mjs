@@ -12,7 +12,7 @@ const cookie=s=>s.split(';')[0];
 const csrf=html=>html.match(/name="csrf" value="([^"]+)"/)?.[1];
 
 test('preview handles browser-bound Google redirects and creates and removes a private customer session',async()=>{
- const db=openDatabase(':memory:'),now=1_800_000_000_000;
+ const db=openDatabase(':memory:');let now=1_800_000_000_000;
  try{
   let nonce,subject='fixture-customer',exchanges=0;
   const auth=customerAuthHandler(db,{origin,clientId,verifierKey:randomBytes(32),client:{
@@ -99,6 +99,45 @@ test('preview handles browser-bound Google redirects and creates and removes a p
   assert.equal(db.prepare('SELECT count(*) n FROM demo_account_carts').get().n,0);
   assert.equal(db.prepare('SELECT count(*) n FROM demo_holds').get().n,0);
   assert.equal(db.prepare('SELECT count(*) n FROM orders').get().n,0);
+  const checkout='/auth/customer/checkout';
+  assert.equal((await run(checkout,{headers:{cookie:browser}})).status,401);
+  const checkoutPage=await run(checkout,{headers:{cookie:both}});
+  assert.match(checkoutPage.body,/Test checkout/);
+  const submit=(auth,fields,anti=csrf(checkoutPage.body))=>run(checkout,{method:'POST',headers:{cookie:auth,origin},
+   data:{csrf:anti,...fields}});
+  assert.equal((await submit(both,{action:'review',pin:'000000',revision:1},'wrong')).status,403);
+  assert.equal((await submit(both,{action:'review',pin:'123456',revision:1})).status,422);
+  const review=async()=>{
+   assert.equal((await submit(both,{action:'review',pin:'000000',revision:1})).status,303);
+   const page=await run(checkout,{headers:{cookie:both}});
+   assert.match(page.body,/₹227[.]00/);
+   return page.body.match(/name="review" value="([^"]+)"/)[1];
+  };
+  const expired=await review();now+=300_001;
+  assert.equal((await submit(both,{action:'confirm',review:expired})).status,410);
+  const changed=await review();
+  db.prepare("UPDATE products SET price_minor=9300 WHERE id='basil'").run();
+  assert.equal((await submit(both,{action:'confirm',review:changed})).status,409);
+  db.prepare("UPDATE products SET price_minor=8900 WHERE id='basil'").run();
+  const reviewId=await review();
+  const checkpoint=await run(checkout,{headers:{cookie:sameCustomer}});
+  assert.match(checkpoint.body,/Save test receipt/);
+  const otherCheckout=await run(checkout,{headers:{cookie:otherCustomer}});
+  assert.equal((await submit(otherCustomer,{action:'confirm',review:reviewId},csrf(otherCheckout.body)??csrf(isolated.body))).status,409);
+  const confirmed=await submit(both,{action:'confirm',review:reviewId});
+  assert.equal(confirmed.status,303);
+  const receipt=confirmed.headers.Location;
+  const saved=await run(receipt,{headers:{cookie:both}});
+  assert.match(saved.body,/Test receipt/);
+  assert.match(saved.body,/₹227[.]00/);
+  assert.equal((await run(receipt,{headers:{cookie:otherCustomer}})).status,404);
+  assert.match((await run(cartPath,{headers:{cookie:both}})).body,/Your preview cart is empty/);
+  assert.equal((await run(cartPath,{...change,data:{...change.data,revision:2,id:'pot',quantity:1}})).status,303);
+  assert.equal((await submit(both,{action:'confirm',review:reviewId})).headers.Location,receipt);
+  assert.match((await run(cartPath,{headers:{cookie:both}})).body,/Quantity for Terracotta Grow Pot/);
+  assert.equal(db.prepare('SELECT count(*) n FROM customer_preview_receipts').get().n,1);
+  for(const table of ['orders','stock_movements','demo_holds','order_tracking_links'])
+   assert.equal(db.prepare('SELECT count(*) n FROM '+table).get().n,0);
   const logout={method:'POST',headers:{cookie:both,origin},data:{csrf:csrf(signedIn.body)}};
   assert.equal((await run('/auth/customer/signout',{...logout,data:{csrf:csrf(page.body)}})).status,403);
   const signedOut=await run('/auth/customer/signout',logout);
@@ -114,7 +153,7 @@ test('default app does not mount the preview, and an explicit mount requires TLS
  await new Promise(r=>app.listen(0,'127.0.0.1',r));
  t.after(()=>new Promise(r=>app.close(r)));
  const base='http://127.0.0.1:'+app.address().port;
- for(const path of ['/auth/customer','/auth/customer/cart','/auth/google/start','/auth/google/callback','/auth/customer/signout'])
+ for(const path of ['/auth/customer','/auth/customer/cart','/auth/customer/checkout','/auth/customer/receipt','/auth/google/start','/auth/google/callback','/auth/customer/signout'])
   assert.equal((await fetch(base+path,{headers:{'x-forwarded-proto':'https'}})).status,404);
 });
 

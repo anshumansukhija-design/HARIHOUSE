@@ -1,3 +1,4 @@
+import {migratePreviewCheckout} from './preview-checkout.mjs';
 import {customerAuthHandler} from './customer-auth-http.mjs';
 import {createServer as createTlsServer} from 'node:https';
 import {migrateCustomerSessions} from './customer-sessions.mjs';
@@ -154,6 +155,7 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
  migrateAccountSaved(db);
  migrateAccountCart(db);
  migratePreviewCart(db);
+ migratePreviewCheckout(db);
  migrateCheckoutOtp(db);
  migrateAccountCheckout(db);
  return db;

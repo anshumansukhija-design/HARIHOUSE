@@ -58,6 +58,12 @@ export const readAccountCart=demo.read;
 export const migratePreviewCart=preview.migrate;
 export const readPreviewCart=preview.read;
 export const changePreviewCart=(db,id,input,now)=>transaction(db,()=>preview.setQuantity(db,id,input,now));
+// For a checked-out preview only; the caller holds the same write transaction.
+export function clearPreviewCartInTransaction(db,id,revision){
+ if(!db.prepare('UPDATE customer_preview_carts SET revision=revision+1 WHERE profile_id=? AND revision=?').run(id,revision).changes)
+  throw fail(409,'Your cart changed. Review it before confirming.');
+ db.prepare('DELETE FROM customer_preview_cart_items WHERE profile_id=?').run(id);
+}
 
 export function accountCart(db,req,now,enabled,input){
  const access=()=>requireShopper(db,req,now,enabled);
