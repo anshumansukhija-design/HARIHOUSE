@@ -65,6 +65,24 @@ test('demo coupon limits, saved prices and discount-aware return previews',async
  assert.equal(db.prepare('SELECT count(*) n FROM demo_coupon_uses').get().n,1);
  const alloc=db.prepare('SELECT sku,discount_minor FROM demo_coupon_allocations WHERE order_id=?').get(order.id);
  assert.deepEqual({...alloc},{sku:'pot',discount_minor:4980});
+ // Model an older checkout snapshot with an indivisible coupon share across two pots.
+ const estimateRoute='/admin/orders/'+order.id;
+ const readEstimate=async()=>(await (await get(estimateRoute,staff)).text()).split('<h2>Demo refund estimate</h2>')[1].split('</section>')[0];
+ assert.match(await readEstimate(),/₹537.20/);
+ db.prepare('UPDATE demo_coupon_uses SET discount_minor=4981 WHERE order_id=?').run(order.id);
+ assert.match(await readEstimate(),/Estimate unavailable/);
+ db.prepare('UPDATE demo_coupon_allocations SET discount_minor=4981 WHERE order_id=?').run(order.id);
+ db.prepare("INSERT INTO demo_item_requests(order_id,sku,units,status) VALUES(?,'pot',1,'pending')").run(order.id);
+ const preview=await readEstimate();
+ assert.match(preview,/Requested item cancellation<\/dt><dd>₹224.09/);
+ assert.match(preview,/Whole order<\/dt><dd>₹537.19/);
+ db.prepare("UPDATE demo_item_requests SET status='approved' WHERE order_id=?").run(order.id);
+ assert.match(await readEstimate(),/Remaining order after item approval<\/dt><dd>₹313.10/);
+ db.prepare('DELETE FROM demo_coupon_allocations WHERE order_id=?').run(order.id);
+ assert.match(await readEstimate(),/Estimate unavailable/);
+ db.prepare('DELETE FROM demo_item_requests WHERE order_id=?').run(order.id);
+ db.prepare('UPDATE demo_coupon_uses SET discount_minor=4980 WHERE order_id=?').run(order.id);
+ db.prepare('INSERT INTO demo_coupon_allocations VALUES(?,?,?)').run(order.id,'pot',4980);
  for(const [i,state] of ['packing','packed','dispatched','delivered'].entries())
   assert.equal((await post('/admin/orders/'+order.id,{state,version:i+1},staff)).status,303);
  const token=order.trackingPath.split('#')[1];

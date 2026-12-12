@@ -154,6 +154,14 @@ test('account checkout isolates stock holds, follows policy and saves one accoun
  const pendingItem=await (await get(reloaded.auth,detail)).text();
  assert.match(pendingItem,/Requested 1 × Terracotta Grow Pot/);
  assert.match(pendingItem,/Ordered 2 · Cancelled 0 · Remaining for fulfilment 2/);
+ const staff=cookie(await form('/admin/login',{code:issueTicket(db,'history-staff','staff')}),'__Host-hari');
+ const staffPending=await (await get(staff,adminPath)).text();
+ assert.match(staffPending,/Demo refund estimate/);
+ assert.doesNotMatch(staffPending,/Approve item cancellation<\/button>/);
+ const pendingEstimate=await (await get(owner,adminPath)).text();
+ assert.match(pendingEstimate,/<dt>Requested item cancellation<\/dt><dd>₹249.00<\/dd>/);
+ assert.match(pendingEstimate,/<dt>Whole order<\/dt><dd>₹498.00<\/dd>/);
+ assert.doesNotMatch(pendingItem,/Demo refund estimate/);
  const decision=()=>form(adminPath+'/item-decision',{csrf,version:1,decision:'approved'},owner);
  assert.deepEqual((await Promise.all([decision(),decision()])).map(r=>r.status).sort(),[303,409]);
  assert.equal(balance(),originalBalance+1);
@@ -205,7 +213,6 @@ test('account checkout isolates stock holds, follows policy and saves one accoun
  assert.equal(db.prepare("SELECT count(*) AS n FROM stock_movements WHERE sku='pot'").get().n,before+1);
  assert.equal(balance(),originalBalance+2);
  assert.match(await (await get(reloaded.auth,detail)).text(),/Cancellation approved/);
- const staff=cookie(await form('/admin/login',{code:issueTicket(db,'history-staff','staff')}),'__Host-hari');
  const cancelReport='/admin/reports/cancellations';
  const reportStart=async(user,path)=>await (await get(user,path)).text();
  assert.match(await reportStart(owner,'/admin/orders'),/Cancellation report/);
@@ -226,6 +233,13 @@ test('account checkout isolates stock holds, follows policy and saves one accoun
  assert.match(exportText,/"Item request","Approved","pot","1","1"/);
  assert.doesNotMatch(exportText,/Whole-order cancellation|checkout-owner|sample-gardener|Internal packing|@/);
  assert.equal(balance(),beforeReport);
+ for(const user of [owner,staff]){
+  const html=await (await get(user,adminPath)).text();
+  assert.match(html,/<dt>Approved item cancellation<\/dt><dd>₹249.00<\/dd>/);
+  assert.match(html,/<dt>Remaining order after item approval<\/dt><dd>₹249.00<\/dd>/);
+  assert.match(html,/Shipping is excluded/);
+ }
+ assert.doesNotMatch(await (await get(staff,adminPath)).text(),/Approve item cancellation<\/button>/);
  const buyerHistory=await (await get(reloaded.auth,detail)).text();
  for(const page of [buyerHistory,await (await get(owner,adminPath)).text(),await (await get(staff,adminPath)).text()]){
   assert.match(page,/Requested 1 × Terracotta Grow Pot.*?<time datetime=/s);

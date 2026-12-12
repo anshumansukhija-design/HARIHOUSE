@@ -1,3 +1,4 @@
+import {cancellationEstimatePanel} from './cancellation-estimate.mjs';
 import {closeItemRequest,itemPanel,itemPending,migrateItemCancellation} from './item-cancellation.mjs';
 import {migrateProductCancellation,effectiveCancellationConditions,displayOrderCancellationRules} from './product-cancellation.mjs';
 import {migrateCancellationConditions,currentCancellationConditions,requestCancellationConditions,cancellationWindowOpen,cancellationSettingsPath} from './cancellation-conditions.mjs';
@@ -309,7 +310,7 @@ export function orderDetails(db,user,id,slip=false){
  <label>Internal cancellation reason<input name="reason" required maxlength="240"></label>
  <button>Confirm demo cancellation</button></form></details>`:'';
  return `<a href="/admin/orders">Back to orders</a><p>Status: <strong>${labels[order.state]}</strong> · No payment taken</p>
- ${itemPanel(db,id,user.csrf,null,user.role)}${requestPanel(db,user,order,manual)}
+ ${itemPanel(db,id,user.csrf,null,user.role)}${cancellationEstimatePanel(db,id,order.state)}${requestPanel(db,user,order,manual)}
  ${orderPaymentChoice(db,id)==='cod-demo'?'<p>Cash-on-delivery simulation recorded. Do not collect cash.</p>':''}
  <p>Placed ${h(order.created_at)} UTC</p><p>Synthetic PIN: ${h(order.synthetic_pin??'not supplied')}${dispatched(order.state)?' · Test dispatch reference '+trackingRef(id):''}</p>
  <h2>Original order items</h2><ul>${cards}</ul>
