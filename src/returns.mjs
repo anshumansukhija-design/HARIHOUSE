@@ -35,8 +35,8 @@ export function migrateReturns(db){
 }
 function findCase(db,id){
  const row=db.prepare(`SELECT c.id,c.order_id,c.sku,c.quantity,c.reason,c.state,c.version,i.name,
-   i.quantity AS ordered,i.unit_minor,coalesce(p.state,'placed') AS delivery_state
-  FROM support_cases c JOIN order_items i ON i.order_id=c.order_id AND i.product_id=c.sku
+   i.ordered,i.remaining,i.unit_minor,coalesce(p.state,'placed') AS delivery_state
+  FROM support_cases c JOIN demo_order_line_units i ON i.order_id=c.order_id AND i.product_id=c.sku
   LEFT JOIN demo_order_states p ON p.order_id=c.order_id WHERE c.id=?`).get(id);
  if(!row)throw fail(404,'Demo support case not found.');
  return row;
@@ -47,7 +47,7 @@ function existing(db,id){
 function remaining(db,c){
  const used=db.prepare(`SELECT coalesce(sum(quantity),0) AS n FROM demo_return_reviews
    WHERE order_id=? AND sku=? AND state IN ('pending','approved')`).get(c.order_id,c.sku).n;
- return Math.min(c.quantity,Math.max(0,c.ordered-used));
+ return Math.min(c.quantity,Math.max(0,c.remaining-used));
 }
 function validNote(raw,max){
  const note=(raw??'').trim();
