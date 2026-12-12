@@ -1,4 +1,4 @@
-import {issueSession,enroll,enrollmentOpen,passphraseLogin} from './owner-access.mjs';
+import {issueSession,enroll,enrollmentOpen,passphraseLogin,recoverOwner} from './owner-access.mjs';
 import {storeOperations} from './store-operations.mjs';
 import {photoBytes,photoPanel,receivePhoto} from './product-photo.mjs';
 import {packingList,pickListPanel} from './pick-list.mjs';
@@ -30,6 +30,15 @@ import {recordMovement,inventoryOverview,stockDetail,saveReorderLevel,restockDow
 import {escapeHtml as h} from '../public/html.mjs';
 import {digest,transaction,fail,save,careProfile,productSeo,variantPhotoInfo,saveVariantPhoto,listingState,types,shippingClasses} from './catalogue.mjs';
 import {productPage} from './product-page.mjs';
+
+const passphraseFields=`<label>New passphrase<input name="passphrase" type="password" required minlength="15" maxlength="256" autocomplete="new-password"></label>
+  <label>Confirm passphrase<input name="confirm" type="password" required maxlength="256" autocomplete="new-password"></label>`;
+
+function recoverySaved(code){
+  return screen('Save your local recovery code',`<p>Your passphrase was saved and existing owner sessions were signed out.</p>
+  <p>Keep this one-time code offline in a safe place. It will not be shown again. Anyone with your operator name and this code can reset your local passphrase.</p>
+  <p><code class="recovery-code">${h(code)}</code></p><p><a href="/admin/login">Continue to local sign-in</a></p>`);
+}
 
 function screen(title,content){
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${h(title)} | Hari House</title><link rel="stylesheet" href="/shop.css"></head><body><main class="wrap admin"><a href="/admin">Hari House catalogue</a><h1>${h(title)}</h1>${content}</main></body></html>`;
@@ -79,8 +88,17 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const post=req.method==='POST';
     if(!post && req.method!=='GET')throw fail(405,'Method unavailable.');
     if(post && req.headers.origin!==(req.socket.encrypted?'https://':'http://')+host)throw fail(403,'Open the local admin form.');
+    if(path==='/admin/owner-recovery'){
+      if(!post)return reply(200,screen('Recover local owner access',`<p>Use the one-time code you saved when setting up local owner access. This does not send email or SMS.</p>
+        <form method="post"><label>Operator name<input name="name" required maxlength="32" autocomplete="username"></label>
+        <label>Recovery code<input name="code" type="password" required minlength="64" maxlength="64" autocomplete="off" spellcheck="false"></label>
+        ${passphraseFields}<button>Reset local passphrase</button></form><p><a href="/admin/login">Back to local sign-in</a></p>`));
+      const code=await recoverOwner(db,await readForm(req));
+      res.setHeader('Set-Cookie','__Host-hari=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0');
+      return reply(200,recoverySaved(code));
+    }
     if(path==='/admin/login'||path==='/admin/passphrase-login'){
-      if(!post)return reply(200,screen('Local sign-in','<form method="post" action="/admin/login"><label>One-time code<input name="code" type="password" required autocomplete="off"></label><button>Sign in</button></form><h2>Enrolled owner</h2><form method="post" action="/admin/passphrase-login"><label>Operator name<input name="name" required maxlength="32" autocomplete="username"></label><label>Passphrase<input type="password" name="passphrase" required maxlength="256" autocomplete="current-password"></label><button>Sign in with passphrase</button></form>'));
+      if(!post)return reply(200,screen('Local sign-in','<form method="post" action="/admin/login"><label>One-time code<input name="code" type="password" required autocomplete="off"></label><button>Sign in</button></form><h2>Enrolled owner</h2><form method="post" action="/admin/passphrase-login"><label>Operator name<input name="name" required maxlength="32" autocomplete="username"></label><label>Passphrase<input type="password" name="passphrase" required maxlength="256" autocomplete="current-password"></label><button>Sign in with passphrase</button></form><p><a href="/admin/owner-recovery">Forgot your owner passphrase?</a></p>'));
       const form=await readForm(req);
       const session=path==='/admin/passphrase-login'?await passphraseLogin(db,form):transaction(db,()=>{
         const ticket=db.prepare('DELETE FROM tickets WHERE hash=? AND expires>? RETURNING actor').get(digest(form.get('code')??''),Date.now());
@@ -118,9 +136,9 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(post){
       if(form.get('csrf')!==user.csrf)throw fail(403,'Invalid form token.');
       if(path==='/admin/owner-access'){
-        await enroll(db,user,digest(cookie[1]),form);
+        const recovery=await enroll(db,user,digest(cookie[1]),form);
         res.setHeader('Set-Cookie','__Host-hari=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0');
-        return redirect('/admin/login');
+        return recovery?reply(200,recoverySaved(recovery)):redirect('/admin/login');
       }
       if(photo?.[2]==='remove'){
         const listing=saveVariantPhoto(db,user,photo[1],form.get('version'),null,null);
@@ -297,10 +315,13 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(path==='/admin/owner-access'){
       const fresh=enrollmentOpen(db,user,digest(cookie[1]));
       const configured=db.prepare('SELECT 1 FROM owner_passphrases WHERE actor=?').get(user.name);
+      const hasCode=db.prepare('SELECT 1 FROM owner_recovery WHERE actor=?').get(user.name);
       return reply(200,screen('Local owner access',`<p>Passphrase sign-in is ${configured?'enabled':'off'} for ${h(user.name)}.</p>
-        ${fresh?`<form method="post">${hidden('csrf',user.csrf)}<p>Saving signs out all your sessions. Use at least 15 characters and at most 256 UTF-8 bytes.</p>
-        <label>New passphrase<input name="passphrase" type="password" required minlength="15" maxlength="256" autocomplete="new-password"></label>
-        <label>Confirm passphrase<input name="confirm" type="password" required maxlength="256" autocomplete="new-password"></label><button>Save local passphrase</button></form>`:
+        <p>Recovery code is ${hasCode?'set':'not set'}.</p>
+        ${fresh?`<form method="post">${hidden('csrf',user.csrf)}<p>Saving signs out all your sessions and replaces any previous recovery code. Use at least 15 characters and at most 256 UTF-8 bytes.</p>
+        ${passphraseFields}
+        <label><input name="recovery" type="checkbox" value="1"> Generate a one-time recovery code</label>
+        <button>Save local passphrase</button></form>`:
         '<p>To enroll or rotate, sign in with a new local owner ticket and open this page within five minutes.</p><a href="/admin/login">Open local sign-in</a>'}`));
     }
     if(path==='/admin/operations')return reply(200,screen('Store operations',storeOperations(user)));
