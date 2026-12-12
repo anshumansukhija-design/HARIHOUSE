@@ -1,3 +1,5 @@
+import {changePreviewCart} from './account-cart.mjs';
+import {previewCartPath,previewCartPage,cartShell} from './customer-preview-cart.mjs';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {digest,fail} from './catalogue.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
@@ -5,7 +7,7 @@ import {publicOrigin} from './sitemap.mjs';
 import {googleCustomerSessionFlow,readLiveCustomerSession,signOutLiveCustomer} from './customer-sessions.mjs';
 
 const routes=new Map([
- ['/auth/customer','GET'],['/auth/google/start','POST'],['/auth/google/callback','GET'],['/auth/customer/signout','POST'],
+ [previewCartPath,'GET, POST'],['/auth/customer','GET'],['/auth/google/start','POST'],['/auth/google/callback','GET'],['/auth/customer/signout','POST'],
 ]);
 const account='/auth/customer',bindingName='__Host-hari-auth-flow',opaque=/^[a-f0-9]{64}$/;
 const bindingCookie=(value,age)=>bindingName+'='+value+'; Path=/; Max-Age='+age+'; Secure; HttpOnly; SameSite=Lax';
@@ -41,7 +43,7 @@ function screen(session,binding,result){
  <main class="wrap admin"><a href="/">Back to Hari House</a><h1>Customer sign-in preview</h1>
  <p>This isolated sign-in setup does not connect to live orders or enable checkout.</p>
  ${message?`<p role="status">${h(message)}</p>`:''}
- ${session?`<p><strong>Signed in to your customer account.</strong></p>
+ ${session?`<p><strong>Signed in to your customer account.</strong></p><p><a href="${previewCartPath}">Open preview cart</a></p>
  <form action="/auth/customer/signout" method="post"><input type="hidden" name="csrf" value="${h(session.csrf)}"><button>Sign out</button></form>`:
  `<form action="/auth/google/start" method="post"><input type="hidden" name="csrf" value="${csrfFor(binding)}">
  <button name="purpose" value="sign-in">Sign in with Google</button>
@@ -58,9 +60,10 @@ export function customerAuthHandler(db,options,now=Date.now){
   if(!routes.has(path))return false;
   const headers={...baseHeaders,'Cache-Control':'private, no-store','X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'no-referrer'};
   const reply=(status,text)=>res.writeHead(status,{...headers,'Content-Type':'text/plain; charset=utf-8'}).end(text);
+  const html=(status,text)=>res.writeHead(status,{...headers,'Referrer-Policy':'same-origin','Content-Type':'text/html; charset=utf-8'}).end(text);
   const redirect=(to,cookies=[])=>res.writeHead(303,{...headers,Location:to,...(cookies.length?{'Set-Cookie':cookies}:{})}).end();
   if(req.socket.encrypted!==true||req.headers.host?.toLowerCase()!==host){reply(404,'Not found.');return true;}
-  if(req.method!==routes.get(path)){
+  if(!routes.get(path).split(', ').includes(req.method)){
    res.setHeader('Allow',routes.get(path));reply(405,'Method not allowed.');return true;
   }
   if(req.method==='POST'&&req.headers.origin!==origin){reply(403,'Open the sign-in page first.');return true;}
@@ -72,6 +75,27 @@ export function customerAuthHandler(db,options,now=Date.now){
     res.writeHead(200,{...headers,'Referrer-Policy':'same-origin','Content-Type':'text/html; charset=utf-8',
      'Set-Cookie':bindingCookie(binding,3600)})
      .end(screen(readLiveCustomerSession(db,cookieHeader,now()),binding,single(query,'result')));
+   }else if(path===previewCartPath){
+    const cartSession=()=>readLiveCustomerSession(db,cookieHeader,now());
+    let shopper=cartSession();
+    if(!shopper){html(401,cartShell('<h1>Sign in to view your cart</h1><a href="/auth/customer">Open customer sign-in</a>'));return true;}
+    const term=single(query,'q');
+    if(req.method==='GET')html(200,previewCartPage(db,shopper,term));
+    else{
+     const params=await form(req);
+     shopper=cartSession();
+     if(!shopper)throw fail(401,'This customer session has ended.');
+     if(!sameToken(single(params,'csrf'),shopper.csrf))throw fail(403,'Reopen your cart before editing.');
+     const number=key=>{const value=single(params,key);return /^(?:0|[1-9][0-9]{0,15})$/.test(value??'')?Number(value):null;};
+     const search=(single(params,'q')??'').slice(0,80);
+     try{
+      changePreviewCart(db,shopper.accountId,{id:single(params,'id'),quantity:number('quantity'),revision:number('revision')},now());
+      redirect(previewCartPath+(search?'?'+new URLSearchParams({q:search}):''));
+     }catch(error){
+      if([409,422].includes(error.status))html(error.status,previewCartPage(db,shopper,search,error.message));
+      else throw error;
+     }
+    }
    }else if(path==='/auth/google/start'){
     const params=await form(req),purpose=single(params,'purpose');
     if(!previous||!sameToken(single(params,'csrf'),csrfFor(previous)))throw fail(403,'Open the sign-in page first.');

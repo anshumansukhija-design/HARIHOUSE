@@ -5,7 +5,7 @@ import {migrateCustomerIdentities} from './customer-identities.mjs';
 import {orderWriter} from './order-writer.mjs';
 import {skuCancellationRule} from './product-cancellation.mjs';
 import {accountCheckout,migrateAccountCheckout} from './account-checkout.mjs';
-import {accountCart,migrateAccountCart} from './account-cart.mjs';
+import {accountCart,migrateAccountCart,migratePreviewCart} from './account-cart.mjs';
 import {accountSaved,migrateAccountSaved} from './account-saved-items.mjs';
 import {accountPlan,migrateAccountPlan} from './account-planting-plan.mjs';
 import {migrateStaffAccess} from './staff-access.mjs';
@@ -153,6 +153,7 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
  migrateAccountPlan(db);
  migrateAccountSaved(db);
  migrateAccountCart(db);
+ migratePreviewCart(db);
  migrateCheckoutOtp(db);
  migrateAccountCheckout(db);
  return db;
