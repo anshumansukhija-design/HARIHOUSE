@@ -1,4 +1,4 @@
-import {lightOptions} from '../public/catalogue-browse.mjs';
+import {lightOptions,publishedSpaces,validPlantingSpace} from '../public/catalogue-browse.mjs';
 import {randomBytes, createHash} from 'node:crypto';
 
 export const types = {sapling:'Saplings', seeds:'Seeds', pots:'Pots', supplies:'Supplies', soil:'Soil', tools:'Tools', kit:'Kits'};
@@ -310,9 +310,12 @@ export function save(db,user,id,form,action) {
     } else if(action==='care-profile'){
       const light=form.get('light')??'';
       if(!Object.hasOwn(lightOptions,light))throw fail(422,'Choose a listed light requirement.');
+      const chosen=form.getAll('growing_space');
+      if(chosen.some(code=>!validPlantingSpace(code))||new Set(chosen).size!==chosen.length)
+        throw fail(422,'Choose only listed planting spaces.');
       const draft={light,water:field(form.get('water'),'watering',180,true),
         placement:field(form.get('placement'),'where to grow it',180,true),
-        space:field(form.get('space'),'space when mature',180,true)};
+        space:field(form.get('space'),'space when mature',180,true),...(chosen.length?{spaces:publishedSpaces(chosen)}:{})};
       freezeListing(db,listing);
       db.prepare(`INSERT INTO listing_care_profiles(listing_id,draft) VALUES(?,?)
         ON CONFLICT(listing_id) DO UPDATE SET draft=excluded.draft`).run(id,JSON.stringify(draft));

@@ -518,6 +518,16 @@ private print/PDF view contains no prices, customer details, shipping labels
 or payment information. Generating it does not move orders to another
 stage or alter stock.
 
+## Browse by planting space
+
+In a listing's **Growing requirements** editor, staff can set planting
+space tags: yard or planting ground, balcony or terrace, and shared
+planting area. Tags affect all variants after the owner publishes the
+listing. An untagged product is not included in a space-filtered result.
+The planner links to these filtered results by space type only; spot names
+and notes never leave the plan. Tags support discovery, not confirmation
+that an item is suitable for a particular site.
+
 ## Product photos
 
 In the listing editor, expand **Product photo** for a variant. Choose a

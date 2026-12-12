@@ -1,5 +1,5 @@
 import {readCheckout,writeCheckout,clearCheckout} from './checkout-recovery.mjs';
-import {browseProducts,lightChoices,lightOptions,publishedLight} from "./catalogue-browse.mjs";
+import {browseProducts,lightChoices,lightOptions,publishedLight,plantingSpaces,validPlantingSpace,publishedSpaces} from "./catalogue-browse.mjs";
 import {CART_KEY,readCart,writeCart,withoutOrderedItems,MAX_PRODUCTS,MAX_QUANTITY} from "./cart-store.mjs";
 import {escapeHtml} from "./html.mjs";
 
@@ -16,12 +16,15 @@ const art={
  tool:'<g transform="rotate(38 72 69)"><rect x="65" y="11" width="14" height="48" rx="6" fill="#aa683d"/><rect x="68" y="53" width="8" height="16" fill="currentColor"/><path d="M53 65h38v15q0 19-19 37-19-18-19-37z" fill="currentColor"/><path d="M72 69v30" stroke="#edf3e9" stroke-width="2" opacity=".6"/></g>',
  fork:'<g transform="rotate(38 72 69)"><rect x="65" y="11" width="14" height="48" rx="6" fill="#aa683d"/><path d="M72 55v54m-16 4V81q0-10 16-11 16 1 16 11v32" stroke="currentColor" stroke-width="7" stroke-linecap="round" fill="none"/></g>'
 };
+const linkedSpace=new URLSearchParams(location.search).get("space");
+let selectedSpace=validPlantingSpace(linkedSpace)?linkedSpace:"";
 let category="All";let cart=Object.create(null);let orderAttempt=null;let reviewed=null;let reviewedBasket=null;let orderPending=false;let uncertain=false;let checkoutOtpVerified=false;
 function select(name){category=name;for(const el of $("filters").children)el.setAttribute("aria-pressed",String(el.dataset.category===name));renderProducts()}
 function renderProducts(){
- const matches=browseProducts(inventory,{category,query:$("query").value,light:$("shopLight").value,sort:$("shopSort").value});
+ const matches=browseProducts(inventory,{category,query:$("query").value,light:$("shopLight").value,space:selectedSpace,sort:$("shopSort").value});
+ $("spaceFilterHelp").hidden=!selectedSpace;
  $("results").textContent=matches.length+" products found";
- $("products").innerHTML=matches.length?matches.map(p=>'<article class="card">'+(p.photoAlt?'<img class="card-photo" loading="lazy" src="/media/products/'+encodeURIComponent(p.id)+'.jpg" alt="'+escapeHtml(p.photoAlt)+'">':'<div class="art" style="--tone:'+color(p.tone)+';color:'+color(p.ink)+'" aria-hidden="true"><svg viewBox="0 0 144 130">'+(Object.hasOwn(art,p.art)?art[p.art]:'')+'</svg></div>')+'<div class="card-body"><p class="tag">'+escapeHtml(p.category)+(publishedLight(p.light)?' · '+escapeHtml(lightOptions[p.light]):'')+'</p><h3><a href="/products/'+encodeURIComponent(p.id)+'">'+escapeHtml(p.name)+'</a></h3><p class="details">'+escapeHtml(p.details)+'</p><div class="purchase"><strong>'+money(p.price)+'</strong><button data-add="'+escapeHtml(p.id)+'"'+(previewMode?' disabled title="Unavailable in preview"':'')+' aria-label="Add '+escapeHtml(p.name)+' to cart">Add to cart</button></div></div></article>').join(""):'<div class="empty"><p>No products match. Try changing your search or filters.</p><button class="pill" id="clearFilters">Clear filters</button></div>';
+ $("products").innerHTML=matches.length?matches.map(p=>'<article class="card">'+(p.photoAlt?'<img class="card-photo" loading="lazy" src="/media/products/'+encodeURIComponent(p.id)+'.jpg" alt="'+escapeHtml(p.photoAlt)+'">':'<div class="art" style="--tone:'+color(p.tone)+';color:'+color(p.ink)+'" aria-hidden="true"><svg viewBox="0 0 144 130">'+(Object.hasOwn(art,p.art)?art[p.art]:'')+'</svg></div>')+'<div class="card-body"><p class="tag">'+escapeHtml(p.category)+(publishedLight(p.light)?' · '+escapeHtml(lightOptions[p.light]):'')+'</p><h3><a href="/products/'+encodeURIComponent(p.id)+'">'+escapeHtml(p.name)+'</a></h3><p class="details">'+escapeHtml(p.details)+'</p><div class="purchase"><strong>'+money(p.price)+'</strong><button data-add="'+escapeHtml(p.id)+'"'+(previewMode?' disabled title="Unavailable in preview"':'')+' aria-label="Add '+escapeHtml(p.name)+' to cart">Add to cart</button></div></div></article>').join(""):'<div class="empty"><p>'+(selectedSpace?'No tagged products match this planting space and the current filters.':'No products match. Try changing your search or filters.')+'</p><button class="pill" id="clearFilters">Clear filters</button></div>';
 }
 function listedCart(saved){
  return Object.fromEntries(inventory.filter(p=>saved[p.id]).map(p=>[p.id,saved[p.id]]));
@@ -80,6 +83,15 @@ function renderCart(){
 for(const name of ["All","Seeds","Pots","Soil","Tools","Saplings","Supplies","Kits"]){const b=document.createElement("button");b.textContent=name;b.dataset.category=name;b.addEventListener("click",()=>select(name));$("filters").append(b)}
 $("query").addEventListener("input",renderProducts);
 $("shopLight").addEventListener("change",renderProducts);
+function setSpace(space){
+ selectedSpace=validPlantingSpace(space)?space:"";
+ $("shopSpace").value=selectedSpace;
+ const url=new URL(location.href);
+ if(selectedSpace)url.searchParams.set("space",selectedSpace);
+ else url.searchParams.delete("space");
+ history.replaceState(history.state,"",url);
+}
+$("shopSpace").addEventListener("change",()=>{setSpace($("shopSpace").value);renderProducts();});
 $("shopSort").addEventListener("change",renderProducts);
 function refreshBrowseControls(){
  const light=$("shopLight");
@@ -88,9 +100,13 @@ function refreshBrowseControls(){
  light.replaceChildren(new Option("Any light",""),...choices.map(([id,label])=>new Option(label,id)));
  if(choices.some(([id])=>id===selected))light.value=selected;
  $("shopLightGroup").hidden=choices.length===0;
- $("browseControls").hidden=inventory.length===0;
+ const space=$("shopSpace");
+ space.replaceChildren(new Option("Any planting space",""),...Object.entries(plantingSpaces).map(([id,label])=>new Option(label,id)));
+ space.value=selectedSpace;
+ $("shopSpaceGroup").hidden=!selectedSpace&&!inventory.some(p=>publishedSpaces(p.spaces).length);
+ $("browseControls").hidden=inventory.length===0&&!selectedSpace;
 }
-$("products").addEventListener("click",e=>{if(e.target.dataset.add)update(e.target.dataset.add,1);if(e.target.id==="clearFilters"){$("query").value="";$("shopLight").value="";$("shopSort").value="default";select("All");$("query").focus()}});
+$("products").addEventListener("click",e=>{if(e.target.dataset.add)update(e.target.dataset.add,1);if(e.target.id==="clearFilters"){$("query").value="";$("shopLight").value="";$("shopSort").value="default";setSpace("");select("All");$("query").focus()}});
 $("cartRows").addEventListener("click",e=>{const {step,id}=e.target.dataset;if(!step)return;update(id,Number(step));const buttons=Array.from($("cartRows").querySelectorAll("button"));(buttons.find(b=>b.dataset.id===id&&b.dataset.step===step&&!b.disabled)||buttons.find(b=>!b.disabled)||$("closeCart")).focus()});
 $("openCart").addEventListener("click",()=>{if(!previewMode)$("cart").showModal()});
 $("closeCart").addEventListener("click",()=>$("cart").close());

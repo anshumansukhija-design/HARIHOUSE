@@ -1,6 +1,6 @@
 import {escapeHtml as h} from '../public/html.mjs';
 
-import {lightOptions} from '../public/catalogue-browse.mjs';
+import {lightOptions,plantingSpaces,publishedSpaces} from '../public/catalogue-browse.mjs';
 const fields={water:'Watering',placement:'Where to grow it',space:'Space when mature'};
 
 export function careEditor(listing,user,profile){
@@ -11,13 +11,16 @@ export function careEditor(listing,user,profile){
  <label><span id="care-light-label">Light</span><select name="light" aria-labelledby="care-light-label">${Object.entries(lightOptions).map(([id,label])=>
  `<option value="${id}"${id===(profile?.light??'')?' selected':''}>${h(label)}</option>`).join('')}</select></label>
  ${Object.entries(fields).map(([id,label])=>`<label>${h(label)}<input name="${id}" maxlength="180" value="${h(profile?.[id]??'')}"></label>`).join('')}
- <button>Save growing requirements draft</button></form></section>`;
+ <fieldset><legend>Browse by planting space</legend><p>Select tags only after checking the item and its requirements. These tags are not a guarantee that an item fits every site.</p>
+ ${Object.entries(plantingSpaces).map(([id,label])=>`<label><input type="checkbox" name="growing_space" value="${id}"${publishedSpaces(profile?.spaces).includes(id)?' checked':''}> ${h(label)}</label>`).join('')}
+ </fieldset><button>Save growing requirements draft</button></form></section>`;
 }
 
 export function careDetails(profile){
  if(!profile)return '';
  const facts=[
   ['Light',profile.light&&lightOptions[profile.light]],
+  ['Planting space tags',publishedSpaces(profile.spaces).map(id=>plantingSpaces[id]).join(', ')],
   ...Object.entries(fields).map(([id,label])=>[label,profile[id]])
  ].filter(([,value])=>value);
  return facts.length?`<section class="growing-details" aria-labelledby="growing-title">

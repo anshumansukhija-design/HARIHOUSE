@@ -5,7 +5,7 @@ import {demoCodEnabled,migrateDemoPayment,orderPaymentChoice,paymentChoice,payme
 import {migratePolicies,policyPage} from './policies.mjs';
 import {migrateReorderLevels} from './inventory.mjs';
 import {helpPage,migrateHelp} from './help.mjs';
-import {publishedLight} from '../public/catalogue-browse.mjs';
+import {publishedLight,publishedSpaces} from '../public/catalogue-browse.mjs';
 import {guestOrderSummary} from './order-summary.mjs';
 import {assertCheckoutOtp,checkoutOtpForHold,checkoutOtpPolicy,migrateCheckoutOtp,sendCheckoutOtp,verifyCheckoutOtp} from './checkout-otp.mjs';
 import {customerDemo,customerDemoAllowed,migrateCustomerDemo} from './customer-demo.mjs';
@@ -150,7 +150,8 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
  const integrationRefs=integrationPresence(integrationEnv);
  const db=openDatabase(dbPath);
  const products=db.prepare(`SELECT v.id,v.name,v.category,v.price_minor,v.details,v.art,v.tone,v.ink,
-  json_extract(c.published,'$.light') AS light, ph.published_alt AS photoAlt
+  json_extract(c.published,'$.light') AS light,
+  CASE WHEN json_type(c.published,'$.spaces')='array' THEN json_extract(c.published,'$.spaces') ELSE '[]' END AS space_tags, ph.published_alt AS photoAlt
   FROM public_variants v LEFT JOIN listing_care_profiles c ON c.listing_id=v.listing_id
   LEFT JOIN product_photos ph ON ph.sku=v.id
   ORDER BY v.position`);
@@ -273,7 +274,7 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
     return res.writeHead(200,{...headers,...((path==='/track'||path==='/order-summary'||path==='/saved'||path==='/tree-plan')?{'X-Robots-Tag':'noindex, nofollow'}:{}),'Content-Type':type}).end(readFileSync(new URL('../public/'+file,import.meta.url)));
    }
    if(path==='/api/products'&&req.method==='GET'){
-    return json(res,200,products.all().map(({price_minor,light,...p})=>({...p,light:publishedLight(light),price:price_minor/100,priceMinor:price_minor,currency:'INR'})));
+    return json(res,200,products.all().map(({price_minor,light,space_tags,...p})=>({...p,light:publishedLight(light),spaces:publishedSpaces(JSON.parse(space_tags)),price:price_minor/100,priceMinor:price_minor,currency:'INR'})));
    }
    if((path==='/api/demo-support'||path==='/api/demo-support/create')&&req.method==='POST'){
     if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open order support from the private tracking link.');

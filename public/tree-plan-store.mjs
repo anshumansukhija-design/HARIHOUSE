@@ -1,5 +1,6 @@
 export const PLAN_KEY='hari-house-tree-plan-v1',MAX_SPOTS=12;
-export const spaces=Object.freeze({ground:'Yard or planting ground',terrace:'Balcony or terrace',shared:'Shared planting area'});
+import {plantingSpaces as spaces} from './catalogue-browse.mjs';
+export {spaces};
 export const stages=Object.freeze({check:'Still checking',reviewed:'Site reviewed by me',planted:'Planted'});
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 

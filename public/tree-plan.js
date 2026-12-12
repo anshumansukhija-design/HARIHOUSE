@@ -1,3 +1,4 @@
+import {spaceBrowsePath} from './catalogue-browse.mjs';
 import {PLAN_KEY,MAX_SPOTS,spaces,stages,readSpots,saveSpot,removeSpot} from './tree-plan-store.mjs';
 
 const form=document.getElementById('plan-form'),list=document.getElementById('plan-list');
@@ -44,6 +45,11 @@ function render(){
     label.focus();
    }catch(error){notice.textContent=error.message;render();}
   }));
+  const browse=document.createElement('a');
+  browse.href=spaceBrowsePath(row.space);
+  browse.textContent='Browse products for this space';
+  browse.className='pill outline';
+  controls.append(browse);
   item.append(controls);list.append(item);
  }
 }
