@@ -1,0 +1,100 @@
+import {randomBytes,timingSafeEqual} from 'node:crypto';
+import {digest,fail} from './catalogue.mjs';
+import {escapeHtml as h} from '../public/html.mjs';
+import {publicOrigin} from './sitemap.mjs';
+import {googleCustomerSessionFlow,readLiveCustomerSession,signOutLiveCustomer} from './customer-sessions.mjs';
+
+const routes=new Map([
+ ['/auth/customer','GET'],['/auth/google/start','POST'],['/auth/google/callback','GET'],['/auth/customer/signout','POST'],
+]);
+const account='/auth/customer',bindingName='__Host-hari-auth-flow',opaque=/^[a-f0-9]{64}$/;
+const bindingCookie=(value,age)=>bindingName+'='+value+'; Path=/; Max-Age='+age+'; Secure; HttpOnly; SameSite=Lax';
+const csrfFor=binding=>digest('hari-google-start-form:'+binding);
+const sameToken=(a,b)=>typeof a==='string'&&opaque.test(a)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
+function getBinding(header){
+ if(typeof header!=='string')return null;
+ const matching=header.split(';').map(x=>x.trim()).filter(x=>x.startsWith(bindingName+'='));
+ const value=matching.length===1?matching[0].slice(bindingName.length+1):null;
+ return opaque.test(value??'')?value:null;
+}
+async function form(req){
+ if((req.headers['content-type']??'').split(';',1)[0]!=='application/x-www-form-urlencoded')
+  throw fail(415,'Use the sign-in form.');
+ const chunks=[];let size=0;
+ for await(const chunk of req){
+  size+=chunk.length;if(size>2048)throw fail(413,'The sign-in form is too large.');
+  chunks.push(chunk);
+ }
+ return new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+}
+const single=(params,key)=>params.getAll(key).length===1?params.get(key):null;
+
+const messages=new Map([
+ ['failed','Google sign-in did not finish. Try again from this page.'],
+ ['cancelled','Google sign-in was cancelled.'],
+ ['not-registered','No customer account is linked to that Google login. You can register here.'],
+]);
+function screen(session,binding,result){
+ const message=messages.get(result);
+ return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+ <title>Customer sign-in preview | Hari House</title><link rel="stylesheet" href="/shop.css"></head><body>
+ <main class="wrap admin"><a href="/">Back to Hari House</a><h1>Customer sign-in preview</h1>
+ <p>This isolated sign-in setup does not connect to live orders or enable checkout.</p>
+ ${message?`<p role="status">${h(message)}</p>`:''}
+ ${session?`<p><strong>Signed in to your customer account.</strong></p>
+ <form action="/auth/customer/signout" method="post"><input type="hidden" name="csrf" value="${h(session.csrf)}"><button>Sign out</button></form>`:
+ `<form action="/auth/google/start" method="post"><input type="hidden" name="csrf" value="${csrfFor(binding)}">
+ <button name="purpose" value="sign-in">Sign in with Google</button>
+ <button name="purpose" value="register">Create a customer account with Google</button></form>`}</main></body></html>`;
+}
+
+// Optional preview mount. Default createApp and the server CLI never enable it.
+// There is no environment variable to turn this on and no test credentials shipped.
+export function customerAuthHandler(db,options,now=Date.now){
+ const origin=publicOrigin(options?.origin);
+ if(!origin)throw fail(503,'An approved HTTPS origin is required for sign-in.');
+ const {host}=new URL(origin),flow=googleCustomerSessionFlow(db,options,now);
+ return async(req,res,path,baseHeaders)=>{
+  if(!routes.has(path))return false;
+  const headers={...baseHeaders,'Cache-Control':'private, no-store','X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'no-referrer'};
+  const reply=(status,text)=>res.writeHead(status,{...headers,'Content-Type':'text/plain; charset=utf-8'}).end(text);
+  const redirect=(to,cookies=[])=>res.writeHead(303,{...headers,Location:to,...(cookies.length?{'Set-Cookie':cookies}:{})}).end();
+  if(req.socket.encrypted!==true||req.headers.host?.toLowerCase()!==host){reply(404,'Not found.');return true;}
+  if(req.method!==routes.get(path)){
+   res.setHeader('Allow',routes.get(path));reply(405,'Method not allowed.');return true;
+  }
+  if(req.method==='POST'&&req.headers.origin!==origin){reply(403,'Open the sign-in page first.');return true;}
+  const query=new URL(req.url,origin).searchParams;
+  const cookieHeader=req.headers.cookie,previous=getBinding(cookieHeader);
+  try{
+   if(path===account){
+    const binding=previous??randomBytes(32).toString('hex');
+    res.writeHead(200,{...headers,'Referrer-Policy':'same-origin','Content-Type':'text/html; charset=utf-8',
+     'Set-Cookie':bindingCookie(binding,3600)})
+     .end(screen(readLiveCustomerSession(db,cookieHeader,now()),binding,single(query,'result')));
+   }else if(path==='/auth/google/start'){
+    const params=await form(req),purpose=single(params,'purpose');
+    if(!previous||!sameToken(single(params,'csrf'),csrfFor(previous)))throw fail(403,'Open the sign-in page first.');
+    if(!['register','sign-in'].includes(purpose))throw fail(422,'Choose sign-in or registration.');
+    redirect(flow.start({binding:previous,purpose,cookieHeader}).authorizationUrl,[bindingCookie(previous,3600)]);
+   }else if(path==='/auth/google/callback'){
+    if((req.url??'').length>4096||!previous){redirect(account+'?result=failed');return true;}
+    if(query.has('error')){redirect(account+'?result=cancelled');return true;}
+    const state=single(query,'state'),code=single(query,'code');
+    const result=await flow.finish({binding:previous,state,code,cookieHeader});
+    if(result.setCookie)redirect(account,[result.setCookie]);
+    else redirect(account+'?result=not-registered');
+   }else{
+    const params=await form(req);
+    const cleared=signOutLiveCustomer(db,{cookieHeader,csrf:single(params,'csrf'),requestOrigin:req.headers.origin,storeOrigin:origin,binding:previous},now());
+    redirect(account,[cleared,bindingCookie('',0)]);
+   }
+  }catch(error){
+   if(!error.status)throw error;
+   if(path==='/auth/google/callback')redirect(account+'?result=failed');
+   else reply(error.status,error.message);
+  }
+  return true;
+ };
+}
+
