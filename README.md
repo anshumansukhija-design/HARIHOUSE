@@ -93,7 +93,7 @@ dispatched, and delivered. The system rejects skipped or stale transitions
 and records the operator, UTC time and optional internal note. Packing slips
 show the saved item names and quantities, not an address or payment record.
 Packing updates never change the stock ledger, delivery fee or price snapshot.
-The queue includes prior synthetic orders as placed.
+The queue includes prior synthetic orders as placed. After physically packing the demo items, staff can open **Demo orders → Mark orders packed in batches**, review up to 15 Packing orders, and confirm together. If any order changed, the entire batch is rejected and staff choose again. This does not dispatch orders or move stock.
 
 For orders placed now, use **My Orders** to see demo progress. Historic demo guest orders are not attached to shopper accounts. Previously issued tracking links still expire on their original schedule; new orders never generate them.
 A historic link expires after 30 days and the order number by itself cannot open it. The

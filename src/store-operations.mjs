@@ -16,7 +16,7 @@ export function storeOperations(user){
    ['/admin/delivery',owner?'Manage demo delivery rules':'View demo delivery rules']
   ]],
   ['Orders and support',owner?'Review pending cancellations and return proposals before recording a decision.':'Update packing, handle support cases and propose returns. The owner decides cancellations and returns.',[
-   ['/admin/orders','Open demo orders'],['/admin/orders?pending=1','Review pending cancellation requests'],
+   ['/admin/orders','Open demo orders'],['/admin/orders/batch-packed','Mark orders packed in batches'],['/admin/orders?pending=1','Review pending cancellation requests'],
    ['/admin/support','Work on support cases'],['/admin/returns','Review return cases'],
    ...(owner?[['/admin/reports/orders','Read order reports']]:[])
   ]],
