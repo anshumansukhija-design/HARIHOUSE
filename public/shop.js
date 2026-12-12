@@ -258,7 +258,7 @@ $("checkout").addEventListener("click", async ()=>{
    $("checkoutStatus").textContent=reviewText(result)+" This sample stock hold lasts up to five minutes.";
    return;
   }
-  $("checkoutStatus").textContent="Demo order "+result.id.slice(0,8).toUpperCase()+" saved. No payment will be taken and nothing will ship."+(result.paymentDemo==="cod-demo"?" Cash-on-delivery simulation recorded.":"");
+  $("checkoutStatus").textContent="Demo order "+result.id.slice(0,8).toUpperCase()+(result.cancelled?" was cancelled. No payment was taken and nothing will ship.":" saved. No payment will be taken and nothing will ship."+(result.paymentDemo==="cod-demo"?" Cash-on-delivery simulation recorded.":""));
   if(/^\/track#[a-f0-9]{64}$/.test(result.trackingPath??"")){
    $("demoTrackingLink").href=result.trackingPath;
    $("savedTracking").hidden=false;

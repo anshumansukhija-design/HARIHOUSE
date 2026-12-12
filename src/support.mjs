@@ -51,7 +51,7 @@ function guestCase(row,db){
 }
 export function guestSupport(db,token,now){
  const id=guestOrderId(db,token,now);
- const state=db.prepare("SELECT state FROM order_progress WHERE order_id=?").get(id)?.state??'placed';
+ const state=db.prepare("SELECT state FROM demo_order_states WHERE order_id=?").get(id)?.state??'placed';
  return {demo:true,items:db.prepare('SELECT product_id AS sku,name,quantity FROM order_items WHERE order_id=? ORDER BY product_id').all(id),
   reasons:Object.entries(kinds).filter(([key])=>!['damaged','wrong-item','missing'].includes(key)||['dispatched','delivered'].includes(state))
     .map(([key,label])=>({key,label})),
@@ -74,7 +74,7 @@ export function openSupportCase(db,input,now){
   }
   const line=db.prepare('SELECT quantity FROM order_items WHERE order_id=? AND product_id=?').get(orderId,sku);
   if(!line||quantity>line.quantity)throw fail(422,'Select an item and quantity from this order.');
-  const state=db.prepare("SELECT state FROM order_progress WHERE order_id=?").get(orderId)?.state??'placed';
+  const state=db.prepare("SELECT state FROM demo_order_states WHERE order_id=?").get(orderId)?.state??'placed';
   if(['damaged','wrong-item','missing'].includes(reason)&&!['dispatched','delivered'].includes(state))
    throw fail(422,'Use a delivery question until this demo order has been dispatched.');
   const existing=db.prepare("SELECT 1 FROM support_cases WHERE order_id=? AND sku=? AND reason=? AND state<>'resolved'").get(orderId,sku,reason);

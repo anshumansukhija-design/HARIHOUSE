@@ -5,14 +5,14 @@ import {escapeHtml as h} from '../public/html.mjs';
 import {summaryMarkup} from '../public/order-summary.mjs';
 
 function readSummary(db,id){
- const order=db.prepare(`SELECT o.id,o.created_at,o.subtotal_minor,d.shipping_minor,coalesce(c.discount_minor,0) AS discount_minor
-  FROM orders o LEFT JOIN demo_order_delivery d ON d.order_id=o.id
+ const order=db.prepare(`SELECT o.id,o.created_at,o.subtotal_minor,p.state,d.shipping_minor,coalesce(c.discount_minor,0) AS discount_minor
+  FROM orders o JOIN demo_order_states p ON p.order_id=o.id LEFT JOIN demo_order_delivery d ON d.order_id=o.id
   LEFT JOIN demo_coupon_uses c ON c.order_id=o.id WHERE o.id=?`).get(id);
  if(!order)throw fail(404,'Demo order not found.');
  const {subtotal_minor:subtotalMinor,shipping_minor:shippingMinor,discount_minor:discountMinor}=order;
  const items=db.prepare(`SELECT product_id AS sku,name,quantity,unit_minor AS unitMinor
   FROM order_items WHERE order_id=? ORDER BY product_id`).all(id);
- return {reference:'DEMO-'+order.id.slice(0,8).toUpperCase(),placedAt:order.created_at,subtotalMinor,shippingMinor,discountMinor,
+ return {reference:'DEMO-'+order.id.slice(0,8).toUpperCase(),placedAt:order.created_at,...(order.state==='cancelled'?{cancelled:true}:{}),subtotalMinor,shippingMinor,discountMinor,
   totalMinor:shippingMinor===null?null:subtotalMinor+shippingMinor-discountMinor,...paymentFields(orderPaymentChoice(db,id)),items};
 }
 

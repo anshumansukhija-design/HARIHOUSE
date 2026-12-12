@@ -29,12 +29,12 @@ function filters(req,now,user){
 }
 
 const matching=({state,payment})=>`FROM orders o
- LEFT JOIN order_progress p ON p.order_id=o.id
+ LEFT JOIN demo_order_states p ON p.order_id=o.id
  LEFT JOIN demo_order_delivery d ON d.order_id=o.id
  LEFT JOIN demo_coupon_uses c ON c.order_id=o.id
  LEFT JOIN demo_order_cod pay ON pay.order_id=o.id
- WHERE o.created_at>=? AND o.created_at<?${state?" AND coalesce(p.state,'placed')=?":''}${payment?" AND ("+orderPaymentModeSql+")=?":""}`;
-const columns=`o.id,o.created_at,coalesce(p.state,'placed') AS state,o.subtotal_minor AS items,
+ WHERE o.created_at>=? AND o.created_at<?${state?" AND p.state=?":''}${payment?" AND ("+orderPaymentModeSql+")=?":""}`;
+const columns=`o.id,o.created_at,p.state AS state,o.subtotal_minor AS items,
  coalesce(c.discount_minor,0) AS discount,d.shipping_minor AS delivery,
  o.subtotal_minor-coalesce(c.discount_minor,0)+d.shipping_minor AS total,(${orderPaymentModeSql}) AS payment`;
 const inr=new Intl.NumberFormat('en-IN',{maximumFractionDigits:0});
@@ -59,7 +59,7 @@ export function reportPanel(db,req,user,now){
  const recent=prepared(db,`SELECT ${columns} ${where} ORDER BY o.created_at DESC,o.id DESC LIMIT 20`).all(...f.args);
  const query=new URLSearchParams({from:f.from,to:f.to,state:f.state,payment:f.payment}).toString();
  return `<p>Demo orders only. These are original order amounts, not revenue, money received or refunds.
-  Status reflects the current packing or delivery stage.</p>
+  Amounts include cancelled orders when they match the filters.</p>
  <form method="get" action="${path}">
  <label>From date (IST)<input type="date" name="from" required value="${h(f.from)}" min="2000-01-01" max="2099-12-31"></label>
  <label>Through date (IST)<input type="date" name="to" required value="${h(f.to)}" min="2000-01-01" max="2099-12-31"></label>
