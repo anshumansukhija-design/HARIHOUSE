@@ -1,9 +1,15 @@
-export const PLAN_KEY='hari-house-tree-plan-v1',MAX_SPOTS=12;
+export const PLAN_KEY='hari-house-tree-plan-v1',MAX_SPOTS=12,MAX_SPOT_IDEAS=4;
 import {plantingSpaces as spaces} from './catalogue-browse.mjs';
 export {spaces};
 export const stages=Object.freeze({check:'Still checking',reviewed:'Site reviewed by me',planted:'Planted'});
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
+export const validIdeaSku=value=>typeof value==='string'&&/^[a-z][a-z0-9-]{0,39}$/.test(value)&&!Object.hasOwn(Object.prototype,value);
+function ideasOf(value){
+ if(!Array.isArray(value))return {};
+ const productIdeas=[...new Set(value.filter(validIdeaSku))].slice(0,MAX_SPOT_IDEAS);
+ return productIdeas.length?{productIdeas}:{};
+}
 function clean(value,max,label,optional=false){
  const result=typeof value==='string'?value.trim():'';
  if((!optional&&!result)||result.length>max||/[\x00-\x1f\x7f]/.test(result))throw Error('Check '+label+'.');
@@ -25,7 +31,7 @@ export function readSpots(storage){
  const seen=new Set(),result=[];
  for(const row of rows){
   if(!row||typeof row.id!=='string'||!uuid.test(row.id)||seen.has(row.id)||!Number.isSafeInteger(row.revision)||row.revision<1)continue;
-  try{result.push({id:row.id,revision:row.revision,...fields(row)});seen.add(row.id)}catch{}
+  try{result.push({id:row.id,revision:row.revision,...fields(row),...ideasOf(row.productIdeas)});seen.add(row.id)}catch{}
   if(result.length===MAX_SPOTS)break;
  }
  return result;
@@ -40,7 +46,7 @@ export function saveSpot(storage,id,revision,values){
  const rows=readSpots(storage),index=rows.findIndex(r=>r.id===id),current=rows[index];
  if((current?.revision??0)!==revision)throw Error('This spot changed in another tab. Reopen it before editing.');
  if(index===-1&&rows.length>=MAX_SPOTS)throw Error('You can save up to 12 spots in this browser.');
- const saved={id,revision:revision+1,...fields(values)};
+ const saved={id,revision:revision+1,...fields(values),...ideasOf(current?.productIdeas)};
  if(index===-1)rows.push(saved);
  else rows[index]=saved;
  write(storage,rows);
@@ -50,4 +56,19 @@ export function removeSpot(storage,id,revision){
  const rows=readSpots(storage);
  if(rows.find(r=>r.id===id)?.revision!==revision)throw Error('This spot changed in another tab. Check the latest list before removing it.');
  write(storage,rows.filter(r=>r.id!==id));
+}
+
+
+export function changeSpotIdea(storage,id,revision,sku,save){
+ if(!validIdeaSku(sku))throw Error('Choose a valid product idea.');
+ const rows=readSpots(storage),index=rows.findIndex(r=>r.id===id),current=rows[index];
+ if(!current||current.revision!==revision)throw Error('This spot changed in another tab. Reopen it before editing.');
+ const ids=current.productIdeas??[];
+ if(ids.includes(sku)===save)return current;
+ if(save&&ids.length>=MAX_SPOT_IDEAS)throw Error('You can save up to four product ideas per spot.');
+ const {productIdeas,...spot}=current;
+ const next={...spot,revision:revision+1,...ideasOf(save?[...ids,sku]:ids.filter(value=>value!==sku))};
+ rows[index]=next;
+ write(storage,rows);
+ return next;
 }

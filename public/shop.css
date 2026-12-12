@@ -247,3 +247,8 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
 .recovered-records dl{margin:.25rem 0}
 .recovered-records dt{font-weight:650}
 .recovered-records dd{margin:0 0 .45rem}
+
+#plan-idea{margin-block:1rem;padding:.8rem 1rem;border:1px solid #d9dfd4;border-radius:.6rem}
+.plan-idea-list{padding-inline-start:1.15rem}
+.plan-idea-list li{margin-block:.4rem}
+.plan-idea-list button{margin-inline-start:.6rem}
