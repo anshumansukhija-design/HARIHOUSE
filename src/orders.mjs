@@ -180,29 +180,35 @@ function queryFor(req){
  if(term&&!/^(?:[a-f0-9]{1,8}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(term))
    throw fail(422,'Search using the order reference or full order ID.');
  if(!Number.isInteger(page)||page<1||page>100000)throw fail(422,'Choose a valid order page.');
- return {state,term,page,payment:readOrderPaymentFilter(parsed)};
+ const pending=parsed.get('pending')||'';
+ if(pending&&pending!=='1')throw fail(422,'Choose a valid cancellation request filter.');
+ return {state,term,page,pending,payment:readOrderPaymentFilter(parsed)};
 }
 export function ordersPanel(db,req){
- const {state,term,page,payment}=queryFor(req);
+ const {state,term,page,payment,pending}=queryFor(req);
  const clauses=`FROM orders o JOIN demo_order_states p ON p.order_id=o.id
    LEFT JOIN demo_order_cod pay ON pay.order_id=o.id
-   WHERE (?='' OR substr(o.id,1,length(?))=?) AND (?='' OR (${orderPaymentModeSql})=?)`;
- const params=[term,term,term,payment,payment];
- const rows=db.prepare(`SELECT o.id,o.created_at,o.subtotal_minor,p.state AS state,
+   LEFT JOIN buyer_cancel_requests cr ON cr.order_id=o.id AND cr.status='pending'
+   WHERE (?='' OR cr.order_id IS NOT NULL) AND (?='' OR substr(o.id,1,length(?))=?) AND (?='' OR (${orderPaymentModeSql})=?)`;
+ const params=[pending,term,term,term,payment,payment];
+ const rows=db.prepare(`SELECT o.id,o.created_at,o.subtotal_minor,p.state AS state,cr.order_id IS NOT NULL AS pending,
    (${orderPaymentModeSql}) AS payment ${clauses} AND (?='' OR p.state=?)
    ORDER BY o.created_at DESC,o.id DESC LIMIT 21 OFFSET ?`).all(...params,state,state,(page-1)*20);
  const stats=db.prepare(`SELECT p.state AS state,count(*) AS count
    ${clauses} GROUP BY p.state`).all(...params);
- const url=(n,current=state)=>'/admin/orders?'+new URLSearchParams({state:current,q:term,payment,page:String(n)});
+ const pendingTotal=db.prepare("SELECT count(*) AS count FROM buyer_cancel_requests WHERE status='pending'").get().count;
+ const url=(n,current=state,onlyPending=pending)=>'/admin/orders?'+new URLSearchParams({state:current,q:term,payment,...(onlyPending?{pending:onlyPending}:{}),page:String(n)});
  return `<p>Local demo orders only. No payment is taken and nothing ships.</p>
+ <nav aria-label="Cancellation review"><a href="${h(url(1,state,'1'))}">Pending cancellation requests (${pendingTotal} overall)</a> · <a href="/admin/orders">View all orders</a></nav>
  <p><a href="/admin/orders/pick-list">Build a batch packing list</a></p>
  <ul>${stages.map(s=>`<li><a href="${h(url(1,s))}">${labels[s]} · ${stats.find(r=>r.state===s)?.count??0}</a></li>`).join('')}</ul>
  <form method="get" action="/admin/orders">
   <label>Order status<select name="state"><option value="">All statuses</option>${stages.map(s=>`<option value="${s}" ${s===state?'selected':''}>${labels[s]}</option>`).join('')}</select></label>
   ${orderPaymentFilter(payment)}
+  <label><input type="checkbox" name="pending" value="1" ${pending?'checked':''}> Pending cancellation requests only</label>
   <label>Order reference<input name="q" value="${h(term)}" maxlength="36"></label><button>Filter orders</button>
  </form>
- ${rows.length?`<ul>${rows.slice(0,20).map(r=>`<li><a href="/admin/orders/${h(r.id)}">Demo ${short(r.id)}</a> · ${h(r.created_at)} UTC · ${labels[r.state]} · ${orderPaymentLabel(r.payment)} · Items ${money(r.subtotal_minor)}</li>`).join('')}</ul>`:'<p>No orders match.</p>'}
+ ${rows.length?`<ul>${rows.slice(0,20).map(r=>`<li><a href="/admin/orders/${h(r.id)}">Demo ${short(r.id)}</a>${r.pending?' <strong class="cancel-badge">Cancellation pending</strong>':''} · ${h(r.created_at)} UTC · ${labels[r.state]} · ${orderPaymentLabel(r.payment)} · Items ${money(r.subtotal_minor)}</li>`).join('')}</ul>`:pending?'<p>No pending cancellation requests match these filters.</p>':'<p>No orders match.</p>'}
  <nav aria-label="Order pages">${page>1?`<a href="${h(url(page-1))}">Previous page</a> · `:''}Page ${page}${rows.length>20?` · <a href="${h(url(page+1))}">Next page</a>`:''}</nav>`;
 }
 
