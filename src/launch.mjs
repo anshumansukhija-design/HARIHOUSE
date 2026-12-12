@@ -45,7 +45,7 @@ export function launchPanel(db,user,context){
   ['Catalogue',s.catalogue.variants?'Sample catalogue available':'No published products',
     `${s.catalogue.variants} visible variant(s) and ${s.catalogue.drafts} listing(s) with private or unpublished revisions. Counts do not confirm real products or stock.`,'/admin','Open catalogue'],
   ['Inventory tracking',s.catalogue.untracked?'Demo stock counts missing':s.catalogue.variants?'All visible variants tracked':'No visible variants to count',
-    `${s.catalogue.untracked} visible variant(s) without a recorded stock count. This is not verification of real stock.`,'/admin/inventory','Review SKU inventory'],
+    `${s.catalogue.untracked} visible variant(s) without a recorded stock count. This is not verification of real stock.`,'/admin/inventory?view=opening','Find SKUs needing an opening count'],
   ['Store policies','Publication only',
     s.policies.map(p=>`${policyLabel[p.slug]??'Policy'}: ${p.published?'published':'not published'}${p.pending?' (unpublished draft)':''}`).join(' · ')+'. Published text has not been reviewed by this check.',
     '/admin/policies','Review store policies'],
