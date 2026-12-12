@@ -1,3 +1,4 @@
+import {savedRepliesPath,supportReplyPicker,maxSupportReply} from './saved-support-replies.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,transaction} from './catalogue.mjs';
 import {guestOrderId} from './orders.mjs';
@@ -115,7 +116,7 @@ export function updateSupport(db,user,id,form){
   if(!state)throw fail(422,'Choose the next action for this case.');
   if(action==='resolve'&&db.prepare("SELECT 1 FROM demo_return_reviews WHERE case_id=? AND state='pending'").get(id))
     throw fail(409,'The owner must decide the pending return before this case can be resolved.');
-  const reply=validText(form.get('reply')??'','the shopper-visible reply',500,action!=='review');
+  const reply=validText(form.get('reply')??'','the shopper-visible reply',maxSupportReply,action!=='review');
   const note=validText(form.get('note')??'','the internal note',240);
   const version=row.version+1;
   db.prepare('UPDATE support_cases SET state=?,version=? WHERE id=?').run(state,version,id);
@@ -137,7 +138,7 @@ export function supportQueue(db,req){
   ORDER BY CASE c.state WHEN 'open' THEN 0 WHEN 'in_review' THEN 1 ELSE 2 END,c.created_at,c.id
   LIMIT 21 OFFSET ?`).all(state,state,order,order,(page-1)*20);
  const pageURL=n=>'/admin/support?'+new URLSearchParams({state,order,page:String(n)});
- return `<p>Demo support only. Resolving a case does not cancel an order, refund payment, or change stock.</p>
+ return `<p>Demo support only. Resolving a case does not cancel an order, refund payment, or change stock. <a href="${savedRepliesPath}">Saved support replies</a></p>
  <form method="get"><label>Case status<select name="state"><option value="">All</option>
  ${Object.entries(statusLabel).map(([s,l])=>`<option value="${s}" ${s===state?'selected':''}>${l}</option>`).join('')}</select></label>
  ${order?`<input type="hidden" name="order" value="${h(order)}">`:''}<button>Filter support cases</button></form>
@@ -160,7 +161,8 @@ export function supportDetail(db,user,id){
  ${e.reply?`<p class="support-message">Shopper-visible reply: ${h(e.reply)}</p>`:''}
  ${e.internal_note?`<p class="support-message">Internal note: ${h(e.internal_note)}</p>`:''}</li>`).join('')}</ol>`:'<p>No updates yet.</p>'}
  ${actions.length?`<form method="post"><input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="version" value="${row.version}">
- <label>Shopper-visible reply <textarea name="reply" maxlength="500" rows="4" ${row.state==='in_review'?'required':''}></textarea></label>
+ ${supportReplyPicker(db)}
+ <label>Shopper-visible reply <textarea name="reply" maxlength="${maxSupportReply}" rows="4" ${row.state==='in_review'?'required':''}></textarea></label>
  <label>Internal note (not shown to shopper) <textarea name="note" maxlength="240" rows="3"></textarea></label>
  ${actions.map(([a,l])=>`<button name="action" value="${a}">${l}</button>`).join('')}</form>`:''}`;
 }

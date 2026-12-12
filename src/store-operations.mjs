@@ -9,7 +9,8 @@ export function storeOperations(user){
   ['Reusable templates and rules','Set up common information once. To reuse a product, open it in the catalogue and choose Copy as new draft.',[
    ['/admin/care-templates',owner?'Manage growing care templates':'Browse growing care templates'],
    ...(owner?[['/admin/cancellation-conditions/rules','Manage product cancellation rules']]:[]),
-   ['/admin/messages','Edit order-message templates']
+   ['/admin/messages','Edit order-message templates'],
+   ['/admin/support-replies',owner?'Manage saved support replies':'Browse saved support replies']
   ]],
   ['Delivery rules',owner?'Set coverage and fees for synthetic PINs, then publish the rules.':'Check published test coverage before answering delivery questions.',[
    ['/admin/delivery',owner?'Manage demo delivery rules':'View demo delivery rules']
