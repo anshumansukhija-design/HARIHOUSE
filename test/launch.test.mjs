@@ -23,6 +23,30 @@ test('launch readiness is private, read-only, current, and never reports demo se
   return {cookie,csrf:(await read('/admin',{cookie})).match(/name="csrf" value="([^"]+)"/)[1]};
  };
  const owner=await login('launch-owner','owner'),staff=await login('launch-staff','staff'),path='/admin/launch';
+ await t.test('operations links open authorized GET screens for the signed-in role',async()=>{
+  const hub='/admin/operations';
+  assert.equal((await get(hub)).status,401);
+  for(const [role,user] of [['owner',owner],['staff',staff]]){
+   assert.ok((await read('/admin',user)).includes('href="'+hub+'"'));
+   const response=await get(hub,user);
+   assert.equal(response.status,200);
+   assert.match(response.headers.get('x-robots-tag'),/noindex/);
+   const html=await response.text();
+   const links=new Set(Array.from(html.matchAll(/<a [^>]*href="([^"]+)"/g),match=>match[1]));
+   for(const route of ['/admin/new','/admin/inventory','/admin/orders?pending=1','/admin/returns','/admin/guides','/admin/sitemap','/admin/coupons'])
+    assert.ok(links.has(route),role+' missing '+route);
+   for(const route of ['/admin/launch','/admin/catalogue-backup','/admin/publish-drafts','/admin/bulk-products','/admin/reports/orders'])
+    assert.equal(links.has(route),role==='owner',route);
+   for(const route of links){
+    assert.match(route,/^\/admin(?:[/?]|$)/);
+    const destination=await get(route,user);
+    assert.equal(destination.status,200,role+' '+route);
+    await destination.text();
+   }
+   assert.doesNotMatch(html,/<form|sample-secret-must-not-render/);
+   assert.equal((await post(hub,{action:'publish'},user)).status,404);
+  }
+ });
  assert.equal((await get(path)).status,401);
  assert.equal((await get(path,staff)).status,403);
  assert.doesNotMatch(await read('/admin',staff),/href="\/admin\/launch"/);

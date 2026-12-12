@@ -482,3 +482,7 @@ The photo ZIP is a read-only export, not an import or a recovery rehearsal.
 ### Before-packing cancellation requests
 
 A buyer can use the private tracking link to request cancellation once while the demo order is Placed. Refreshing tracking only reads the current status. An owner can approve or decline on the matching Admin order. Packing may proceed while review is pending; starting packing closes the request. Direct owner cancellation also resolves a pending request. Only completed cancellation credits tracked demo stock. Decisions are visible on the tracking page without internal notes or operator identities. No refunds or outbound messages are generated.
+
+## Store operations
+
+Open **Admin → Store operations** for tasks available to the signed-in role. The [owner operations launch gate](docs/store-operations-gate.md) maps routine business tasks to their in-app paths, acceptance exercises and remaining gaps.
