@@ -45,7 +45,7 @@ const orderId=value=>typeof value==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[
 const quantity=n=>Number.isSafeInteger(n)&&n>=1&&n<=99;
 const money=n=>Number.isSafeInteger(n)&&n>=0;
 
-export function checkOperationsBackup(text){
+export function parseOperationsBackup(text){
  if(typeof text!=='string'||new TextEncoder().encode(text).length>maxOperationsBytes)
   throw Error('Choose an operations backup no larger than 8 MiB.');
  let doc;
@@ -100,7 +100,10 @@ export function checkOperationsBackup(text){
    data.demo_coupon_allocations.some(row=>!indexes.get('demo_coupon_uses').has(JSON.stringify([row.order_id]))||
    !indexes.get('order_items').has(JSON.stringify([row.order_id,row.sku]))))
   throw Error('A coupon record has a broken link in the backup.');
- return {generatedAt:doc.generatedAt,listings:catalogue.listingCount,variants:catalogue.variantCount,
+ const summary={generatedAt:doc.generatedAt,listings:catalogue.listingCount,variants:catalogue.variantCount,
   orders:orders.size,orderItems:data.order_items.length,stockMovements:data.stock_movements.length,
   supportCases:data.support_cases.length,returns:data.demo_return_reviews.length};
+ return {doc,summary};
 }
+
+export const checkOperationsBackup=text=>parseOperationsBackup(text).summary;

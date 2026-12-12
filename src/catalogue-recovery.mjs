@@ -39,9 +39,7 @@ function rebuild(db,doc){
  });
 }
 
-export function rehearseCatalogueRecovery(raw){
- const summary=checkCatalogueBackup(raw);
- const doc=JSON.parse(raw);
+export function withScratchCatalogue(doc,work){
  const workingListings=new Set(doc.workingVariants.map(v=>v.listing_id));
  const publicListings=new Set(doc.publishedVariants.map(v=>v.listing_id));
  if(doc.listings.some(l=>!workingListings.has(l.id)))throw Error('A listing is missing its working variants.');
@@ -51,20 +49,32 @@ export function rehearseCatalogueRecovery(raw){
   try{rebuild(scratch,doc)}catch{
    throw Error('The backup could not be rebuilt in a scratch database. Check variant positions or record constraints.');
   }
-  if(scratch.prepare('PRAGMA quick_check').all().some(r=>r.quick_check!=='ok')||
-     scratch.prepare('PRAGMA foreign_key_check').all().length){
-   throw Error('The scratch catalogue failed an integrity check.');
+  return work(scratch);
+ }finally{scratch.close()}
+}
+
+export function verifyScratchCatalogue(scratch,doc){
+ if(scratch.prepare('PRAGMA quick_check').all().some(r=>r.quick_check!=='ok')||
+    scratch.prepare('PRAGMA foreign_key_check').all().length){
+  throw Error('The scratch database failed an integrity check.');
+ }
+ const restored=JSON.parse(JSON.stringify(catalogueSnapshot(scratch,Date.parse(doc.generatedAt))));
+ for(const [section,key] of Object.entries(rowKey)){
+  if(!isDeepStrictEqual(restored[section],doc[section].toSorted(comparer(key)))){
+   throw Error('The rebuilt '+section+' did not match the backup.');
   }
-  const restored=JSON.parse(JSON.stringify(catalogueSnapshot(scratch,Date.parse(doc.generatedAt))));
-  for(const [section,key] of Object.entries(rowKey)){
-   if(!isDeepStrictEqual(restored[section],doc[section].toSorted(comparer(key)))){
-    throw Error('The rebuilt '+section+' did not match the backup.');
-   }
-  }
+ }
+}
+
+export function rehearseCatalogueRecovery(raw){
+ const summary=checkCatalogueBackup(raw);
+ const doc=JSON.parse(raw);
+ return withScratchCatalogue(doc,scratch=>{
+  verifyScratchCatalogue(scratch,doc);
   return {
    backupTimeUtc:summary.generatedAt,listings:summary.listingCount,workingVariants:summary.variantCount,
    publishedVariants:summary.publishedCount,trackedStockCounts:summary.trackedCount,
    recoveryScope:'in-memory catalogue only',storeChanged:false
   };
- }finally{scratch.close()}
+ });
 }

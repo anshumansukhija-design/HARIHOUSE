@@ -1,24 +1,27 @@
+import {recentOwnerAuth} from './staff-access.mjs';
+import {maxOperationsBytes} from '../public/operations-backup-format.mjs';
 import {fail} from './catalogue.mjs';
 import {MAX_BACKUP_BYTES} from '../public/catalogue-backup-format.mjs';
 
-async function readBackup(req){
+async function readBackup(req,maxBytes=MAX_BACKUP_BYTES,label='catalogue'){
  if(!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type']??''))
-  throw fail(415,'Choose a catalogue JSON file.');
- const message='Choose a backup no larger than 4 MB.';
- if(Number(req.headers['content-length'])>MAX_BACKUP_BYTES)throw fail(413,message);
+  throw fail(415,'Choose a '+label+' JSON file.');
+ const message='Choose a backup no larger than '+(maxBytes/1048576)+' MiB.';
+ if(Number(req.headers['content-length'])>maxBytes)throw fail(413,message);
  const chunks=[];
  let bytes=0;
  // Do not retain or drain an arbitrarily large body after the limit.
  for await(const chunk of req.iterator({destroyOnReturn:false})){
   bytes+=chunk.length;
-  if(bytes>MAX_BACKUP_BYTES)throw fail(413,message);
+  if(bytes>maxBytes)throw fail(413,message);
   chunks.push(chunk);
  }
  try{return new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,bytes))}
  catch{throw fail(422,'The backup must be a UTF-8 JSON file.')}
 }
 
-export async function adminRehearsal(req,res,headers,user){
+let operationsBusy=false;
+export async function adminRehearsal(req,res,headers,user,operations=null){
  const respond=(status,body)=>res.writeHead(status,{...headers,'Content-Type':'application/json; charset=utf-8',
   'X-Robots-Tag':'noindex, nofollow',...(status===413?{Connection:'close'}:{})}).end(JSON.stringify(body));
  try{
@@ -28,6 +31,21 @@ export async function adminRehearsal(req,res,headers,user){
   }
   if(user.role!=='owner')throw fail(403,'Only the owner can run a recovery rehearsal.');
   if(req.headers['x-hari-csrf']!==user.csrf)throw fail(403,'Reopen Admin before running the rehearsal.');
+  if(operations){
+   const fresh=()=>recentOwnerAuth(operations.db,user,operations.hash);
+   if(!fresh())throw fail(403,'Sign in again as owner before starting a rehearsal.');
+   if(operationsBusy)throw fail(429,'Another operations rehearsal is already running.');
+   operationsBusy=true;
+   try{
+    const raw=await readBackup(req,maxOperationsBytes,'demo operations');
+    const {rehearseOperations}=await import('./operations-recovery.mjs');
+    if(!fresh())throw fail(403,'Sign in again as owner before starting a rehearsal.');
+    let report;
+    try{report=rehearseOperations(raw)}
+    catch{throw fail(422,'The file could not rebuild matching demo operations in temporary memory. Check the file and try a fresh export.')}
+    return respond(200,{report});
+   }finally{operationsBusy=false;}
+  }
   const raw=await readBackup(req);
   const {rehearseCatalogueRecovery}=await import('./catalogue-recovery.mjs');
   let report;

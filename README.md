@@ -379,7 +379,12 @@ In the same Admin screen, **Check operations backup** opens a saved
 operations JSON file in the browser. It checks the version, catalogue
 structure, duplicate keys and selected links between orders, stock,
 support and coupons. It shows counts, never sends the file to the server
-or changes the store, and does not prove recoverability.
+or changes the store, and does not prove recoverability. A recently
+signed-in owner can then explicitly choose **Run operations recovery
+rehearsal**. Only this step sends the file to the local server. It rebuilds
+the saved business records in disposable SQLite memory, verifies integrity
+and equality, and returns counts. No previous credentials, retry keys,
+tracking links or photos are recovered. The current store is never changed.
 
 ### Rehearse catalogue recovery safely
 
