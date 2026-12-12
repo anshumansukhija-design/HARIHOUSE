@@ -1,3 +1,4 @@
+import {cancellationRulePanel,cancellationRuleSelector,editCancellationRule,skuCancellationRule} from './product-cancellation.mjs';
 import {cancellationSettingsPath,cancellationConditionsPanel,saveCancellationConditions} from './cancellation-conditions.mjs';
 import {exportOperationsBackup,operationsBackupPanel} from './operations-backup.mjs';
 import {manageStaff,staffPanel,staffCodePanel} from './staff-access.mjs';
@@ -53,7 +54,7 @@ function input(label,name,value='',attrs='required'){
 function select(label,name,values,current){
   return `<label>${label}<select name="${name}">${values.map(v=>`<option ${v===current?'selected':''}>${h(v)}</option>`).join('')}</select></label>`;
 }
-function editor(user,listing,variant){
+function editor(db,user,listing,variant){
   const [pack,...note]=(variant?.details??'').split(' · ');
   const action=variant?'edit':listing?'variant':'create';
   return `<form method="post" action="/admin/${listing?listing.id+'/':''}${action}">
@@ -67,6 +68,7 @@ function editor(user,listing,variant){
     ${input('Price (INR paise)','price',variant?.price_minor,'type="number" required min="0" step="1"')}
     ${input('Parcel weight (grams, optional)','weight',variant?.parcel_g,'type="number" min="1" step="1"')}
     ${select('Shipping class','shipping',shippingClasses,variant?.shipping)}
+    ${cancellationRuleSelector(db,variant?.id)}
     <button>Save draft</button></form>`;
 }
 
@@ -132,6 +134,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const form=post ? await readForm(req) : null;
     const parts=path.split('/').slice(2);
     const orderRoute=/^\/admin\/orders\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(\/(?:packing-slip|summary|cancel|approve-request|decline-request))?$/.exec(path);
+    const cancellationRuleRoute=/^\/admin\/cancellation-conditions\/rules(?:\/([1-9][0-9]{0,8})(?:\/(save|publish))?)?$/.exec(path);
     const caseRoute=/^\/admin\/support\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(path);
     const returnRoute=/^\/admin\/returns\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(path);
     const guideRoute=/^\/admin\/guides\/([a-z][a-z0-9-]{0,59})(?:\/(save|publish|unpublish|preview))?$/.exec(path);
@@ -141,6 +144,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const integrationContext={origin,refs:integrationRefs,smtpCapturePort};
     if(post){
       if(form.get('csrf')!==user.csrf)throw fail(403,'Invalid form token.');
+      if(path===cancellationSettingsPath+'/rules/new'||cancellationRuleRoute?.[2]){
+        const id=editCancellationRule(db,user,cancellationRuleRoute?.[1],cancellationRuleRoute?.[2]??'new',form);
+        return redirect(cancellationSettingsPath+'/rules/'+id);
+      }
       if([cancellationSettingsPath+'/save',cancellationSettingsPath+'/publish'].includes(path)){
         saveCancellationConditions(db,user,form,parts[1]);
         return redirect(cancellationSettingsPath);
@@ -320,6 +327,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(path==='/admin/support')return reply(200,screen('Demo order support',supportQueue(db,req)));
     if(caseRoute)return reply(200,screen('Demo support case',supportDetail(db,user,caseRoute[1])));
     if(path==='/admin/orders/pick-list')return reply(200,screen('Build a packing list',pickListPanel(db,req,user)));
+    if(cancellationRuleRoute&&!cancellationRuleRoute[2])return reply(200,screen('Product cancellation rules',cancellationRulePanel(db,user,cancellationRuleRoute[1]??null)));
     if(path===cancellationSettingsPath)return reply(200,screen('Cancellation conditions',cancellationConditionsPanel(db,user)));
     if(path==='/admin/orders')return reply(200,screen('Demo orders',ordersPanel(db,req)));
     if(['/approve-request','/decline-request','/cancel'].includes(orderRoute?.[2]))throw fail(405,'Use the cancellation form on the order page.');
@@ -357,11 +365,11 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         <h2>Recent activity</h2><ol>${history.map(r=>`<li>${h(r.at)} UTC · ${h(r.actor)} · ${h(r.action)} · ${h(r.target)}${r.sku?` / ${h(r.sku)}`:''} · v${r.version}</li>`).join('')}</ol>
         <form method="post" action="/admin/logout">${hidden('csrf',user.csrf)}<button>Sign out</button></form>`));
     }
-    if(path==='/admin/new')return reply(200,screen('Create draft',editor(user)));
+    if(path==='/admin/new')return reply(200,screen('Create draft',editor(db,user)));
     if(parts.length===2&&parts[0]==='preview'){
       const p=db.prepare('SELECT p.*,l.care FROM products p JOIN listings l ON l.id=p.listing_id WHERE p.id=?').get(parts[1]);
       if(!p)throw fail(404,'Variant not found.');
-      return reply(200,productPage(p,db.prepare('SELECT id,name FROM products WHERE listing_id=?').all(p.listing_id),true,null,careProfile(db,p.listing_id,true),productSeo(db,p.id,true),variantPhotoInfo(db,p.id,true)));
+      return reply(200,productPage(p,db.prepare('SELECT id,name FROM products WHERE listing_id=?').all(p.listing_id),true,null,careProfile(db,p.listing_id,true),productSeo(db,p.id,true),variantPhotoInfo(db,p.id,true),skuCancellationRule(db,p.id,true)));
     }
     if(parts.length!==2||parts[0]!=='listing')throw fail(404,'Page not found.');
     const l=db.prepare('SELECT * FROM listings WHERE id=?').get(parts[1]);
@@ -372,10 +380,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const openedSeo=new URL(req.url,'http://localhost').searchParams.get('seo');
     const actionLabel={publish:l.retired?'Restore and publish':l.status==='active'?'Publish revision':'Publish listing',unpublish:'Retire listing'};
     return reply(200,screen(l.id,`<p>${h(listingState(l))} · Working revision ${l.version}</p>
-      ${variants.map(v=>`<section><h2>${h(v.name)}</h2><a href="/admin/preview/${h(v.id)}">Preview ${h(v.id)}</a>${editor(user,l,v)}${photoPanel(db,l,v,user)}${seoEditor(l,v,user,productSeo(db,v.id,true),v.id===openedSeo)}</section>`).join('')}
+      ${variants.map(v=>`<section><h2>${h(v.name)}</h2><a href="/admin/preview/${h(v.id)}">Preview ${h(v.id)}</a>${editor(db,user,l,v)}${photoPanel(db,l,v,user)}${seoEditor(l,v,user,productSeo(db,v.id,true),v.id===openedSeo)}</section>`).join('')}
       ${careEditor(l,user,careProfile(db,l.id,true))}
       <script src="/product-photo.js" type="module"></script>
-      <details><summary>Add variant</summary>${editor(user,l)}</details>
+      <details><summary>Add variant</summary>${editor(db,user,l)}</details>
       ${user.role==='owner'?actions.map(action=>`<form method="post" action="/admin/${h(l.id)}/${action}">${hidden('csrf',user.csrf)}${hidden('version',l.version)}<button>${actionLabel[action]}</button></form>`).join(''):''}`));
   }catch(error){
     if(!error.status)throw error;

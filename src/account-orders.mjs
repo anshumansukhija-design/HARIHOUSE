@@ -1,4 +1,5 @@
-import {currentCancellationConditions,requestCancellationConditions,cancellationWindowOpen,cancellationConditionsText,deadlineForCancellation} from './cancellation-conditions.mjs';
+import {effectiveCancellationConditions,displayOrderCancellationRules} from './product-cancellation.mjs';
+import {currentCancellationConditions,requestCancellationConditions,cancellationWindowOpen,deadlineForCancellation} from './cancellation-conditions.mjs';
 import {fail} from './catalogue.mjs';
 import {requireShopper,requireShopperWrite} from './shopper-data.mjs';
 import {accountOrderSummary} from './order-summary.mjs';
@@ -42,18 +43,19 @@ const cancellationMessages={
 function cancellationPanel(db,order,id,csrf,status,now){
  const saved=status?requestCancellationConditions(db,id):null;
  const conditions=saved??(!status?currentCancellationConditions(db):null);
+ const effective=effectiveCancellationConditions(db,id,conditions);
  const dated={created_at:order.placedAt};
- const deadline=conditions?deadlineForCancellation(dated,conditions):null;
+ const deadline=conditions?deadlineForCancellation(dated,effective):null;
  let content;
  if(status)content=`<p><strong>${h(cancellationMessages[status])}</strong></p>`;
- else if(order.state==='placed'&&!cancellationWindowOpen(dated,conditions,now))content='<p>The cancellation request window has ended.</p>';
+ else if(order.state==='placed'&&!cancellationWindowOpen(dated,effective,now))content='<p>The cancellation request window has ended.</p>';
  else if(order.state==='placed')content=`<p>Review the conditions above before sending a whole-order request.</p>
  <form action="${ordersPath}/${id}/request-cancellation" method="post"><input type="hidden" name="csrf" value="${h(csrf)}"><input type="hidden" name="conditions_revision" value="${conditions.revision}"><button class="pill" type="submit">Request cancellation</button></form>`;
  else if(order.state==='cancelled')content='<p>This demo order is already cancelled.</p>';
  else content='<p>This order has reached packing or a later stage. Cancellation requests are closed.</p>';
  return `<section class="order-cancellation" aria-labelledby="cancellation-title"><h2 id="cancellation-title">Cancellation</h2>
- <h3>Cancellation conditions${conditions?' · Version '+conditions.revision:''}</h3>
- ${conditions?cancellationConditionsText(conditions):'<p>Conditions were not saved with this earlier request.</p>'}
+ <h3>Cancellation conditions${conditions&&effective.hasDefault?' · Version '+conditions.revision:''}</h3>
+ ${conditions?displayOrderCancellationRules(effective,conditions):'<p>Conditions were not saved with this earlier request.</p>'}
  ${deadline!==null?`<p>Request deadline: ${h(date.format(deadline))} IST, or earlier if packing starts.</p>`:''}
  ${content}</section>`;
 }

@@ -41,10 +41,10 @@ export function cancellationWindowOpen(order,conditions,now){
  return deadline===null||now<deadline;
 }
 
-export function cancellationConditionsText(conditions){
+export function cancellationConditionsText(conditions,product=false){
  const window=conditions.window_minutes;
  return `<ul>
- <li>These conditions apply to the entire demo order.</li>
+ ${product?'':'<li>These conditions apply to the entire demo order.</li>'}
  <li>${window?`Send the request within ${window} minute${window===1?'':'s'} of placing the order and before packing starts.`:'Send the request before packing starts.'}</li>
  <li>Submitting a request does not cancel the order. The owner reviews it, and packing can close a pending request.</li>
  </ul>${conditions.notes?`<div class="policy-text"><p>${h(conditions.notes)}</p></div>`:''}`;
@@ -81,6 +81,7 @@ export function cancellationConditionsPanel(db,user){
  const hidden=`<input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="version" value="${draft.version}">`;
  return `<p><a href="/admin/orders">Back to Demo orders</a></p>
  <p>Applies to new signed-in whole-order requests. Existing requests keep the version the customer saw. A time limit affects submission only, not how long you have to act on a pending request.</p>
+ <p><a href="${path}/rules">Manage reusable product rules</a></p>
  <div class="cancellation-grid">
  <section><h2>Edit draft</h2><form action="${path}/save" method="post">${hidden}
  <label>Request window in minutes after ordering (0 means until packing starts)<input name="window_minutes" type="number" min="0" max="10080" required value="${draft.window_minutes}"></label>
