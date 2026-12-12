@@ -1,3 +1,4 @@
+import {migrateOwnerAccess} from './owner-access.mjs';
 import {photoBytes} from './product-photo.mjs';
 import {demoCodEnabled,migrateDemoPayment,orderPaymentChoice,paymentChoice,paymentFields,saveOrderPaymentChoice} from './demo-payment.mjs';
 import {migratePolicies,policyPage} from './policies.mjs';
@@ -115,6 +116,7 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
  migrateReservations(db);
  migrateReorderLevels(db);
  migrateDelivery(db);
+ migrateOwnerAccess(db);
  migrateOrders(db);
  migrateDemoPayment(db);
  migrateSupport(db);

@@ -1,3 +1,4 @@
+import {issueSession,enroll,enrollmentOpen,passphraseLogin} from './owner-access.mjs';
 import {storeOperations} from './store-operations.mjs';
 import {photoBytes,photoPanel,receivePhoto} from './product-photo.mjs';
 import {packingList,pickListPanel} from './pick-list.mjs';
@@ -27,7 +28,7 @@ import {advanceOrder,cancelOrder,declineRequest,orderDetails,ordersPanel} from '
 import {deliveryPanel,deliveryLines,quoteDelivery,updateDelivery} from './delivery.mjs';
 import {recordMovement,inventoryOverview,stockDetail,saveReorderLevel,restockDownload} from './inventory.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
-import {digest,token,transaction,fail,save,careProfile,productSeo,variantPhotoInfo,saveVariantPhoto,listingState,types,shippingClasses,audit} from './catalogue.mjs';
+import {digest,transaction,fail,save,careProfile,productSeo,variantPhotoInfo,saveVariantPhoto,listingState,types,shippingClasses} from './catalogue.mjs';
 import {productPage} from './product-page.mjs';
 
 function screen(title,content){
@@ -77,18 +78,14 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
   try{
     const post=req.method==='POST';
     if(!post && req.method!=='GET')throw fail(405,'Method unavailable.');
-    if(post && req.headers.origin!=='http://'+host && req.headers.origin!=='https://'+host)throw fail(403,'Open the local admin form.');
-    if(path==='/admin/login'){
-      if(!post)return reply(200,screen('Local sign-in','<form method="post"><label>One-time code<input name="code" type="password" required autocomplete="off"></label><button>Sign in</button></form>'));
+    if(post && req.headers.origin!==(req.socket.encrypted?'https://':'http://')+host)throw fail(403,'Open the local admin form.');
+    if(path==='/admin/login'||path==='/admin/passphrase-login'){
+      if(!post)return reply(200,screen('Local sign-in','<form method="post" action="/admin/login"><label>One-time code<input name="code" type="password" required autocomplete="off"></label><button>Sign in</button></form><h2>Enrolled owner</h2><form method="post" action="/admin/passphrase-login"><label>Operator name<input name="name" required maxlength="32" autocomplete="username"></label><label>Passphrase<input type="password" name="passphrase" required maxlength="256" autocomplete="current-password"></label><button>Sign in with passphrase</button></form>'));
       const form=await readForm(req);
-      const session=transaction(db,()=>{
+      const session=path==='/admin/passphrase-login'?await passphraseLogin(db,form):transaction(db,()=>{
         const ticket=db.prepare('DELETE FROM tickets WHERE hash=? AND expires>? RETURNING actor').get(digest(form.get('code')??''),Date.now());
         if(!ticket)throw fail(401,'Code invalid or expired.');
-        const secret=token();
-        db.prepare('DELETE FROM sessions WHERE expires<=?').run(Date.now());
-        db.prepare('INSERT INTO sessions VALUES(?,?,?,?)').run(digest(secret),ticket.actor,token(),Date.now()+3600000);
-        audit(db,ticket.actor,'sign-in',ticket.actor,0);
-        return secret;
+        return issueSession(db,ticket.actor,true);
       });
       res.setHeader('Set-Cookie','__Host-hari='+session+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=3600');
       return redirect('/admin');
@@ -120,6 +117,11 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const integrationContext={origin,refs:integrationRefs,smtpCapturePort};
     if(post){
       if(form.get('csrf')!==user.csrf)throw fail(403,'Invalid form token.');
+      if(path==='/admin/owner-access'){
+        await enroll(db,user,digest(cookie[1]),form);
+        res.setHeader('Set-Cookie','__Host-hari=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0');
+        return redirect('/admin/login');
+      }
       if(photo?.[2]==='remove'){
         const listing=saveVariantPhoto(db,user,photo[1],form.get('version'),null,null);
         return redirect('/admin/listing/'+listing);
@@ -292,6 +294,15 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     }
     if(path==='/admin/inventory')return reply(200,screen('SKU inventory',inventoryOverview(db,req,user)));
     if(parts.length===2&&parts[0]==='inventory')return reply(200,screen('Stock for '+parts[1],stockDetail(db,user,parts[1])));
+    if(path==='/admin/owner-access'){
+      const fresh=enrollmentOpen(db,user,digest(cookie[1]));
+      const configured=db.prepare('SELECT 1 FROM owner_passphrases WHERE actor=?').get(user.name);
+      return reply(200,screen('Local owner access',`<p>Passphrase sign-in is ${configured?'enabled':'off'} for ${h(user.name)}.</p>
+        ${fresh?`<form method="post">${hidden('csrf',user.csrf)}<p>Saving signs out all your sessions. Use at least 15 characters and at most 256 UTF-8 bytes.</p>
+        <label>New passphrase<input name="passphrase" type="password" required minlength="15" maxlength="256" autocomplete="new-password"></label>
+        <label>Confirm passphrase<input name="confirm" type="password" required maxlength="256" autocomplete="new-password"></label><button>Save local passphrase</button></form>`:
+        '<p>To enroll or rotate, sign in with a new local owner ticket and open this page within five minutes.</p><a href="/admin/login">Open local sign-in</a>'}`));
+    }
     if(path==='/admin/operations')return reply(200,screen('Store operations',storeOperations(user)));
     if(path==='/admin'){
       const rows=db.prepare('SELECT * FROM listings ORDER BY rowid DESC').all();
