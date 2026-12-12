@@ -62,7 +62,7 @@ async function cancellationForm(req){
 
 export async function accountOrders(db,req,res,path,headers,now,enabled){
  const reply=(status,title,body,printable=false)=>res.writeHead(status,{
-  ...headers,'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','X-Robots-Tag':'noindex, nofollow',
+  ...headers,'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'same-origin',
  }).end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
  <title>${title} | Hari House</title><link rel="stylesheet" href="/shop.css">${printable?'<script type="module" src="/print-order.js"></script>':''}</head>
  <body class="order-summary"><main class="wrap admin">${body}</main></body></html>`);

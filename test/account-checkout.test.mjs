@@ -97,6 +97,7 @@ test('account checkout isolates stock holds, follows policy and saves one accoun
  assert.equal(firstPage.status,200);
  assert.equal(firstPage.headers.get('Cache-Control'),'private, no-store');
  assert.equal(firstPage.headers.get('X-Robots-Tag'),'noindex, nofollow');
+ assert.equal(firstPage.headers.get('Referrer-Policy'),'same-origin');
  assert.ok((await firstPage.text()).includes(detail));
  assert.match(await (await get(first.auth,'/account')).text(),/href="\/account\/orders">My Orders<\/a>/);
  assert.match(await (await get(other.auth,orders)).text(),/no demo orders yet/);
