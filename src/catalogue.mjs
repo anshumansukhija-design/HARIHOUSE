@@ -1,3 +1,4 @@
+import {publishSkuCancellationRules,assignDraftCancellationRule} from './product-cancellation.mjs';
 import {lightOptions,publishedSpaces,validPlantingSpace} from '../public/catalogue-browse.mjs';
 import {randomBytes, createHash} from 'node:crypto';
 
@@ -242,6 +243,7 @@ export function createCatalogueDrafts(db,user,forms,{preview=false}={}){
 }
 
 function setListingPublication(db,id,version,active){
+  publishSkuCancellationRules(db,id,active);
   db.prepare('DELETE FROM published_variants WHERE listing_id=?').run(id);
   db.prepare('UPDATE listing_care_profiles SET published=CASE WHEN ? THEN draft ELSE NULL END WHERE listing_id=?').run(active?1:0,id);
   db.prepare(`UPDATE product_search_settings SET
@@ -336,6 +338,7 @@ export function save(db,user,id,form,action) {
             .run(v.name,v.details,v.price,v.weight,v.shipping,v.sku);
         }else addVariant(db,id,v);
       }
+      assignDraftCancellationRule(db,v.sku,form.get('cancellation_rule'));
     }
     audit(db,user.name,action,id,version,['create','edit','variant','product-seo'].includes(action)?form.get('sku'):null);
     return id;

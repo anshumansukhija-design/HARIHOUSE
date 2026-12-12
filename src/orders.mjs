@@ -1,4 +1,5 @@
-import {migrateCancellationConditions,currentCancellationConditions,requestCancellationConditions,cancellationWindowOpen,cancellationConditionsText,cancellationSettingsPath} from './cancellation-conditions.mjs';
+import {migrateProductCancellation,effectiveCancellationConditions,displayOrderCancellationRules} from './product-cancellation.mjs';
+import {migrateCancellationConditions,currentCancellationConditions,requestCancellationConditions,cancellationWindowOpen,cancellationSettingsPath} from './cancellation-conditions.mjs';
 import {orderPaymentChoice,orderPaymentFilter,orderPaymentLabel,orderPaymentModeSql,readOrderPaymentFilter} from './demo-payment.mjs';
 import {savedCouponUse} from './coupons.mjs';
 import {createHash,createHmac,randomBytes} from 'node:crypto';
@@ -64,6 +65,7 @@ export function migrateOrders(db){
   ) STRICT;
  `);
  migrateCancellationConditions(db);
+ migrateProductCancellation(db);
  db.prepare('INSERT OR IGNORE INTO local_tracking_secret VALUES(1,?)').run(randomBytes(32).toString('hex'));
 }
 
@@ -114,8 +116,9 @@ export function requestAccountCancellation(db,profile,id,revision,now){
   const existing=requestStatus(db,id);
   if(existing)return {status:existing};
   const order=adminOrder(db,id),conditions=currentCancellationConditions(db);
-  if(revision!==String(conditions.revision))throw fail(409,'Cancellation conditions changed. Reopen the order and review them before requesting cancellation.');
-  if(!cancellationWindowOpen(order,conditions,now))throw fail(409,'The cancellation request window has ended.');
+  const effective=effectiveCancellationConditions(db,id,conditions);
+  if(effective.hasDefault&&revision!==String(conditions.revision))throw fail(409,'Cancellation conditions changed. Reopen the order and review them before requesting cancellation.');
+  if(!cancellationWindowOpen(order,effective,now))throw fail(409,'The cancellation request window has ended.');
   const result=recordCancellationRequest(db,id);
   db.prepare('INSERT INTO cancellation_request_conditions VALUES(?,?)').run(id,conditions.revision);
   return result;
@@ -237,12 +240,13 @@ function requestPanel(db,user,order,manual){
  if(!status&&!linked)return manual;
  const captured=status?requestCancellationConditions(db,order.id):null;
  const conditions=captured??(!status&&linked?currentCancellationConditions(db):null);
+ const effective=effectiveCancellationConditions(db,order.id,conditions);
  const choices={pending:'Pending owner review',approved:'Approved',declined:'Declined',packing:'Closed when packing started'};
  const form=(action,label)=>`<form method="post" action="/admin/orders/${h(order.id)}/${action}">
  <input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="version" value="${order.version}"><button>${label}</button></form>`;
  return `<div class="cancellation-grid">
  <section aria-labelledby="review-conditions"><h2 id="review-conditions">Cancellation conditions</h2>
- ${conditions?`<p>${captured?'Shown to the customer when they submitted':'Current conditions for new requests'} · Version ${conditions.revision}</p>${cancellationConditionsText(conditions)}`:
+ ${conditions?`<p>${captured?'Shown to the customer when they submitted':'Current conditions for new requests'} ${effective.hasDefault?' · Store default · Version '+conditions.revision:''}</p>${displayOrderCancellationRules(effective,conditions)}`:
   '<p>No saved conditions on this request. It may predate versioned conditions or have come from legacy guest tracking.</p>'}</section>
  <section aria-labelledby="review-decision"><h2 id="review-decision">Cancellation decision</h2>
  <p>Current fulfilment status: <strong>${labels[order.state]}</strong></p>

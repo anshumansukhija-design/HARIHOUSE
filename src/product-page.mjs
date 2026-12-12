@@ -1,3 +1,4 @@
+import {cancellationConditionsText} from './cancellation-conditions.mjs';
 import {careDetails} from './plant-care.mjs';
 import {escapeHtml} from '../public/html.mjs';
 
@@ -14,7 +15,7 @@ export function missingProduct() {
   return page('Product not found', '<h1>Product not found</h1><p>This link does not match a product in our sample catalogue.</p><a class="pill" href="/#shop">Browse garden essentials</a>');
 }
 
-export function productPage(product, variants=[], preview=false, recordedBalance, profile=null, seo={}, photo=null) {
+export function productPage(product, variants=[], preview=false, recordedBalance, profile=null, seo={}, photo=null, cancellationRule=null) {
   const [pack, ...notes] = product.details.split(' · ');
   const noteLabel = product.id === 'pot' ? 'Material and design' : 'Example use';
   const price = new Intl.NumberFormat('en-IN', {style: 'currency', currency: 'INR'}).format(product.price_minor / 100);
@@ -50,6 +51,9 @@ export function productPage(product, variants=[], preview=false, recordedBalance
     </section>`}
     <dl><dt>What’s included</dt><dd>${escapeHtml(pack)}</dd>
     ${notes.length ? `<dt>${noteLabel}</dt><dd>${escapeHtml(notes.join(' · '))}</dd>` : ''}</dl>
+    ${cancellationRule?`<details><summary>Cancellation conditions · ${escapeHtml(cancellationRule.title)}</summary>
+      ${cancellationConditionsText(cancellationRule,true)}
+      <p>For whole-order requests with multiple products, the earliest cutoff applies.</p></details>`:''}
     ${careDetails(profile)}
     ${product.care ? `<h2>Care notes</h2><p>${escapeHtml(product.care)}</p>` : ''}
     ${variants.length>1 ? `<nav aria-label="Product variants"><h2>Choose a variant</h2><ul>${variants.map(v=>`<li><a href="${preview?'/admin/preview/':'/products/'}${encodeURIComponent(v.id)}">${escapeHtml(v.name)}</a></li>`).join('')}</ul></nav>` : ''}

@@ -1,3 +1,4 @@
+import {skuCancellationRule} from './product-cancellation.mjs';
 import {accountCheckout,migrateAccountCheckout} from './account-checkout.mjs';
 import {accountCart,migrateAccountCart} from './account-cart.mjs';
 import {accountSaved,migrateAccountSaved} from './account-saved-items.mjs';
@@ -255,7 +256,7 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
     const product=match && getProduct.get(match[1]);
     const seo=product?productSeo(db,product.id):null;
     return res.writeHead(product ? 200 : 404,{...headers,...(seo?.noindex?{'X-Robots-Tag':'noindex, follow'}:{}),'Content-Type':'text/html; charset=utf-8'})
-      .end(product ? productPage(product,siblings.all(product.listing_id),false,availableStock(db,product.id,now()),careProfile(db,product.listing_id),seo,variantPhotoInfo(db,product.id)) : missingProduct());
+      .end(product ? productPage(product,siblings.all(product.listing_id),false,availableStock(db,product.id,now()),careProfile(db,product.listing_id),seo,variantPhotoInfo(db,product.id),skuCancellationRule(db,product.id)) : missingProduct());
    }
    if(req.method==='GET'&&path.startsWith('/policies/')){
     try{

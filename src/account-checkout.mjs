@@ -1,3 +1,4 @@
+import {captureOrderCancellationRules} from './product-cancellation.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,transaction} from './catalogue.mjs';
 import {normalizeCoupon,quoteDemoCheckout} from './coupons.mjs';
@@ -109,6 +110,7 @@ export async function accountCheckout(db,req,now,enabled,port,input,{catalogueLi
   if(readAccountCart(db,profile).revision!==current.cart_revision)throw fail(409,'Your cart changed. Release the hold and review it again.');
   const placed=saveOrderInTransaction(JSON.parse(hold.cart_json),current.request_key,current.pin,current.coupon,current.choice,true,true);
   db.prepare('INSERT INTO demo_account_orders VALUES(?,?)').run(placed.id,profile);
+  captureOrderCancellationRules(db,placed.id);
   db.prepare('UPDATE demo_account_checkout SET order_id=? WHERE profile_id=?').run(placed.id,profile);
   db.prepare('DELETE FROM demo_account_cart_items WHERE profile_id=?').run(profile);
   db.prepare('UPDATE demo_account_carts SET revision=revision+1 WHERE profile_id=?').run(profile);
