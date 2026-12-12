@@ -94,9 +94,13 @@ test('owner cancellation is terminal, restores consumed units once, and stays co
  const heldKey=randomUUID(),later={items:[{id:'basil',quantity:3}],pin:'000000'};
  assert.equal((await json('/api/demo-holds',later,heldKey)).status,201);
  assert.equal(await requestState(token),'pending');
+ const units=()=>db.prepare('SELECT product_id,ordered,remaining,restorable FROM demo_order_line_units WHERE order_id=? ORDER BY product_id').all(order.id)
+   .map(line=>[line.product_id,line.ordered,line.remaining,line.restorable]);
+ assert.deepEqual(units(),[['basil',2,2,2],['pot',2,2,2]]);
  const approve=()=>post(path+'/approve-request',{version:1},owner);
  const duplicates=await Promise.all([approve(),approve()]);
  assert.deepEqual(duplicates.map(r=>r.status).sort(),[303,409]);
+ assert.deepEqual(units(),[['basil',2,0,0],['pot',2,0,0]]);
  assert.equal(physicalStock(db,'basil').balance,6);
  assert.equal(physicalStock(db,'pot').balance,10);
  assert.equal(reservedUnits(db,'basil',Date.now()),3);

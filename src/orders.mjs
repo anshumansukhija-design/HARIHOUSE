@@ -47,6 +47,13 @@ export function migrateOrders(db){
       coalesce(c.version,p.version,1) AS version
     FROM orders o LEFT JOIN order_progress p ON p.order_id=o.id
     LEFT JOIN demo_order_cancellations c ON c.order_id=o.id;
+  -- Order receipts always use order_items. Operational readers use this projection.
+  CREATE VIEW IF NOT EXISTS demo_order_line_units AS
+    SELECT i.order_id,i.product_id,i.name,i.unit_minor,i.quantity AS ordered,
+      CASE WHEN c.order_id IS NULL THEN i.quantity ELSE 0 END AS remaining,
+      CASE WHEN c.order_id IS NULL THEN coalesce(s.units,0) ELSE 0 END AS restorable
+    FROM order_items i LEFT JOIN demo_order_cancellations c ON c.order_id=i.order_id
+    LEFT JOIN demo_stock_consumptions s ON s.order_id=i.order_id AND s.sku=i.product_id;
   CREATE TABLE IF NOT EXISTS buyer_cancel_requests (
     order_id TEXT PRIMARY KEY REFERENCES orders(id),
     status TEXT NOT NULL CHECK(status IN ('pending','approved','declined','packing')),
@@ -176,7 +183,7 @@ export function reviewPackedBatch(db,user,form){
   if(!match||seen.has(match[1]))throw fail(422,'Select each valid order once.');
   const [,id,revision]=match;seen.add(id);
   const row=db.prepare(`SELECT o.id,o.created_at,p.state,p.version,
-   (SELECT coalesce(sum(quantity),0) FROM order_items WHERE order_id=o.id) AS units
+   (SELECT coalesce(sum(remaining),0) FROM demo_order_line_units WHERE order_id=o.id) AS units
    FROM orders o JOIN demo_order_states p ON p.order_id=o.id WHERE o.id=?`).get(id);
   if(!row||row.state!=='packing'||String(row.version)!==revision||row.units<1)
    throw fail(409,'One of these orders changed or is no longer in Packing. No orders in the batch were updated.');
@@ -203,7 +210,7 @@ export function cancelOrder(db,user,id,form,approveRequest=false){
   if(approveRequest&&requestStatus(db,id)!=='pending')throw fail(409,'This request is no longer pending.');
   const reason=approveRequest?'Approved buyer cancellation request':(form.get('reason')??'').trim();
   if(!reason||reason.length>240||/[\x00-\x1f\x7f]/.test(reason))throw fail(422,'Enter a short cancellation reason without control characters.');
-  const consumed=db.prepare('SELECT sku,units FROM demo_stock_consumptions WHERE order_id=? ORDER BY sku').all(id);
+  const consumed=db.prepare('SELECT product_id AS sku,restorable AS units FROM demo_order_line_units WHERE order_id=? AND restorable>0 ORDER BY sku').all(id);
   const restore=db.prepare(`INSERT INTO stock_movements(sku,revision,kind,delta,balance,reason,actor)
     VALUES(?,?,'adjustment',?,?,?,?)`);
   for(const line of consumed){
@@ -287,8 +294,8 @@ function requestPanel(db,user,order,manual){
 export function orderDetails(db,user,id,slip=false){
  const order=adminOrder(db,id);
  const coupon=savedCouponUse(db,id);
- const items=db.prepare('SELECT product_id,name,quantity,unit_minor FROM order_items WHERE order_id=? ORDER BY product_id').all(id);
- const cards=items.map(i=>`<li><strong>${h(i.name)}</strong> · SKU ${h(i.product_id)} · Quantity ${i.quantity}${slip?'':' · '+money(i.unit_minor)+' each'}</li>`).join('');
+ const items=db.prepare('SELECT product_id,name,ordered,remaining,unit_minor FROM demo_order_line_units WHERE order_id=? ORDER BY product_id').all(id);
+ const cards=items.filter(i=>!slip||i.remaining>0).map(i=>`<li><strong>${h(i.name)}</strong> · SKU ${h(i.product_id)} · Quantity ${slip?i.remaining:i.ordered}${slip?'':' · '+money(i.unit_minor)+' each'}</li>`).join('');
  if(slip&&order.state==='cancelled')throw fail(409,'This order was cancelled. Do not pack it.');
  if(slip)return `<a href="/admin/orders/${h(id)}">Back to order</a><p>DEMO ONLY · NOT A SHIPPING LABEL</p>
  <p>Order ${short(id)} · ${labels[order.state]}</p><h2>Packing checklist</h2><ul>${cards}</ul><p>Use your browser’s print command if needed. No addresses or payment information are included.</p>`;

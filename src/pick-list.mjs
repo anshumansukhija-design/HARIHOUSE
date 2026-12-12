@@ -36,8 +36,8 @@ export function pickListPanel(db,req,user){
 
 function collect(db,ids){
  const selected=db.prepare(`SELECT o.id,${state} AS state,
-   i.product_id AS sku,i.name,i.quantity ${from}
-   LEFT JOIN order_items i ON i.order_id=o.id WHERE o.id IN (${ids.map(()=>'?').join(',')})
+   i.product_id AS sku,i.name,i.remaining AS quantity ${from}
+   LEFT JOIN demo_order_line_units i ON i.order_id=o.id AND i.remaining>0 WHERE o.id IN (${ids.map(()=>'?').join(',')})
    ORDER BY o.created_at,o.id,i.product_id`).all(...ids);
  const orders=new Map(),counts=new Map();
  for(const r of selected){
