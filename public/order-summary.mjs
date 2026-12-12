@@ -9,6 +9,7 @@ export function summaryMarkup(order){
  return `<h1>Demo order summary</h1>
  <p class="summary-notice"><strong>No payment taken.</strong> Not a tax invoice, payment receipt or shipping label.</p>
  ${order.cancelled?'<p><strong>Cancelled.</strong> This order will not be packed. The amounts below are the original demo totals.</p>':''}
+ ${order.itemCancellation?`<p>Approved item cancellation: ${h(order.itemCancellation.units)} × SKU ${h(order.itemCancellation.sku)}. Quantities and totals below show the original purchase. No refund was issued.</p>`:''}
  ${order.paymentDemo==='cod-demo'?'<p>Cash-on-delivery simulation only. No cash is due.</p>':''}
  <dl class="summary-meta"><dt>Order reference</dt><dd>${h(order.reference)}</dd><dt>Placed</dt><dd>${h(when)} IST</dd></dl>
  <h2>Items ordered</h2>

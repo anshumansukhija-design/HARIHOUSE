@@ -1,3 +1,4 @@
+import {requestItem,itemPanel} from '../src/item-cancellation.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {openDatabase} from '../src/server.mjs';
@@ -53,6 +54,12 @@ test('product rule assignment respects listing publication and mixed orders pres
   assert.throws(()=>requestAccountCancellation(db,'sample-balcony','first','1',Date.parse('2026-12-12T08:10:00Z')),{status:404});
   assert.throws(()=>requestAccountCancellation(db,'sample-gardener','first','1',Date.parse('2026-12-12T08:20:00Z')),{status:409});
   assert.deepEqual(requestAccountCancellation(db,'sample-gardener','second','1',Date.parse('2026-12-12T08:20:00Z')),{status:'pending'});
+  const itemForm=form({sku:'pot',units:1,version:1});
+  assert.throws(()=>requestItem(db,'sample-gardener','first',itemForm,Date.parse('2026-12-12T08:20:00Z')),{status:409});
+  requestItem(db,'sample-gardener','first',itemForm,Date.parse('2026-12-12T08:19:59Z'));
+  const decision=itemPanel(db,'first','token',null,'owner');
+  assert.match(decision,/Original &lt;nursery&gt; wording/);
+  assert.doesNotMatch(decision,/Future only|Sweet Basil Seeds/);
   save(db,owner,listing,variant(''),'edit');
   assert.equal(skuCancellationRule(db,'pot').revision,2);
   save(db,owner,listing,form({version:revision()}),'publish');

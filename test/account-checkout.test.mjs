@@ -1,3 +1,4 @@
+import {physicalStock} from '../src/reservations.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
@@ -135,6 +136,26 @@ test('account checkout isolates stock holds, follows policy and saves one accoun
  assert.equal(await cancellationFormToken(reloaded.auth,detail+'/print'),undefined);
  const otherCart=await (await get(other.auth,cart)).json();
  const cancellation=detail+'/request-cancellation';
+ const item=detail+'/item-cancellation',adminPath='/admin/orders/'+saved.order.id;
+ const itemForm={csrf:token,version:1,sku:'pot',units:1};
+ const balance=()=>physicalStock(db,'pot').balance;
+ const originalBalance=balance();
+ assert.equal((await form(item,{...itemForm,csrf:otherCart.csrf},other.auth)).status,404);
+ assert.equal((await form(item,{...itemForm,csrf:'invalid'},reloaded.auth)).status,403);
+ assert.equal((await fetch(base+item,{method:'POST',headers:{origin:'https://outside.test',cookie:reloaded.auth},body:new URLSearchParams(itemForm)})).status,403);
+ assert.equal((await form(item,{...itemForm,units:2},reloaded.auth)).status,422);
+ assert.equal((await form(item,itemForm,reloaded.auth)).status,303);
+ assert.equal((await form(item,itemForm,reloaded.auth)).status,303);
+ assert.equal((await form(cancellation,{csrf:token,conditions_revision:1},reloaded.auth)).status,409);
+ assert.match(await (await get(owner,adminPath)).text(),/Ordered version 1/);
+ assert.match(await (await get(owner,'/admin/orders?pending=1')).text(),/Pending cancellation requests \(1 overall\)/);
+ assert.equal(balance(),originalBalance);
+ const decision=()=>form(adminPath+'/item-decision',{csrf,version:1,decision:'approved'},owner);
+ assert.deepEqual((await Promise.all([decision(),decision()])).map(r=>r.status).sort(),[303,409]);
+ assert.equal(balance(),originalBalance+1);
+ assert.match(await (await get(owner,adminPath+'/packing-slip')).text(),/Quantity 1/);
+ assert.match(await (await get(reloaded.auth,detail)).text(),/No refund is issued/);
+ assert.equal((await form(adminPath,{csrf,version:1,state:'packing'},owner)).status,409);
  const settings='/admin/cancellation-conditions';
  const firstConditions=await (await get(reloaded.auth,detail)).text();
  assert.match(firstConditions,/Cancellation conditions · Version 1/);
@@ -146,7 +167,7 @@ test('account checkout isolates stock holds, follows policy and saves one accoun
  assert.equal((await form(settings+'/publish',{csrf,version:2},owner)).status,422);
  assert.equal((await form(settings+'/publish',{csrf,version:2,reviewed:'on'},owner)).status,303);
  assert.match(await (await get(reloaded.auth,detail)).text(),/full basket &lt;demo&gt;/);
- const send=(url,auth,value,revision=2)=>form(url,{csrf:value,conditions_revision:revision},auth);
+ const send=(url,auth,value,revision=2)=>form(url,{csrf:value,conditions_revision:revision,order_version:url===cancellation?2:1},auth);
  assert.equal((await send(cancellation,reloaded.auth,token,1)).status,409);
  assert.equal((await get(reloaded.auth,cancellation)).status,405);
  assert.equal((await send(cancellation,'',token)).status,401);
@@ -175,8 +196,9 @@ test('account checkout isolates stock holds, follows policy and saves one accoun
   assert.doesNotMatch(html,/New instructions for new requests/);
  }
  assert.match(await (await get(owner,'/admin/orders/'+saved.order.id)).text(),/Cancellation decision/);
- assert.equal((await form('/admin/orders/'+saved.order.id+'/approve-request',{csrf,version:1},owner)).status,303);
+ assert.equal((await form('/admin/orders/'+saved.order.id+'/approve-request',{csrf,version:2},owner)).status,303);
  assert.equal(db.prepare("SELECT count(*) AS n FROM stock_movements WHERE sku='pot'").get().n,before+1);
+ assert.equal(balance(),originalBalance+2);
  assert.match(await (await get(reloaded.auth,detail)).text(),/Cancellation approved/);
  const secondPath=orders+'/'+another;
  const secondAction=secondPath+'/request-cancellation';

@@ -1,3 +1,4 @@
+import {decideItem} from './item-cancellation.mjs';
 import {packagingPresetsPath,packagingPresetPanel,packagingPresetPicker,availablePackagingPresets,changePackagingPreset} from './packaging-presets.mjs';
 import {batchPackedPath,batchPackedPanel,batchPackedReview,batchPackedResult} from './batch-packed.mjs';
 import {savedRepliesPath,savedRepliesPanel,editSavedReply} from './saved-support-replies.mjs';
@@ -172,7 +173,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     }
     const form=post ? await readForm(req) : null;
     const parts=path.split('/').slice(2);
-    const orderRoute=/^\/admin\/orders\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(\/(?:packing-slip|summary|cancel|approve-request|decline-request))?$/.exec(path);
+    const orderRoute=/^\/admin\/orders\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(\/(?:packing-slip|summary|cancel|item-decision|approve-request|decline-request))?$/.exec(path);
     const cancellationRuleRoute=/^\/admin\/cancellation-conditions\/rules(?:\/([1-9][0-9]{0,8})(?:\/(save|publish))?)?$/.exec(path);
     const packagingPresetRoute=/^\/admin\/packaging-presets\/([1-9][0-9]{0,8})(?:\/(save|archive|restore))?$/.exec(path);
     const careTemplateRoute=/^\/admin\/care-templates\/([1-9][0-9]{0,8})(?:\/(save|archive|restore))?$/.exec(path);
@@ -260,6 +261,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         }
       }
       if(path==='/admin/orders/pick-list')return reply(200,packingList(db,user,form));
+      if(orderRoute?.[2]==='/item-decision'){
+        decideItem(db,user,orderRoute[1],form);
+        return redirect('/admin/orders/'+orderRoute[1]);
+      }
       if(orderRoute?.[2]==='/decline-request'){
         declineRequest(db,user,orderRoute[1],form);
         return redirect('/admin/orders/'+orderRoute[1]);
@@ -406,7 +411,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(cancellationRuleRoute&&!cancellationRuleRoute[2])return reply(200,screen('Product cancellation rules',cancellationRulePanel(db,user,cancellationRuleRoute[1]??null)));
     if(path===cancellationSettingsPath)return reply(200,screen('Cancellation conditions',cancellationConditionsPanel(db,user)));
     if(path==='/admin/orders')return reply(200,screen('Demo orders',ordersPanel(db,req)));
-    if(['/approve-request','/decline-request','/cancel'].includes(orderRoute?.[2]))throw fail(405,'Use the cancellation form on the order page.');
+    if(['/item-decision','/approve-request','/decline-request','/cancel'].includes(orderRoute?.[2]))throw fail(405,'Use the cancellation form on the order page.');
     if(orderRoute?.[2]==='/summary')return reply(200,adminOrderSummary(db,orderRoute[1]));
     if(orderRoute)return reply(200,screen(orderRoute[2]?'Packing slip':'Order '+orderRoute[1].slice(0,8).toUpperCase(),orderDetails(db,user,orderRoute[1],!!orderRoute[2])));
     if(path==='/admin/delivery')return reply(200,screen('Demo delivery',deliveryPanel(db,user)));

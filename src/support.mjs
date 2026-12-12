@@ -52,7 +52,7 @@ function shopperCase(row,db){
 }
 function orderSupport(db,id){
  const state=db.prepare("SELECT state FROM demo_order_states WHERE order_id=?").get(id)?.state??'placed';
- return {demo:true,items:db.prepare('SELECT product_id AS sku,name,quantity FROM order_items WHERE order_id=? ORDER BY product_id').all(id),
+ return {demo:true,items:db.prepare('SELECT product_id AS sku,name,ordered AS quantity,remaining FROM demo_order_line_units WHERE order_id=? ORDER BY product_id').all(id),
   reasons:Object.entries(kinds).filter(([key])=>!['damaged','wrong-item','missing'].includes(key)||['dispatched','delivered'].includes(state))
     .map(([key,label])=>({key,label})),
   cases:db.prepare('SELECT * FROM support_cases WHERE order_id=? ORDER BY created_at DESC,id DESC LIMIT 24').all(id).map(r=>shopperCase(r,db))};
@@ -84,9 +84,10 @@ function recordSupportCase(db,orderId,input){
    throw fail(409,'That request belongs to a different issue.');
   return {status:200,data:shopperCase(previous,db)};
  }
- const line=db.prepare('SELECT quantity FROM order_items WHERE order_id=? AND product_id=?').get(orderId,sku);
+ const line=db.prepare('SELECT ordered AS quantity,remaining FROM demo_order_line_units WHERE order_id=? AND product_id=?').get(orderId,sku);
  if(!line||quantity>line.quantity)throw fail(422,'Select an item and quantity from this order.');
  const state=db.prepare("SELECT state FROM demo_order_states WHERE order_id=?").get(orderId)?.state??'placed';
+ if(['damaged','wrong-item','missing'].includes(reason)&&quantity>line.remaining)throw fail(422,'Choose a quantity within the units remaining for delivery.');
  if(['damaged','wrong-item','missing'].includes(reason)&&!['dispatched','delivered'].includes(state))
   throw fail(422,'Use a delivery question until this demo order has been dispatched.');
  const existing=db.prepare("SELECT 1 FROM support_cases WHERE order_id=? AND sku=? AND reason=? AND state<>'resolved'").get(orderId,sku,reason);
