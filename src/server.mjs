@@ -1,3 +1,4 @@
+import {migrateSavedReplies} from './saved-support-replies.mjs';
 import {migratePhonePreview} from './phone-preview-auth.mjs';
 import {migratePreviewCheckout} from './preview-checkout.mjs';
 import {customerAuthHandler} from './customer-auth-http.mjs';
@@ -70,6 +71,7 @@ const assets = new Map([
   ['/saved.js', ['saved.js','text/javascript; charset=utf-8']],
   ['/track', ['track.html','text/html; charset=utf-8']],
   ['/tracking.js', ['tracking.js','text/javascript; charset=utf-8']],
+  ['/support-reply-picker.js', ['support-reply-picker.js','text/javascript; charset=utf-8']],
   ['/support.js', ['support.js','text/javascript; charset=utf-8']],
 ]);
 const headers = {
@@ -140,6 +142,7 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
  migrateOrders(db);
  migrateDemoPayment(db);
  migrateSupport(db);
+ migrateSavedReplies(db);
  migrateReturns(db);
  migrateCoupons(db);
  migrateStorefront(db);

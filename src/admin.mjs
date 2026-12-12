@@ -1,3 +1,4 @@
+import {savedRepliesPath,savedRepliesPanel,editSavedReply} from './saved-support-replies.mjs';
 import {cancellationRulePanel,cancellationRuleSelector,editCancellationRule,skuCancellationRule} from './product-cancellation.mjs';
 import {cancellationSettingsPath,cancellationConditionsPanel,saveCancellationConditions} from './cancellation-conditions.mjs';
 import {exportOperationsBackup,operationsBackupPanel} from './operations-backup.mjs';
@@ -173,6 +174,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const cancellationRuleRoute=/^\/admin\/cancellation-conditions\/rules(?:\/([1-9][0-9]{0,8})(?:\/(save|publish))?)?$/.exec(path);
     const careTemplateRoute=/^\/admin\/care-templates\/([1-9][0-9]{0,8})(?:\/(save|archive|restore))?$/.exec(path);
     const copyRoute=/^\/admin\/copy-listing\/([a-z][a-z0-9-]{0,39})$/.exec(path);
+    const savedReplyRoute=/^\/admin\/support-replies\/([1-9][0-9]{0,8})(?:\/(save|archive|restore))?$/.exec(path);
     const caseRoute=/^\/admin\/support\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(path);
     const returnRoute=/^\/admin\/returns\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(path);
     const guideRoute=/^\/admin\/guides\/([a-z][a-z0-9-]{0,59})(?:\/(save|publish|unpublish|preview))?$/.exec(path);
@@ -231,6 +233,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       if(returnRoute){
         returnDecision(db,user,returnRoute[1],form);
         return redirect(path);
+      }
+      if(path===savedRepliesPath+'/create'||savedReplyRoute?.[2]){
+        const id=editSavedReply(db,user,savedReplyRoute?.[1],form,savedReplyRoute?.[2]??'create');
+        return redirect(savedRepliesPath+'/'+id);
       }
       if(caseRoute){
         updateSupport(db,user,caseRoute[1],form);
@@ -375,6 +381,8 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(path==='/admin/returns')return reply(200,screen('Demo return reviews',returnsQueue(db,req)));
     if(returnRoute)return reply(200,screen('Demo return review',returnPanel(db,user,returnRoute[1])));
     if(path==='/admin/support')return reply(200,screen('Demo order support',supportQueue(db,req)));
+    if(path===savedRepliesPath||savedReplyRoute&&!savedReplyRoute[2])
+      return reply(200,screen('Saved support replies',savedRepliesPanel(db,user,savedReplyRoute?.[1]??null)));
     if(caseRoute)return reply(200,screen('Demo support case',supportDetail(db,user,caseRoute[1])));
     if(path==='/admin/orders/pick-list')return reply(200,screen('Build a packing list',pickListPanel(db,req,user)));
     if(cancellationRuleRoute&&!cancellationRuleRoute[2])return reply(200,screen('Product cancellation rules',cancellationRulePanel(db,user,cancellationRuleRoute[1]??null)));

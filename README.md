@@ -231,6 +231,10 @@ browser-facing copy, and reports presence only. Never paste secrets into the
 Admin forms. Live connectivity and activation are outside this milestone.
 The GA4 event shown is synthetic and is never sent.
 
+## Reusable support replies
+
+In **Store operations → Reusable templates and rules → Manage saved support replies**, the owner can create, edit, archive, and restore generic responses. Staff can copy an active reply into an empty shopper-visible draft on an individual case, personalize it, and explicitly post it. Nothing is posted on selection or copy, existing typed text is not overwritten, and changes to templates never rewrite case history. These are support replies, not external notification templates.
+
 ## Local sample customer sign-in
 
 The synthetic OTP flow is off by default. With HARI_DEMO_CUSTOMER_OTP=1,
