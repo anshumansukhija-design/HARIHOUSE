@@ -1,3 +1,4 @@
+import {accountSaved,migrateAccountSaved} from './account-saved-items.mjs';
 import {accountPlan,migrateAccountPlan} from './account-planting-plan.mjs';
 import {migrateStaffAccess} from './staff-access.mjs';
 import {migrateOwnerAccess} from './owner-access.mjs';
@@ -57,7 +58,6 @@ const assets = new Map([
   ['/tree-plan-store.mjs', ['tree-plan-store.mjs','text/javascript; charset=utf-8']],
   ['/saved', ['saved.html','text/html; charset=utf-8']],
   ['/saved.js', ['saved.js','text/javascript; charset=utf-8']],
-  ['/saved-store.mjs', ['saved-store.mjs','text/javascript; charset=utf-8']],
   ['/track', ['track.html','text/html; charset=utf-8']],
   ['/tracking.js', ['tracking.js','text/javascript; charset=utf-8']],
   ['/support.js', ['support.js','text/javascript; charset=utf-8']],
@@ -142,6 +142,7 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
  migrateIntegrations(db);
  migrateCustomerDemo(db);
  migrateAccountPlan(db);
+ migrateAccountSaved(db);
  migrateCheckoutOtp(db);
  return db;
 }
@@ -225,10 +226,11 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
  const server=createServer(async(req,res)=>{
   try{
    const path=req.url.split('?',1)[0];
-   if(path==='/api/account/planting-plan'){
-    if(!['GET','POST'].includes(req.method)){res.setHeader('Allow','GET, POST');throw problem(405,'Use the signed-in planting planner.');}
-    if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open the signed-in planting planner.');
-    return json(res,200,accountPlan(db,req,now,customerOtpEnabled,req.method==='POST'?await body(req):null));
+   if(path==='/api/account/planting-plan'||path==='/api/account/saved-items'){
+    if(!['GET','POST'].includes(req.method)){res.setHeader('Allow','GET, POST');throw problem(405,'Use the signed-in account page.');}
+    if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open the signed-in account page.');
+    const feature=path.endsWith('/saved-items')?accountSaved:accountPlan;
+    return json(res,200,feature(db,req,now,customerOtpEnabled,req.method==='POST'?await body(req):null));
    }
    if(path==='/account'||path.startsWith('/account/'))return await customerDemo(db,req,res,path,headers,{enabled:customerOtpEnabled,port:smtpCapturePort,now});
    if(path==='/admin'||path.startsWith('/admin/'))return await admin(db,req,res,path,headers,{origin:canonicalOrigin,now,smtpCapturePort,integrationRefs,customerOtpEnabled});

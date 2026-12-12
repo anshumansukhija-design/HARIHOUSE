@@ -35,7 +35,7 @@ export function productPage(product, variants=[], preview=false, recordedBalance
     ${preview?'':`<p><a href="/tree-plan#idea=${encodeURIComponent(product.id)}">Save as a planting idea</a></p>`}
     ${preview?'':`<div class="saved-product-actions" data-save-product="${escapeHtml(product.id)}" hidden>
       <button type="button" class="pill outline" aria-pressed="false">Save for later</button>
-      <a href="/saved">Saved items</a><p role="status"></p></div>`}
+      <a href="/saved">Saved items</a><a href="/account" data-saved-signin hidden>Sign in to save this item</a><p role="status"></p></div>`}
     ${preview?'':`<section class="product-delivery" data-delivery-product="${escapeHtml(product.id)}" hidden aria-labelledby="product-delivery-title">
       <h2 id="product-delivery-title">Check demo delivery</h2>
       <p id="product-delivery-help">Use a six-digit test PIN starting with 0, such as 000000. Do not enter your real PIN.</p>
