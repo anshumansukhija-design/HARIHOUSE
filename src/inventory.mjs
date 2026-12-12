@@ -29,7 +29,7 @@ export function saveReorderLevel(db,user,sku,form){
   audit(db,user.name,'inventory-threshold',sku,next,sku);
  });
 }
-const marker=row=>row?.checks?row.revision+':'+row.checks:String(row?.revision??0);
+export const stockMarker=row=>row?.checks?row.revision+':'+row.checks:String(row?.revision??0);
 export function stockLabel(balance,threshold=defaultThreshold){
   if(balance==null)return 'Untracked';
   if(balance===0)return 'Zero recorded';
@@ -41,11 +41,19 @@ export function recordMovement(db,user,sku,form){
   return transaction(db,()=>writeMovement(db,user,sku,form));
 }
 
+export function movementDetails(form,kind){
+    const reason=(form.get('reason')??'').trim();
+    const batch=(form.get('batch')??'').trim();
+    if(!reason||reason.length>240||/[\x00-\x1f]/.test(reason))throw fail(422,'Enter a reason of up to 240 characters.');
+    if(batch&&(kind!=='receipt'||! /^[a-z0-9][a-z0-9 ._-]{0,63}$/i.test(batch)))throw fail(422,'Use a short batch reference on receipts only.');
+    return {reason,batch};
+}
+
 function writeMovement(db,user,sku,form){
     if(!db.prepare('SELECT 1 FROM products WHERE id=?').get(sku))throw fail(404,'SKU not found.');
     const last=physicalStock(db,sku);
     const revision=last?.revision??0;
-    if(marker(last)!==form.get('revision'))throw fail(409,'Stock has changed. Reopen inventory and check the current balance.');
+    if(stockMarker(last)!==form.get('revision'))throw fail(409,'Stock has changed. Reopen inventory and check the current balance.');
     const kind=form.get('kind');
     if(last?!['receipt','adjustment'].includes(kind):kind!=='opening')throw fail(422,'Record an opening count before receipts or adjustments.');
     const raw=form.get('units')??'';
@@ -56,20 +64,17 @@ function writeMovement(db,user,sku,form){
     const balance=(last?.balance??0)+delta;
     if(balance<0||balance>1000000000)throw fail(422,'Movement would put the balance outside the supported range.');
     if(balance<reservedUnits(db,sku,Date.now()))throw fail(409,'Active demo holds need those units. Release or wait for the holds to expire.');
-    const reason=(form.get('reason')??'').trim();
-    const batch=(form.get('batch')??'').trim();
-    if(!reason||reason.length>240||/[\x00-\x1f]/.test(reason))throw fail(422,'Enter a reason of up to 240 characters.');
-    if(batch&&(kind!=='receipt'||! /^[a-z0-9][a-z0-9 ._-]{0,63}$/i.test(batch)))throw fail(422,'Use a short batch reference on receipts only.');
+    const {reason,batch}=movementDetails(form,kind);
     db.prepare('INSERT INTO stock_movements(sku,revision,kind,delta,balance,reason,actor,batch) VALUES(?,?,?,?,?,?,?,?)')
       .run(sku,revision+1,kind,delta,balance,reason,user.name,batch||null);
 }
 
-export function recordOpeningBatch(db,user,rows,reason,validate){
+export function recordStockBatch(db,user,rows,details,validate){
   if(user.role!=='owner')throw fail(403,'Owner access required.');
   return transaction(db,()=>{
     validate();
-    for(const {sku,quantity} of rows)
-      writeMovement(db,user,sku,new URLSearchParams({kind:'opening',revision:'0',units:quantity,reason}));
+    for(const {sku,quantity,marker} of rows)
+      writeMovement(db,user,sku,new URLSearchParams({...details,revision:marker??'0',units:quantity}));
   });
 }
 
@@ -113,6 +118,7 @@ export function inventoryOverview(db,req,user){
     <button>Search inventory</button>${q?`<a href="/admin/inventory?view=${view}">Clear search</a>`:''}</form>
     ${view==='restock'?'<p>Published variants at or below their threshold. Uses recorded on-hand stock after demo orders, excluding temporary cart holds.</p>':''}
     ${view==='opening'?'<p>Published variants without a recorded count. A recorded zero is tracked and does not appear here. Open a SKU to review its stock; only the owner can record a count.</p>':''}
+    ${user?.role==='owner'?'<p><a href="/admin/inventory/batch/receipt">Receive a batch of stock</a></p>':''}
     ${view==='opening'&&user?.role==='owner'&&needsOpening.length?'<p><a href="/admin/inventory/batch/opening">Enter a batch of opening counts</a></p>':''}
     ${view==='restock'&&user?.role==='owner'&&matching.length?matching.length>exportLimit?
       '<p>Narrow your search to download up to 5,000 rows.</p>':`<p><a href="${h(download)}">Download restock CSV</a></p>`:''}
@@ -144,7 +150,7 @@ export function stockDetail(db,user,sku){
   const actions=last?['receipt','adjustment']:['opening'];
   const labels={opening:'Opening count',receipt:'Receive units',adjustment:'Adjust balance'};
   const forms=actions.map(kind=>`<details><summary>${labels[kind]}</summary><form method="post">
-    <input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="revision" value="${marker(last)}">
+    <input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="revision" value="${stockMarker(last)}">
     <input type="hidden" name="kind" value="${kind}">
     <label>${kind==='adjustment'?'Units to add (+) or remove (−)':'Units'}<input required type="number" step="1" ${kind==='opening'?'min="0"':kind==='receipt'?'min="1"':''} name="units"></label>
     <label>Reason<input required maxlength="240" name="reason"></label>

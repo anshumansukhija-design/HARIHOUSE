@@ -1,10 +1,10 @@
-import {createHmac,randomBytes,timingSafeEqual} from 'node:crypto';
+import {makeReview,readReview} from './stock-review.mjs';
 import {fail} from './catalogue.mjs';
-import {recordOpeningBatch} from './inventory.mjs';
+import {recordStockBatch} from './inventory.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 
 export const openingBatchPath='/admin/inventory/batch/opening';
-const max=15, reviewMs=10*60_000, key=randomBytes(32);
+const max=15;
 const validSku=/^[a-z][a-z0-9-]{0,39}$/;
 const count=/^(?:0|[1-9][0-9]{0,9})$/;
 const back='<p><a href="/admin/inventory?view=opening">Back to Needs opening count</a></p>';
@@ -14,18 +14,6 @@ const eligible=`FROM public_variants v JOIN listings l ON l.id=v.listing_id
  WHERE NOT EXISTS(SELECT 1 FROM stock_movements m WHERE m.sku=v.id)`;
 
 function owner(user){if(user.role!=='owner')throw fail(403,'Only the owner can record opening counts.');}
-function sign(user,payload){return createHmac('sha256',key).update(user.csrf).update('.').update(payload).digest();}
-function makeReview(user,rows,reason,now){
- const payload=Buffer.from(JSON.stringify({rows:rows.map(({sku,quantity,version})=>({sku,quantity,version})),reason,until:now+reviewMs})).toString('base64url');
- return payload+'.'+sign(user,payload).toString('hex');
-}
-function readReview(user,value,now){
- const match=/^([A-Za-z0-9_-]{1,4096})\.([a-f0-9]{64})$/.exec(value??'');
- if(!match||!timingSafeEqual(sign(user,match[1]),Buffer.from(match[2],'hex')))throw fail(409,'Review the opening counts before saving.');
- const data=JSON.parse(Buffer.from(match[1],'base64url').toString('utf8'));
- if(now>=data.until)throw fail(409,'The stock review has expired. Review the counts again.');
- return data;
-}
 function resolve(db,rows){
  if(!rows.length||rows.length>max||new Set(rows.map(r=>r.sku)).size!==rows.length)throw fail(422,'Enter counts for 1 to 15 different SKUs.');
  const lookup=db.prepare('SELECT v.name,l.version '+eligible+' AND v.id=?');
@@ -65,15 +53,15 @@ export function openingBatchAction(db,user,form,now){
   const rows=resolve(db,proposed);
   return {html:`<p>No stock counts have been saved. Review the units and reason below.</p>${list(rows)}
    <p>Reason: ${h(reason)}</p><form method="post" action="${openingBatchPath}">${hidden('csrf',user.csrf)}
-   ${hidden('review',makeReview(user,rows,reason,now))}
+   ${hidden('review',makeReview(user,'opening',{rows:rows.map(({sku,quantity,version})=>({sku,quantity,version})),reason},now))}
    <label class="policy-confirm"><input type="checkbox" name="reviewed" required> I checked these opening counts.</label>
    <button name="action" value="confirm">Save opening counts</button></form>
    <p><a href="${openingBatchPath}">Start a new stock review</a></p>`};
  }
  if(form.get('action')!=='confirm'||form.get('reviewed')!=='on')throw fail(422,'Confirm that you checked the opening counts.');
- const {rows,reason}=readReview(user,form.get('review'),now);
+ const {rows,reason}=readReview(user,'opening',form.get('review'),now);
  let resolved;
- recordOpeningBatch(db,user,rows,reason,()=>{resolved=resolve(db,rows);});
+ recordStockBatch(db,user,rows,{kind:'opening',reason},()=>{resolved=resolve(db,rows);});
  return {saved:true,html:`<p><strong>Saved ${rows.length} opening stock count(s).</strong> Existing balances were not changed.</p>
   ${list(resolved)}<p><a href="${openingBatchPath}">Enter another batch</a></p>${back}`};
 }
