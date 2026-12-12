@@ -108,7 +108,7 @@ export async function accountCheckout(db,req,now,enabled,port,input,{catalogueLi
   const hold=reservationByKey(db,current.request_key);
   if(!active(hold,clock))throw fail(410,'The stock hold expired or was released. Review the cart again.');
   if(readAccountCart(db,profile).revision!==current.cart_revision)throw fail(409,'Your cart changed. Release the hold and review it again.');
-  const placed=saveOrderInTransaction(JSON.parse(hold.cart_json),current.request_key,current.pin,current.coupon,current.choice,true,true);
+  const placed=saveOrderInTransaction(JSON.parse(hold.cart_json),current.request_key,current.pin,current.coupon,current.choice);
   db.prepare('INSERT INTO demo_account_orders VALUES(?,?)').run(placed.id,profile);
   captureOrderCancellationRules(db,placed.id);
   db.prepare('UPDATE demo_account_checkout SET order_id=? WHERE profile_id=?').run(placed.id,profile);

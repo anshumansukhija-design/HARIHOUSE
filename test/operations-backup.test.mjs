@@ -5,7 +5,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
-import {createApp,openDatabase} from '../src/server.mjs';
+import {createHistoricalFixtureApp as createApp} from '../test-support/historical-order-fixtures.mjs';
+import {openDatabase} from '../src/server.mjs';
 import {issueTicket} from '../src/access.mjs';
 import {checkOperationsBackup,maxOperationsBytes} from '../public/operations-backup-format.mjs';
 

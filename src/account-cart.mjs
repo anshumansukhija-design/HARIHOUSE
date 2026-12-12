@@ -1,7 +1,7 @@
 import {fail,transaction} from './catalogue.mjs';
 import {availableStock} from './reservations.mjs';
 import {requireShopper,requireShopperWrite} from './shopper-data.mjs';
-import {MAX_PRODUCTS,MAX_QUANTITY} from '../public/cart-store.mjs';
+import {MAX_PRODUCTS,MAX_QUANTITY} from '../public/cart-limits.mjs';
 
 export function migrateAccountCart(db){
  db.exec(`

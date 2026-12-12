@@ -5,7 +5,7 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
-import {createApp} from '../src/server.mjs';
+import {createHistoricalFixtureApp as createApp} from '../test-support/historical-order-fixtures.mjs';
 
 const open=async(dbPath)=>{
  const server=createApp({dbPath});

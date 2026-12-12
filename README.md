@@ -17,13 +17,13 @@ Open port **3000** from the Ports tab and leave forwarding private. Local develo
 
 ## What works
 
-- Browse eight products loaded from SQLite; filter by category, search, and manage a browser-local cart.
-- Submit a demo order. The API checks item IDs and quantities, calculates prices from the database, and saves the order and its item prices in one transaction. Safe retries use the same request key.
+- Browse eight products loaded from SQLite; filter by category, and search without signing in.
+- Sign in with a local demo shopper account to use the account cart and submit a demo order. The server checks stock, product prices and delivery terms, and safe retries return the same order.
 - GitHub Actions is configured to run the integration tests on push and pull request.
 
 ## Before a live launch
 
-Replace sample inventory and branding, build product and order management with authenticated admin access, add inventory reservation and customer workflows, then integrate shipping and payments in test mode first. Do not expose this development server to the public: demo order creation is intentionally unauthenticated and lacks production abuse controls.
+Replace sample inventory and branding, build product and order management with authenticated admin access, add inventory reservation and customer workflows, then integrate shipping and payments in test mode first. Do not expose this development server to the public: checkout requires a local demo sign-in, not production identity or abuse controls.
 
 ## Local catalogue administration
 
@@ -79,12 +79,11 @@ same quote before saving a sample order, and a successful retry returns the
 saved fee even when the rules later change. Pack sizes are not parcel weights;
 a weight-limited rule blocks items without published parcel measurements.
 
-Legacy programmatic demo-order tests without a PIN do not use delivery quotes.
-The shopper UI always uses the test PIN. Old drafts saved before this migration
+Signed-in checkout always uses the test PIN. Old drafts saved before this migration
 may need to be republished if their previously published shipping fields were
 not recorded. No real service area, carriers, tax or payment is configured.
 
-## Demo packing queue and private guest tracking
+## Demo packing queue and historical tracking
 
 From local admin, open **Demo orders** to filter by status or the short order
 reference. Staff and owners can step through placed, packing, packed,
@@ -94,13 +93,11 @@ show the saved item names and quantities, not an address or payment record.
 Packing updates never change the stock ledger, delivery fee or price snapshot.
 The queue includes prior synthetic orders as placed.
 
-After checkout, open the private guest tracking link to see demo progress.
-It expires after 30 days and the order number by itself cannot open it. The
+For orders placed now, use **My Orders** to see demo progress. Historic demo guest orders are not attached to shopper accounts. Previously issued tracking links still expire on their original schedule; new orders never generate them.
+A historic link expires after 30 days and the order number by itself cannot open it. The
 secret part of the link stays in the URL fragment rather than a server URL.
 Track requests are not cached or indexed, and never include staff notes,
-internal identities, customer details or order amounts. Repeating the same
-checkout request returns the original order and tracking link without sending
-a message. This is not real dispatch or a carrier integration. No actual
+internal identities, customer details or order amounts. Retrying a signed-in checkout returns the original order without sending a message. This is not real dispatch or a carrier integration. No actual
 returns, refunds or fulfilment occur.
 
 
@@ -240,16 +237,13 @@ configured local SMTP capture inbox. No actual customer address or phone
 number is accepted. The code expires after five minutes, resends are limited
 to one per 30 seconds, and five wrong guesses exhaust a code. The challenge
 is single use and the separate shopper session expires after one hour.
-Signing out revokes the shopper session. This feature is not used for staff
-sign-in, guest checkout or cash-on-delivery verification and does not
-associate prior guest orders with the sample profile.
+Signing out revokes the shopper session. Orders require shopper sign-in. Admin sign-in is separate; real Google and phone OTP are not enabled. This does not associate prior guest orders with a sample profile.
 
-## Optional local guest checkout OTP
+## Optional verification for signed-in demo checkout
 
 Admin → **Checkout OTP** allows the owner to require a separate sample code
 before a demo order is saved. The local customer demo flag and loopback
-SMTP capture must be configured. Each code is bound to the active stock
-hold, not a customer session. The hold's expiry, five-attempt limit and
+SMTP capture must be configured. Each code is bound to the signed-in shopper’s active stock hold. The hold's expiry, five-attempt limit and
 30-second resend cooldown apply. An already confirmed order can still be
 retried safely without a second order or redemption. No phone number,
 customer data, SMS or COD provider is used. The policy is off by default.
@@ -270,8 +264,7 @@ revenues, returns or evidence of payments.
 
 ## Printable demo order summaries
 
-Buyers can open **View printable order summary** from their private tracking
-page. Admin users can reopen the same summary from the order details page,
+Buyers can open **Open printable summary** from their order in **My Orders**. Admin users can reopen the same summary from the order details page,
 separate from the packing slip. **Print or save as PDF** opens the browser's
 print dialog. The guest view uses the same expiring private tracking token; no
 order details are exposed by the page URL alone.
@@ -476,9 +469,7 @@ checkout** creates a short-lived stock hold owned by that account. Another
 browser signed in as the same demo shopper can resume or release it.
 Confirmation verifies the revision and current terms, saves one
 account-owned demo order, and clears that reviewed cart in the same
-operation. The account cart displays the latest confirmation. The full
-order history and account support screens are not connected yet. Historic
-guest order APIs remain separate for testing.
+operation. The account cart displays the latest confirmation. Use **My Orders** for order history and item support. Anonymous checkout, stock hold, and checkout-code routes are not served. Legacy synthetic orders can still be constructed in isolated test fixtures for regression coverage.
 
 ## Saved items
 
@@ -556,7 +547,7 @@ demo shopper profile, not to browser storage. A new session for the same
 profile sees the same plan; a different profile cannot read or change it.
 Old browser-only plans are not attached automatically. Demo profiles use
 the local test inbox only; do not enter real personal information.
-The signed-in cart and checkout are account-owned. Full order history remains open; older guest orders are not attached automatically.
+The signed-in cart and checkout are account-owned. Full history for new account orders is available in My Orders; older guest orders are not attached automatically.
 
 ## Product photos
 

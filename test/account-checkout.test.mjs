@@ -60,7 +60,7 @@ test('account checkout isolates stock holds, follows policy and saves one accoun
  for(const action of ['send-code','verify-code','release','confirm'])
   assert.equal((await post({action,reviewVersion:version,profile_id:'sample-gardener'},other)).status,409);
  const guest=await post({items:[{id:'pot',quantity:2}],pin:'000000'},first,'/api/demo-orders',{'Idempotency-Key':key});
- assert.equal(guest.status,400);
+ assert.equal(guest.status,404);
  const retry=await login('sample-gardener');
  assert.equal(retry.review.version,version);
  assert.equal((await post({action:'confirm',reviewVersion:version},retry)).status,428);

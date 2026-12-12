@@ -2,7 +2,7 @@ import {migrateProductCancellation,effectiveCancellationConditions,displayOrderC
 import {migrateCancellationConditions,currentCancellationConditions,requestCancellationConditions,cancellationWindowOpen,cancellationSettingsPath} from './cancellation-conditions.mjs';
 import {orderPaymentChoice,orderPaymentFilter,orderPaymentLabel,orderPaymentModeSql,readOrderPaymentFilter} from './demo-payment.mjs';
 import {savedCouponUse} from './coupons.mjs';
-import {createHash,createHmac,randomBytes} from 'node:crypto';
+import {createHash} from 'node:crypto';
 import {fail,transaction} from './catalogue.mjs';
 import {physicalStock} from './reservations.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
@@ -12,7 +12,6 @@ export const stages=[...packingSteps,'cancelled'];
 const nextFor=state=>state==='cancelled'?null:packingSteps[packingSteps.indexOf(state)+1];
 const dispatched=state=>state==='dispatched'||state==='delivered';
 export const labels={placed:'Placed',packing:'Packing',packed:'Packed',dispatched:'Dispatched',delivered:'Delivered',cancelled:'Cancelled'};
-const linkTtlMs=30*24*60*60*1000;
 const tokenPattern=/^[a-f0-9]{64}$/;
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const money=n=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(n/100);
@@ -66,14 +65,6 @@ export function migrateOrders(db){
  `);
  migrateCancellationConditions(db);
  migrateProductCancellation(db);
- db.prepare('INSERT OR IGNORE INTO local_tracking_secret VALUES(1,?)').run(randomBytes(32).toString('hex'));
-}
-
-export function trackingPath(db,id,retryKey,now){
- const secret=db.prepare('SELECT secret FROM local_tracking_secret WHERE id=1').get().secret;
- const token=createHmac('sha256',Buffer.from(secret,'hex')).update('guest-tracking-v1:'+id+':'+retryKey).digest('hex');
- db.prepare('INSERT OR IGNORE INTO order_tracking_links VALUES(?,?,?)').run(id,hash(token),now+linkTtlMs);
- return '/track#'+token;
 }
 
 function adminOrder(db,id){
