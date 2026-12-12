@@ -36,6 +36,7 @@ export function issueSession(db,actor,ticket=false){
  const secret=token(), hash=digest(secret),now=Date.now();
  db.prepare('DELETE FROM sessions WHERE expires<=?').run(now);
  db.prepare('INSERT INTO sessions VALUES(?,?,?,?)').run(hash,actor,token(),now+3600000);
+ db.prepare("INSERT INTO recent_owner_auth SELECT ?,? FROM operators WHERE name=? AND role='owner'").run(hash,now+300000,actor);
  if(ticket)db.prepare("INSERT INTO owner_enrollment SELECT ?,? FROM operators WHERE name=? AND role='owner'").run(hash,now+300000,actor);
  audit(db,actor,'sign-in',actor,0);
  return secret;
