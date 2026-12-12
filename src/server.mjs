@@ -1,3 +1,5 @@
+import {customerAuthHandler} from './customer-auth-http.mjs';
+import {createServer as createTlsServer} from 'node:https';
 import {migrateCustomerSessions} from './customer-sessions.mjs';
 import {migrateCustomerIdentities} from './customer-identities.mjs';
 import {orderWriter} from './order-writer.mjs';
@@ -156,7 +158,8 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
  return db;
 }
 
-export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_ORIGIN,smtpTestPort=process.env.HARI_SMTP_TEST_PORT,integrationEnv=process.env,customerOtpEnabled=process.env.HARI_DEMO_CUSTOMER_OTP==='1'}={}){
+export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_ORIGIN,smtpTestPort=process.env.HARI_SMTP_TEST_PORT,integrationEnv=process.env,customerOtpEnabled=process.env.HARI_DEMO_CUSTOMER_OTP==='1',tls=null,googleCustomerAuth=null}={}){
+ if(googleCustomerAuth&&!tls)throw problem(503,'The sign-in preview requires HTTPS.');
  const canonicalOrigin=publicOrigin(origin);
  const smtpCapturePort=smtpPort(smtpTestPort);
  const integrationRefs=integrationPresence(integrationEnv);
@@ -174,9 +177,13 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
   db.prepare("DELETE FROM checkout_otp_challenges WHERE request_key NOT GLOB 'acct-*'").run();
  });
  const checkoutWriter=orderWriter(db,now,customerOtpEnabled);
- const server=createServer(async(req,res)=>{
+ let auth=null;
+ try{if(googleCustomerAuth)auth=customerAuthHandler(db,googleCustomerAuth,now);}
+ catch(error){db.close();throw error;}
+ const handler=async(req,res)=>{
   try{
    const path=req.url.split('?',1)[0];
+   if(auth&&await auth(req,res,path,headers))return;
    if(path==='/api/account/checkout'){
     if(!['GET','POST'].includes(req.method)){res.setHeader('Allow','GET, POST');throw problem(405,'Open signed-in checkout.');}
     if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open signed-in checkout.');
@@ -278,7 +285,10 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
    if(!error.status)console.error(error);
    if(!res.destroyed)json(res,error.status||500,{error:error.status?error.message:'Unexpected server error.'});
   }
- });
+ };
+ let server;
+ try{server=tls?createTlsServer(tls,handler):createServer(handler);}
+ catch(error){db.close();throw error;}
  server.requestTimeout=15_000;
  server.on('close',()=>db.close());
  return server;
