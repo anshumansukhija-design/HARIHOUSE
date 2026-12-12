@@ -1,3 +1,4 @@
+import {phonePreviewFlow} from './phone-preview-auth.mjs';
 import {readPreviewCheckout,reviewPreviewCheckout,confirmPreviewCheckout,readPreviewReceipt} from './preview-checkout.mjs';
 import {previewCheckoutPath,previewReceiptPath,previewCheckoutPage,previewReceiptPage} from './customer-preview-checkout.mjs';
 import {changePreviewCart} from './account-cart.mjs';
@@ -6,19 +7,21 @@ import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {digest,fail} from './catalogue.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 import {publicOrigin} from './sitemap.mjs';
-import {googleCustomerSessionFlow,readLiveCustomerSession,signOutLiveCustomer} from './customer-sessions.mjs';
+import {googleCustomerSessionFlow,readLiveCustomerSession,signOutLiveCustomer,acceptVerifiedCustomerSession} from './customer-sessions.mjs';
 
 const routes=new Map([
  [previewCheckoutPath,'GET, POST'],[previewReceiptPath,'GET'],[previewCartPath,'GET, POST'],['/auth/customer','GET'],['/auth/google/start','POST'],['/auth/google/callback','GET'],['/auth/customer/signout','POST'],
 ]);
-const account='/auth/customer',bindingName='__Host-hari-auth-flow',opaque=/^[a-f0-9]{64}$/;
+const phoneStart='/auth/phone/start',phoneCode='/auth/phone/code';
+const account='/auth/customer',attemptName='__Host-hari-phone-attempt',bindingName='__Host-hari-auth-flow',opaque=/^[a-f0-9]{64}$/;
 const bindingCookie=(value,age)=>bindingName+'='+value+'; Path=/; Max-Age='+age+'; Secure; HttpOnly; SameSite=Lax';
+const attemptCookie=(value,age)=>attemptName+'='+value+'; Path=/; Max-Age='+age+'; Secure; HttpOnly; SameSite=Lax';
 const csrfFor=binding=>digest('hari-google-start-form:'+binding);
 const sameToken=(a,b)=>typeof a==='string'&&opaque.test(a)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
-function getBinding(header){
+function getOpaqueCookie(header,name=bindingName){
  if(typeof header!=='string')return null;
- const matching=header.split(';').map(x=>x.trim()).filter(x=>x.startsWith(bindingName+'='));
- const value=matching.length===1?matching[0].slice(bindingName.length+1):null;
+ const matching=header.split(';').map(x=>x.trim()).filter(x=>x.startsWith(name+'='));
+ const value=matching.length===1?matching[0].slice(name.length+1):null;
  return opaque.test(value??'')?value:null;
 }
 async function form(req){
@@ -36,9 +39,10 @@ const single=(params,key)=>params.getAll(key).length===1?params.get(key):null;
 const messages=new Map([
  ['failed','Google sign-in did not finish. Try again from this page.'],
  ['cancelled','Google sign-in was cancelled.'],
+ ['phone-not-registered','No customer account is linked to that test phone identity. Register first.'],
  ['not-registered','No customer account is linked to that Google login. You can register here.'],
 ]);
-function screen(session,binding,result){
+function screen(session,binding,result,phoneEnabled){
  const message=messages.get(result);
  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
  <title>Customer sign-in preview | Hari House</title><link rel="stylesheet" href="/shop.css"></head><body>
@@ -49,7 +53,24 @@ function screen(session,binding,result){
  <form action="/auth/customer/signout" method="post"><input type="hidden" name="csrf" value="${h(session.csrf)}"><button>Sign out</button></form>`:
  `<form action="/auth/google/start" method="post"><input type="hidden" name="csrf" value="${csrfFor(binding)}">
  <button name="purpose" value="sign-in">Sign in with Google</button>
- <button name="purpose" value="register">Create a customer account with Google</button></form>`}</main></body></html>`;
+ <button name="purpose" value="register">Create a customer account with Google</button></form>
+ ${phoneEnabled?`<section><h2>Phone code preview</h2><p>Use a synthetic test number only. No SMS is sent by Hari House.</p>
+ <form action="${phoneStart}" method="post"><input type="hidden" name="csrf" value="${csrfFor(binding)}">
+ <label>Sample phone number<input name="phone" inputmode="tel" required maxlength="13" placeholder="+910000000001" autocomplete="off"></label>
+ <button name="purpose" value="sign-in">Sign in with a test phone code</button>
+ <button name="purpose" value="register">Register with a test phone code</button></form></section>`:''}`}</main></body></html>`;
+}
+
+function phoneCodePage(binding,status,message=''){
+ return cartShell(`<a href="${account}">Back to customer sign-in</a><h1>Enter a test phone code</h1>
+ <p>Use the code from your configured test provider. Codes expire after five minutes and resends require a 30-second wait. No real SMS was sent by Hari House.</p>
+ ${message?`<p role="alert">${h(message)}</p>`:''}
+ <p>Attempts left: ${status.attemptsRemaining}. Resends left: ${status.resendsRemaining}.</p>
+ <form action="${phoneCode}" method="post"><input type="hidden" name="csrf" value="${csrfFor(binding)}">
+ <label>Six-digit test code<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required maxlength="6"></label>
+ <button name="action" value="verify">Verify test code</button></form>
+ ${status.resendsRemaining&&status.attemptsRemaining?`<form action="${phoneCode}" method="post">
+ <input type="hidden" name="csrf" value="${csrfFor(binding)}"><button name="action" value="resend">Resend test code</button></form>`:''}`);
 }
 
 // Optional preview mount. Default createApp and the server CLI never enable it.
@@ -58,25 +79,27 @@ export function customerAuthHandler(db,options,now=Date.now){
  const origin=publicOrigin(options?.origin);
  if(!origin)throw fail(503,'An approved HTTPS origin is required for sign-in.');
  const {host}=new URL(origin),flow=googleCustomerSessionFlow(db,options,now);
+ const phone=options.phone?phonePreviewFlow(db,options.phone,now):null;
  return async(req,res,path,baseHeaders)=>{
-  if(!routes.has(path))return false;
+  const methods=routes.get(path)??(phone&&path===phoneStart?'POST':phone&&path===phoneCode?'GET, POST':null);
+  if(!methods)return false;
   const headers={...baseHeaders,'Cache-Control':'private, no-store','X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'no-referrer'};
   const reply=(status,text)=>res.writeHead(status,{...headers,'Content-Type':'text/plain; charset=utf-8'}).end(text);
   const html=(status,text)=>res.writeHead(status,{...headers,'Referrer-Policy':'same-origin','Content-Type':'text/html; charset=utf-8'}).end(text);
   const redirect=(to,cookies=[])=>res.writeHead(303,{...headers,Location:to,...(cookies.length?{'Set-Cookie':cookies}:{})}).end();
   if(req.socket.encrypted!==true||req.headers.host?.toLowerCase()!==host){reply(404,'Not found.');return true;}
-  if(!routes.get(path).split(', ').includes(req.method)){
-   res.setHeader('Allow',routes.get(path));reply(405,'Method not allowed.');return true;
+  if(!methods.split(', ').includes(req.method)){
+   res.setHeader('Allow',methods);reply(405,'Method not allowed.');return true;
   }
   if(req.method==='POST'&&req.headers.origin!==origin){reply(403,'Open the sign-in page first.');return true;}
   const query=new URL(req.url,origin).searchParams;
-  const cookieHeader=req.headers.cookie,previous=getBinding(cookieHeader);
+  const cookieHeader=req.headers.cookie,previous=getOpaqueCookie(cookieHeader);
   try{
    if(path===account){
     const binding=previous??randomBytes(32).toString('hex');
     res.writeHead(200,{...headers,'Referrer-Policy':'same-origin','Content-Type':'text/html; charset=utf-8',
      'Set-Cookie':bindingCookie(binding,3600)})
-     .end(screen(readLiveCustomerSession(db,cookieHeader,now()),binding,single(query,'result')));
+     .end(screen(readLiveCustomerSession(db,cookieHeader,now()),binding,single(query,'result'),Boolean(phone)));
    }else if(path===previewCartPath){
     const cartSession=()=>readLiveCustomerSession(db,cookieHeader,now());
     let shopper=cartSession();
@@ -128,6 +151,35 @@ export function customerAuthHandler(db,options,now=Date.now){
       else throw error;
      }
     }
+   }else if(path===phoneStart){
+    const params=await form(req);
+    if(!previous||!sameToken(single(params,'csrf'),csrfFor(previous)))throw fail(403,'Open the sign-in page first.');
+    const started=await phone.start({binding:previous,purpose:single(params,'purpose'),phone:single(params,'phone')});
+    redirect(phoneCode,[bindingCookie(previous,3600),attemptCookie(started.state,300)]);
+   }else if(path===phoneCode){
+    const state=getOpaqueCookie(cookieHeader,attemptName),binding=previous;
+    if(!state||!binding){html(401,cartShell('<h1>Request a new test phone code</h1><a href="/auth/customer">Back to customer sign-in</a>'));return true;}
+    const model={binding,state};
+    const render=(status=200,message='')=>html(status,phoneCodePage(binding,phone.status(model),message));
+    if(req.method==='GET')render();
+    else{
+     const params=await form(req);
+     if(!sameToken(single(params,'csrf'),csrfFor(binding)))throw fail(403,'Reopen the phone code page first.');
+     try{
+      const action=single(params,'action');
+      if(action==='resend'){await phone.resend(model);redirect(phoneCode);}
+      else if(action==='verify'){
+       const outcome=await phone.verify({...model,code:single(params,'code')});
+       const accepted=acceptVerifiedCustomerSession(db,outcome,cookieHeader,now());
+       const cleared=attemptCookie('',0);
+       if(accepted.setCookie)redirect(account,[accepted.setCookie,cleared]);
+       else redirect(account+'?result=phone-not-registered',[cleared]);
+      }else throw fail(422,'Choose verify or resend.');
+     }catch(error){
+      if([401,409,422,429,503].includes(error.status))render(error.status,error.message);
+      else throw error;
+     }
+    }
    }else if(path==='/auth/google/start'){
     const params=await form(req),purpose=single(params,'purpose');
     if(!previous||!sameToken(single(params,'csrf'),csrfFor(previous)))throw fail(403,'Open the sign-in page first.');
@@ -143,7 +195,7 @@ export function customerAuthHandler(db,options,now=Date.now){
    }else{
     const params=await form(req);
     const cleared=signOutLiveCustomer(db,{cookieHeader,csrf:single(params,'csrf'),requestOrigin:req.headers.origin,storeOrigin:origin,binding:previous},now());
-    redirect(account,[cleared,bindingCookie('',0)]);
+    redirect(account,[cleared,bindingCookie('',0),...(phone?[attemptCookie('',0)]:[])]);
    }
   }catch(error){
    if(!error.status)throw error;
