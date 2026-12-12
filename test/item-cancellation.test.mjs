@@ -51,6 +51,17 @@ test('item decisions respect the original window, remaining units and competing 
  assert.throws(()=>propose(2),{status:422});
  propose(1);
  assert.equal(db.prepare('SELECT amount_minor FROM demo_return_reviews WHERE case_id=?').get(caseId).amount_minor,250);
+ assert.match(itemPanel(db,'decline','csrf',start),/Item cancellation declined · <time/);
+ assert.match(itemPanel(db,'pack','csrf',start),/Item request closed when packing started/);
+ assert.match(itemPanel(db,'cancel','csrf',start),/Item request closed by whole-order cancellation/);
+ assert.match(itemPanel(db,'pack','csrf',start),/Ordered 2 · Cancelled 0 · Remaining for fulfilment 2/);
+ db.prepare("INSERT INTO order_items VALUES('legacy','pot','Legacy pot',3,100)").run();
+ cancelOrder(db,owner,'legacy',form({reason:'Private owner note'}));
+ const legacy=itemPanel(db,'legacy','csrf',start);
+ assert.match(legacy,/Whole order cancelled · <time/);
+ assert.match(legacy,/Legacy pot.*?Ordered 3 · Cancelled 3 · Remaining for fulfilment 0/s);
+ assert.match(legacy,/Demo seeds.*?Ordered 2 · Cancelled 2 · Remaining for fulfilment 0/s);
+ assert.doesNotMatch(legacy,/Private owner note|Item cancellation approved|Requested [0-9]/);
  const outcomes=db.prepare('SELECT order_id,status,credited FROM demo_item_requests ORDER BY order_id').all().map(Object.values);
  assert.deepEqual(outcomes,[['approve','approved',0],['cancel','closed',0],['decline','declined',0],['pack','closed',0]]);
 });

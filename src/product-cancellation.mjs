@@ -154,6 +154,7 @@ export function displayOrderCancellationRules(effective,fallback){
  }).join('');
  return `<h4>Cancellation window by ordered item</h4><ul>${breakdown}</ul>
  <p>For whole-order cancellation the earliest item cutoff applies, and packing closes the request window.</p>
+ ${hasDefault?'<p>For items using the store default, a whole-order request uses the version published when the request is submitted. An individual item request uses the version recorded at checkout.</p>':''}
  ${hasDefault&&fallback?`${rules.length?'<h4>Store default for other items</h4>':''}${cancellationConditionsText(fallback)}`:''}
  ${rules.map(r=>`<section><h4>${h(r.name)} · ${h(r.title)} (version ${r.revision})</h4>
  ${cancellationConditionsText(r,true)}</section>`).join('')}`;

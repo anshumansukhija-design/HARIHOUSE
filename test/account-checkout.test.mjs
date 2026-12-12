@@ -150,9 +150,13 @@ test('account checkout isolates stock holds, follows policy and saves one accoun
  assert.match(await (await get(owner,adminPath)).text(),/Ordered version 1/);
  assert.match(await (await get(owner,'/admin/orders?pending=1')).text(),/Pending cancellation requests \(1 overall\)/);
  assert.equal(balance(),originalBalance);
+ const pendingItem=await (await get(reloaded.auth,detail)).text();
+ assert.match(pendingItem,/Requested 1 × Terracotta Grow Pot/);
+ assert.match(pendingItem,/Ordered 2 · Cancelled 0 · Remaining for fulfilment 2/);
  const decision=()=>form(adminPath+'/item-decision',{csrf,version:1,decision:'approved'},owner);
  assert.deepEqual((await Promise.all([decision(),decision()])).map(r=>r.status).sort(),[303,409]);
  assert.equal(balance(),originalBalance+1);
+ assert.match(await (await get(reloaded.auth,detail)).text(),/Ordered 2 · Cancelled 1 · Remaining for fulfilment 1/);
  assert.match(await (await get(owner,adminPath+'/packing-slip')).text(),/Quantity 1/);
  assert.match(await (await get(reloaded.auth,detail)).text(),/No refund is issued/);
  assert.equal((await form(adminPath,{csrf,version:1,state:'packing'},owner)).status,409);
@@ -200,6 +204,19 @@ test('account checkout isolates stock holds, follows policy and saves one accoun
  assert.equal(db.prepare("SELECT count(*) AS n FROM stock_movements WHERE sku='pot'").get().n,before+1);
  assert.equal(balance(),originalBalance+2);
  assert.match(await (await get(reloaded.auth,detail)).text(),/Cancellation approved/);
+ const staff=cookie(await form('/admin/login',{code:issueTicket(db,'history-staff','staff')}),'__Host-hari');
+ const buyerHistory=await (await get(reloaded.auth,detail)).text();
+ for(const page of [buyerHistory,await (await get(owner,adminPath)).text(),await (await get(staff,adminPath)).text()]){
+  assert.match(page,/Requested 1 × Terracotta Grow Pot.*?<time datetime=/s);
+  assert.match(page,/Item cancellation approved · <time datetime="[^"]+Z">[^<]+ IST<\/time>/);
+  assert.match(page,/Whole order cancelled · <time datetime=/);
+  assert.match(page,/Ordered 2 · Cancelled 2 · Remaining for fulfilment 0/);
+  assert.match(page,/1 cancelled by item approval · 1 by whole-order cancellation/);
+ }
+ assert.match(await (await get(staff,adminPath)).text(),/Tracked units credited for this item approval: 1/);
+ assert.doesNotMatch(buyerHistory,/checkout-owner|Tracked units credited|Item request handled by/);
+ assert.equal((await get(other.auth,detail)).status,404);
+ assert.equal((await get(staff,detail)).status,401);
  const secondPath=orders+'/'+another;
  const secondAction=secondPath+'/request-cancellation';
  assert.match(await (await get(reloaded.auth,secondPath)).text(),/send the request within 1 minute\b/i);

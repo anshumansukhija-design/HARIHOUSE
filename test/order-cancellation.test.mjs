@@ -112,6 +112,9 @@ test('owner cancellation is terminal, restores consumed units once, and stays co
  const details=await (await get(path,owner)).text();
  assert.match(details,/Cancelled/);
  assert.match(details,/Approved buyer cancellation request/);
+ assert.match(details,/Whole order cancelled · <time/);
+ assert.match(details,/SKU basil<br>\s*Ordered 2 · Cancelled 2 · Remaining for fulfilment 0/);
+ assert.doesNotMatch(details,/Item cancellation approved/);
  assert.doesNotMatch(details,/Mark packing|Open demo packing slip|Confirm demo cancellation/);
  assert.equal((await get(path+'/packing-slip',staff)).status,409);
  assert.equal((await post('/admin/orders/pick-list',{order:order.id},staff)).status,409);

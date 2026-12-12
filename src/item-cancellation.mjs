@@ -84,15 +84,47 @@ export function decideItem(db,user,id,form){
   db.prepare('UPDATE demo_item_requests SET status=?,credited=?,actor=?,decided_at=CURRENT_TIMESTAMP WHERE order_id=?').run(decision,credited,user.name,id);
  });
 }
+const eventDate=new Intl.DateTimeFormat('en-IN',{dateStyle:'medium',timeStyle:'medium',timeZone:'Asia/Kolkata'});
+function eventTime(timestamp){
+ const iso=timestamp.replace(' ','T')+'Z';
+ return `<time datetime="${h(iso)}">${h(eventDate.format(new Date(iso)))} IST</time>`;
+}
+function history(items,request,whole,role){
+ const events=[];
+ if(request){
+  const line=items.find(l=>l.product_id===request.sku);
+  events.push(`Requested ${request.units} × ${h(line.name)} (SKU ${h(request.sku)}) · ${eventTime(request.requested_at)}`);
+  if(request.decided_at){
+   const outcome={approved:'Item cancellation approved',declined:'Item cancellation declined',
+    closed:whole?'Item request closed by whole-order cancellation':'Item request closed when packing started'}[request.status];
+   events.push(`${outcome} · ${eventTime(request.decided_at)}`);
+  }
+ }
+ if(whole)events.push(`Whole order cancelled · ${eventTime(whole.at)}`);
+ const affected=whole?items:items.filter(l=>l.product_id===request.sku);
+ const rows=affected.map(l=>{
+  const cancelled=l.ordered-l.remaining;
+  const byItem=request?.status==='approved'&&request.sku===l.product_id?request.units:0;
+  return `<li><strong>${h(l.name)}</strong> · SKU ${h(l.product_id)}<br>
+   Ordered ${l.ordered} · Cancelled ${cancelled} · Remaining for fulfilment ${l.remaining}
+   ${whole&&byItem?`<br>${byItem} cancelled by item approval · ${cancelled-byItem} by whole-order cancellation`:''}</li>`;
+ }).join('');
+ const audit=['owner','staff'].includes(role)&&request?.decided_at?
+  `<p>Item request handled by ${h(request.actor)}.${request.status==='approved'?' Tracked units credited for this item approval: '+request.credited+'.':''}</p>`:'';
+ return `<h3>Cancellation history</h3><ol>${events.map(e=>'<li>'+e+'</li>').join('')}</ol>${audit}
+ <h3>Fulfilment quantities</h3><ul>${rows}</ul>`;
+}
 export function itemPanel(db,id,csrf,now,role){
  const current=state(db,id),items=lines(db,id),r=review(db,id);
+ const whole=current.state==='cancelled'?db.prepare('SELECT at FROM demo_order_cancellations WHERE order_id=?').get(id):null;
+ if(whole&&!r)return `<section><h2>Whole-order cancellation</h2>${history(items,null,whole,role)}</section>`;
  const hidden='<input type="hidden" name="csrf" value="'+h(csrf)+'"><input type="hidden" name="version" value="'+current.version+'">';
- const labels={pending:'Pending owner review',approved:'Approved',declined:'Declined',closed:'Closed because packing started or the whole order was cancelled'};
+ const labels={pending:'Pending owner review',approved:'Approved',declined:'Declined',closed:'Closed'};
  const wording=l=>'<p>'+h(l.title??'Store default')+' · Ordered version '+l.revision+'</p>'+cancellationConditionsText(l,true);
  if(r){
   const l=items.find(l=>l.product_id===r.sku);
   return `<section><h2>Item cancellation</h2><p>${h(l.name)} · SKU ${h(r.sku)} · ${r.units} requested · <strong>${labels[r.status]}</strong></p>
-   ${wording(l)}${r.status==='approved'?'<p>Packing uses the remaining quantity. The original receipt, discount and delivery charge are preserved. No refund is issued.</p>':''}
+   ${history(items,r,whole,role)}${wording(l)}${r.status==='approved'?'<p>The original receipt, discount and delivery charge are preserved. No refund is issued.</p>':''}
    ${r.status==='pending'&&role==='owner'?`<form method="post" action="/admin/orders/${id}/item-decision">${hidden}<button name="decision" value="approved">Approve item cancellation</button> <button name="decision" value="declined">Decline item request</button></form>`:''}</section>`;
  }
  if(role||current.state!=='placed'||wholeRequest(db,id))return '';
