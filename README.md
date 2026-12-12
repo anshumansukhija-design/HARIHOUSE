@@ -375,6 +375,12 @@ ZIP), login and recovery information, provider settings, order tracking
 links, temporary holds, and retry keys. It cannot be imported or used as
 a full-store restore.
 
+In the same Admin screen, **Check operations backup** opens a saved
+operations JSON file in the browser. It checks the version, catalogue
+structure, duplicate keys and selected links between orders, stock,
+support and coupons. It shows counts, never sends the file to the server
+or changes the store, and does not prove recoverability.
+
 ### Rehearse catalogue recovery safely
 
 For local maintenance or CI, run:

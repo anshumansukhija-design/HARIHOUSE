@@ -37,6 +37,10 @@ export function checkCatalogueBackup(raw){
  if(typeof raw!=='string'||new TextEncoder().encode(raw).length>MAX_BACKUP_BYTES)throw Error('Choose a catalogue JSON backup no larger than 4 MB.');
  let doc;
  try{doc=JSON.parse(raw)}catch{throw Error('That file is not readable JSON.')}
+ return validateCatalogueDocument(doc);
+}
+
+export function validateCatalogueDocument(doc){
  if(!isRecord(doc)||doc.format!==BACKUP_FORMAT)throw Error('This is not a Hari House catalogue backup.');
  if(doc.version!==BACKUP_VERSION)throw Error('This backup version is not supported by this checker.');
  if(doc.currency!=='INR'||doc.demo!==true||typeof doc.generatedAt!=='string'||
