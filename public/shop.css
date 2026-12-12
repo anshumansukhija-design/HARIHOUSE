@@ -237,3 +237,6 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
 .operations-grid a { display: inline-block; padding-block: .45rem; }
 
 .recovery-code{overflow-wrap:anywhere;user-select:all}
+
+#operations-file-check input[type=file]{box-sizing:border-box;max-width:100%;width:100%;min-width:0}
+#operations-file-check dd{overflow-wrap:anywhere}

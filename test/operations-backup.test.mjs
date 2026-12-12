@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {createApp,openDatabase} from '../src/server.mjs';
 import {issueTicket} from '../src/access.mjs';
-import {maxOperationsBytes} from '../src/operations-backup.mjs';
+import {checkOperationsBackup,maxOperationsBytes} from '../public/operations-backup-format.mjs';
 
 test('operations backup is fresh-owner-only, consistent, bounded and excludes access secrets',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'operations-')),dbPath=join(dir,'store.sqlite'),db=openDatabase(dbPath);
@@ -54,6 +54,28 @@ test('operations backup is fresh-owner-only, consistent, bounded and excludes ac
  for(const secret of [key,token,supportKey,owner.csrf,staff.csrf,owner.cookie.split('=')[1]])assert.ok(!raw.includes(secret));
  for(const field of ['request_key','token_hash','owner_passphrases','demo_holds','order_tracking_links','integration_settings','checkout_otp_challenges','demo_customer_sessions','verifier','product_photos','secret'])assert.ok(!raw.includes('"'+field+'"'));
  const snapshot=JSON.parse(raw),op=snapshot.operations;
+ const checked=checkOperationsBackup(raw);
+ assert.equal(checked.generatedAt,snapshot.generatedAt);
+ assert.equal(checked.orders,1);
+ assert.equal(checked.orderItems,1);
+ assert.equal(checked.stockMovements,1);
+ assert.equal(checked.supportCases,1);
+ const altered=change=>{const copy=structuredClone(snapshot);change(copy);return JSON.stringify(copy);};
+ assert.throws(()=>checkOperationsBackup('not JSON'),/not readable/);
+ assert.throws(()=>checkOperationsBackup(JSON.stringify(snapshot.catalogue)),/not a Hari House operations backup/);
+ assert.throws(()=>checkOperationsBackup(altered(d=>{d.version=54})),/version is not supported/);
+ assert.throws(()=>checkOperationsBackup(altered(d=>{d.generatedAt='2026-12-11T12:00:00.000Z'})),/times do not match/);
+ assert.throws(()=>checkOperationsBackup(altered(d=>{d.operations.sessions=[]})),/unexpected sections/);
+ assert.throws(()=>checkOperationsBackup(altered(d=>{d.operations.orders[0].request_key='bogus'})),/invalid record/);
+ assert.throws(()=>checkOperationsBackup(altered(d=>{d.operations.orders.push({...d.operations.orders[0],created_at:'2000-01-01 00:00:00'})})),/duplicate record/);
+ assert.throws(()=>checkOperationsBackup(altered(d=>{d.operations.order_items=[]})),/missing its items/);
+ assert.throws(()=>checkOperationsBackup(altered(d=>{d.operations.order_items[0].product_id='missing-sku'})),/does not match/);
+ assert.throws(()=>checkOperationsBackup(altered(d=>{d.operations.demo_stock_consumptions[0].stock_revision=55})),/stock deduction/);
+ assert.throws(()=>checkOperationsBackup(altered(d=>{d.operations.support_cases[0].sku='missing-sku'})),/broken link/);
+ assert.throws(()=>checkOperationsBackup('x'.repeat(maxOperationsBytes+1)),/no larger than 8 MiB/);
+ const panel=await (await get(path,owner)).text();
+ assert.match(panel,/Check a saved operations backup/);
+ assert.match(panel,/operations-backup-check\.js/);
  assert.equal(snapshot.format,'hari-house-demo-operations-backup');
  assert.equal(snapshot.version,1);
  assert.equal(snapshot.demo,true);
