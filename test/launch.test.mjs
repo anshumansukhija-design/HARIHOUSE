@@ -65,10 +65,24 @@ test('launch readiness is private, read-only, current, and never reports demo se
  assert.match(html,/Canonical HTTPS setting: missing/);
  assert.match(html,/Local customer OTP mode: off/);
  assert.match(html,/Required before launch/);
+ assert.match(html,/8 visible variant\(s\) without a recorded stock count/);
+ assert.match(html,/Delivery: not published · Privacy: not published · Returns: not published/);
+ assert.match(html,/0 demo order\(s\) with a pending cancellation request/);
+ for(const route of ['/admin/policies','/admin/operations-backup','/admin/returns?state=pending','/admin/orders?pending=1','/admin/inventory']){
+  assert.ok(html.includes('href="'+route+'"'));
+  assert.equal((await get(route,owner)).status,200);
+ }
  assert.match(html,/No real payment, cash on delivery, refund or reconciliation/);
  assert.doesNotMatch(html,/sample-secret-must-not-render|<form/);
  assert.equal((await post(path,{action:'go-live'},owner)).status,404);
  assert.equal(auditCount.get().n,before);
+ assert.equal((await post('/admin/inventory/basil',{kind:'opening',revision:0,units:25,reason:'Synthetic launch review'},owner)).status,303);
+ assert.equal((await post('/admin/policies/delivery/save',{version:1,body:'Private demonstration wording'},owner)).status,303);
+ const draft=await read(path,owner);
+ assert.match(draft,/7 visible variant\(s\) without a recorded stock count/);
+ assert.match(draft,/Delivery: not published \(unpublished draft\)/);
+ assert.doesNotMatch(draft,/Private demonstration wording/);
+ assert.equal((await post('/admin/policies/delivery/publish',{version:2,reviewed:'on'},owner)).status,303);
  assert.equal((await post('/admin/pot/unpublish',{version:1},owner)).status,303);
  assert.equal((await post('/admin/help/save',{version:1,email:'help@example.invalid'},owner)).status,303);
  assert.match(await read(path,owner),/There is an unpublished change/);
@@ -76,6 +90,8 @@ test('launch readiness is private, read-only, current, and never reports demo se
  assert.equal((await post('/admin/sitemap-rebuild',{version:1},owner)).status,303);
  const after=await read(path,owner);
  assert.match(after,/7 visible variant/);
+ assert.match(after,/Delivery: published/);
+ assert.doesNotMatch(after,/Private demonstration wording/);
  assert.match(after,/Contact details published/);
  assert.match(after,/Current XML available/);
  assert.match(after,/Not ready for real orders/);
