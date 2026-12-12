@@ -14,7 +14,7 @@ const csrf=html=>html.match(/name="csrf" value="([^"]+)"/)?.[1];
 test('preview handles browser-bound Google redirects and creates and removes a private customer session',async()=>{
  const db=openDatabase(':memory:');let now=1_800_000_000_000;
  try{
-  let nonce,subject='fixture-customer',exchanges=0,phoneNonce,phoneHandle='sample-phone-handle',phoneSends=0;
+  let nonce,subject='fixture-customer',exchanges=0,phoneNonce,phoneHandle='sample-phone-handle',phoneSends=0,phoneSubject='stable-preview-phone-owner';
   const auth=customerAuthHandler(db,{origin,clientId,verifierKey:randomBytes(32),client:{
    async getToken(){exchanges++;return {tokens:{id_token:'private-provider-token'}};},
    async verifyIdToken(){return {getPayload:()=>({aud:clientId,iss:'https://accounts.google.com',sub:subject,nonce})};},
@@ -22,7 +22,7 @@ test('preview handles browser-bound Google redirects and creates and removes a p
    async start({nonce}){phoneNonce=nonce;phoneSends++;return {handle:phoneHandle};},
    async resend(){phoneSends++;phoneHandle='resend-phone-handle';return {handle:phoneHandle};},
    async verify({handle,code}){return {verified:handle===phoneHandle&&code==='123456',issuer:'phone:test-preview',
-    subject:'stable-preview-phone-owner',stableSubject:true,nonce:phoneNonce};},
+    subject:phoneSubject,stableSubject:true,nonce:phoneNonce};},
   }}},()=>now);
   const run=async(url,{method='GET',headers={},encrypted=true,data=null}={})=>{
    const req=Object.assign(Readable.from(data?[Buffer.from(new URLSearchParams(data).toString())]:[]),{url,method,
@@ -44,7 +44,7 @@ test('preview handles browser-bound Google redirects and creates and removes a p
   const browser=cookie(page.headers['Set-Cookie']),post={method:'POST',data:{csrf:csrf(page.body),purpose:'register'},headers:{cookie:browser,origin}};
   assert.equal((await run(start,{...post,headers:{cookie:browser,origin:'https://other.example.com'}})).status,403);
   assert.equal((await run(start,{...post,data:{...post.data,csrf:'bad'}})).status,403);
-  assert.equal((await run(start,{...post,data:{...post.data,purpose:'link'}})).status,422);
+  assert.equal((await run(start,{...post,data:{...post.data,purpose:'link'}})).status,403);
   const prepared=await run(start,post);
   assert.equal(prepared.status,303);
   const url=new URL(prepared.headers.Location);
@@ -178,6 +178,56 @@ test('preview handles browser-bound Google redirects and creates and removes a p
   assert.equal(db.prepare('SELECT count(*) n FROM customer_phone_challenges').get().n,0);
   const unrelated=await run(path),otherPhoneBrowser=cookie(unrelated.headers['Set-Cookie']);
   assert.equal((await run(phoneCode,{headers:{cookie:otherPhoneBrowser+'; '+attempt}})).status,401);
+  const googleStart=(cookieValue,anti,purpose)=>run(start,{method:'POST',headers:{cookie:cookieValue,origin},data:{csrf:anti,purpose}});
+  const phoneStartWith=(cookieValue,anti,purpose)=>run(phoneStart,{method:'POST',headers:{cookie:cookieValue,origin},
+   data:{csrf:anti,phone:'+910000000001',purpose}});
+  const googleCallback=(prep,authCookie)=>{
+   assert.equal(prep.status,303);
+   const u=new URL(prep.headers.Location);nonce=u.searchParams.get('nonce');
+   return run(callback+'?'+new URLSearchParams({state:u.searchParams.get('state'),code:'synthetic-link'}),{headers:{cookie:authCookie}});
+  };
+  // A phone registration cannot claim a Google identity already on another account.
+  const phoneAuth=testBrowser+'; '+signedPhone;
+  const phoneHome=await run(path,{headers:{cookie:phoneAuth}});
+  const linkCsrf=html=>html.match(/action="\/auth\/(?:google|phone)\/start" method="post"><input type="hidden" name="csrf" value="([^"]+)"/)[1];
+  assert.match(phoneHome.body,/Link Google to this account/);
+  subject='fixture-customer';
+  const conflict=await googleCallback(await googleStart(phoneAuth,linkCsrf(phoneHome.body),'link'),phoneAuth);
+  assert.equal(conflict.headers.Location,path+'?result=identity-unavailable');
+  assert.equal(conflict.headers['Set-Cookie'],undefined);
+  const phoneId=readLiveCustomerSession(db,signedPhone,now).accountId;
+  subject='google-not-yet-used';
+  const linked=await googleCallback(await googleStart(phoneAuth,linkCsrf(phoneHome.body),'link'),phoneAuth);
+  assert.equal(linked.headers.Location,path+'?result=linked');
+  const throughGoogle=await otherBrowser('sign-in');
+  assert.equal(readLiveCustomerSession(db,throughGoogle,now).accountId,phoneId);
+
+  // Link a fresh telephone identity to the Google customer with the existing cart and receipt.
+  subject='fixture-customer';
+  const current=await otherBrowser('sign-in');
+  const home=await run(path,{headers:{cookie:current}});
+  assert.match(home.body,/Link a phone code to this account/);
+  assert.equal((await phoneStartWith(otherPhoneBrowser,csrf(unrelated.body),'link')).status,403);
+  phoneSubject='stable-new-phone-for-first-google';
+  const phoneLink=await phoneStartWith(current,linkCsrf(home.body),'link');
+  assert.equal(phoneLink.status,303);
+  const linkCookies=current+'; '+cookie(phoneLink.headers['Set-Cookie'][1]);
+  const linkCode=await run(phoneCode,{headers:{cookie:linkCookies}});
+  const phoneLinked=await run(phoneCode,{method:'POST',headers:{cookie:linkCookies,origin},
+   data:{csrf:csrf(linkCode.body),action:'verify',code:'123456'}});
+  assert.equal(phoneLinked.headers.Location,path+'?result=linked');
+  assert.equal(phoneLinked.headers['Set-Cookie'].length,1);
+  const startAnother=await run(path),anotherBinding=cookie(startAnother.headers['Set-Cookie']);
+  const newPhoneCode=await phoneStartWith(anotherBinding,csrf(startAnother.body),'sign-in');
+  const nextCookies=anotherBinding+'; '+cookie(newPhoneCode.headers['Set-Cookie'][1]);
+  const nextForm=await run(phoneCode,{headers:{cookie:nextCookies}});
+  const returningViaPhone=await run(phoneCode,{method:'POST',headers:{cookie:nextCookies,origin},
+   data:{csrf:csrf(nextForm.body),action:'verify',code:'123456'}});
+  const sameViaPhone=cookie(returningViaPhone.headers['Set-Cookie'][0]);
+  assert.equal(readLiveCustomerSession(db,sameViaPhone,now).accountId,readLiveCustomerSession(db,current,now).accountId);
+  assert.match((await run(cartPath,{headers:{cookie:sameViaPhone}})).body,/Quantity for Terracotta Grow Pot/);
+  assert.equal((await run(receipt,{headers:{cookie:sameViaPhone}})).status,200);
+
 
  }finally{db.close();}
 });

@@ -1,5 +1,5 @@
 import {digest,fail,transaction} from './catalogue.mjs';
-import {startCustomerIdentity,readCustomerIdentityIntent,finishVerifiedCustomerIdentity} from './customer-identities.mjs';
+import {startCustomerIdentity,readCustomerIdentityIntent,finishVerifiedCustomerIdentity,requireFreshLink} from './customer-identities.mjs';
 
 const opaque=/^[a-f0-9]{64}$/;
 const issuerFormat=/^phone:[a-z0-9-]{1,60}$/;
@@ -43,8 +43,8 @@ export function phonePreviewFlow(db,{issuer,provider},now=Date.now){
  if(typeof issuer!=='string'||!issuerFormat.test(issuer)||
     !['start','resend','verify'].every(method=>typeof provider?.[method]==='function'))
   throw fail(503,'Test phone sign-in is not configured.');
- function row(state,binding){
-  const intent=readCustomerIdentityIntent(db,{state,binding,provider:'phone'},now());
+ function row(state,binding,session){
+  const intent=readCustomerIdentityIntent(db,{state,binding,provider:'phone',session},now());
   const challenge=db.prepare('SELECT * FROM customer_phone_challenges WHERE state_hash=?').get(intent.state_hash);
   if(!challenge)throw fail(401,'Request a new test code.');
   return {intent,challenge};
@@ -56,26 +56,27 @@ export function phonePreviewFlow(db,{issuer,provider},now=Date.now){
  }
  function unlock(key){db.prepare('UPDATE customer_phone_challenges SET busy=0 WHERE state_hash=?').run(key);}
  return Object.freeze({
-  async start({binding,purpose,phone}){
-   if(!opaque.test(binding??'')||!['sign-in','register'].includes(purpose)||typeof phone!=='string'||!synthetic.test(phone))
+  async start({binding,purpose,phone,readSession=()=>null}){
+   if(!opaque.test(binding??'')||!['sign-in','register','link'].includes(purpose)||typeof phone!=='string'||!synthetic.test(phone))
     throw fail(422,'Use a sample number such as +910000000001, not a real phone number.');
-   const clock=now();
+   const clock=now(),session=readSession();
+   if(purpose==='link')requireFreshLink(db,session,clock);
    transaction(db,()=>sendBudget(db,binding,clock));
-   const {state,nonce}=startCustomerIdentity(db,{provider:'phone',purpose,binding},clock);
-   const intent=readCustomerIdentityIntent(db,{state,binding,provider:'phone'},clock),key=intent.state_hash;
+   const {state,nonce}=startCustomerIdentity(db,{provider:'phone',purpose,binding,session},clock);
+   const intent=readCustomerIdentityIntent(db,{state,binding,provider:'phone',session},clock),key=intent.state_hash;
    db.prepare('INSERT INTO customer_phone_challenges(state_hash,handle,sent_ms,sends,busy) VALUES(?,NULL,?,1,1)').run(key,clock);
    try{finishSend(key,(await provider.start({phone,nonce}))?.handle);}
    catch{unlock(key);throw fail(503,'The test provider could not issue a code. Try again after 30 seconds.');}
    return {state};
   },
-  status({binding,state}){
-   const {intent,challenge}=row(state,binding);
+  status({binding,state,readSession=()=>null}){
+   const {intent,challenge}=row(state,binding,readSession());
    return {expiresAt:intent.expires_ms,resendAt:challenge.sent_ms+resendDelay,
     attemptsRemaining:attemptLimit-challenge.attempts,resendsRemaining:sendLimit-challenge.sends};
   },
-  async resend({binding,state}){
+  async resend({binding,state,readSession=()=>null}){
    const {intent,challenge}=transaction(db,()=>{
-    const data=row(state,binding),{challenge:c}=data;
+    const data=row(state,binding,readSession()),{challenge:c}=data;
     if(c.busy||!c.handle||c.attempts>=attemptLimit||c.sends>=sendLimit)
      throw fail(409,'You cannot resend this test code. Start again if needed.');
     const clock=now();
@@ -89,10 +90,10 @@ export function phonePreviewFlow(db,{issuer,provider},now=Date.now){
     throw fail(503,'The test provider could not resend the code. Start again after 30 seconds.');
    }
   },
-  async verify({binding,state,code}){
+  async verify({binding,state,code,readSession=()=>null}){
    if(typeof code!=='string'||!codeFormat.test(code))throw fail(422,'Enter the six-digit test code.');
    const {intent,challenge}=transaction(db,()=>{
-    const data=row(state,binding),{challenge:c}=data;
+    const data=row(state,binding,readSession()),{challenge:c}=data;
     if(c.attempts>=attemptLimit)throw fail(429,'Too many attempts. Request a new test code.');
     if(c.busy||!c.handle)throw fail(409,'The test code is not available. Try again.');
     db.prepare('UPDATE customer_phone_challenges SET busy=1,attempts=attempts+1 WHERE state_hash=?').run(data.intent.state_hash);
@@ -103,7 +104,7 @@ export function phonePreviewFlow(db,{issuer,provider},now=Date.now){
     try{proof=await provider.verify({handle:challenge.handle,code});}
     catch{throw fail(503,'The test provider could not verify the code.');}
     if(proof?.verified!==true||proof.issuer!==issuer)throw fail(401,'The test code was not accepted.');
-    return finishVerifiedCustomerIdentity(db,{binding,state,assertion:{provider:'phone',verified:true,issuer,
+    return finishVerifiedCustomerIdentity(db,{binding,state,session:readSession(),assertion:{provider:'phone',verified:true,issuer,
       stableSubject:proof.stableSubject,subject:proof.subject,nonce:proof.nonce}},now());
    }finally{unlock(intent.state_hash);}
   },
