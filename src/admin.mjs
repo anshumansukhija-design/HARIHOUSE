@@ -16,7 +16,7 @@ import {backupPanel,currentCatalogueSkus,exportCatalogue} from './catalogue-back
 import {launchPanel} from './launch.mjs';
 import {changeHelp,helpPage,helpPanel} from './help.mjs';
 import {seoEditor} from './product-seo.mjs';
-import {careEditor} from './plant-care.mjs';
+import {careEditor,careTemplatesPath,careTemplatePanel} from './plant-care.mjs';
 import {adminOrderSummary} from './order-summary.mjs';
 import {reportPanel,reportDownload} from './reports.mjs';
 import {checkoutOtpPanel,saveCheckoutOtp} from './checkout-otp.mjs';
@@ -32,7 +32,7 @@ import {advanceOrder,cancelOrder,declineRequest,orderDetails,ordersPanel} from '
 import {deliveryPanel,deliveryLines,quoteDelivery,updateDelivery} from './delivery.mjs';
 import {recordMovement,inventoryOverview,stockDetail,saveReorderLevel,restockDownload} from './inventory.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
-import {digest,transaction,fail,save,careProfile,productSeo,variantPhotoInfo,saveVariantPhoto,listingState,types,shippingClasses} from './catalogue.mjs';
+import {careTemplates,careTemplate,editCareTemplate,digest,transaction,fail,save,careProfile,productSeo,variantPhotoInfo,saveVariantPhoto,listingState,types,shippingClasses} from './catalogue.mjs';
 import {productPage} from './product-page.mjs';
 
 const passphraseFields=`<label>New passphrase<input name="passphrase" type="password" required minlength="15" maxlength="256" autocomplete="new-password"></label>
@@ -135,6 +135,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const parts=path.split('/').slice(2);
     const orderRoute=/^\/admin\/orders\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(\/(?:packing-slip|summary|cancel|approve-request|decline-request))?$/.exec(path);
     const cancellationRuleRoute=/^\/admin\/cancellation-conditions\/rules(?:\/([1-9][0-9]{0,8})(?:\/(save|publish))?)?$/.exec(path);
+    const careTemplateRoute=/^\/admin\/care-templates\/([1-9][0-9]{0,8})(?:\/(save|archive|restore))?$/.exec(path);
     const caseRoute=/^\/admin\/support\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(path);
     const returnRoute=/^\/admin\/returns\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(path);
     const guideRoute=/^\/admin\/guides\/([a-z][a-z0-9-]{0,59})(?:\/(save|publish|unpublish|preview))?$/.exec(path);
@@ -144,6 +145,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const integrationContext={origin,refs:integrationRefs,smtpCapturePort};
     if(post){
       if(form.get('csrf')!==user.csrf)throw fail(403,'Invalid form token.');
+      if(path===careTemplatesPath+'/create'||careTemplateRoute?.[2]){
+        const id=editCareTemplate(db,user,careTemplateRoute?.[1],form,careTemplateRoute?.[2]??'create');
+        return redirect(careTemplatesPath+'/'+id);
+      }
       if(path===cancellationSettingsPath+'/rules/new'||cancellationRuleRoute?.[2]){
         const id=editCancellationRule(db,user,cancellationRuleRoute?.[1],cancellationRuleRoute?.[2]??'new',form);
         return redirect(cancellationSettingsPath+'/rules/'+id);
@@ -277,9 +282,9 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         updateDelivery(db,user,form,action);
         return redirect('/admin/delivery');
       }
-      if(!(path==='/admin/create'||(parts.length===2&&/^[a-z][a-z0-9-]{0,39}$/.test(parts[0])&&['edit','variant','publish','unpublish','care-profile','product-seo'].includes(action))))throw fail(404,'Action not found.');
+      if(!(path==='/admin/create'||(parts.length===2&&/^[a-z][a-z0-9-]{0,39}$/.test(parts[0])&&['edit','variant','publish','unpublish','care-profile','apply-care-template','product-seo'].includes(action))))throw fail(404,'Action not found.');
       const id=save(db,user,parts.length===2?parts[0]:null,form,action);
-      return redirect('/admin/listing/'+id+(action==='care-profile'?'#growing-requirements':action==='product-seo'?'?seo='+encodeURIComponent(form.get('sku'))+'#seo-'+encodeURIComponent(form.get('sku')):''));
+      return redirect('/admin/listing/'+id+(['care-profile','apply-care-template'].includes(action)?'#growing-requirements':action==='product-seo'?'?seo='+encodeURIComponent(form.get('sku'))+'#seo-'+encodeURIComponent(form.get('sku')):''));
     }
     if(path==='/admin/reports/orders/download'){
       const file=reportDownload(db,req,user,now());
@@ -355,6 +360,13 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     }
     if(path==='/admin/staff-access')return reply(200,screen('Staff access',staffPanel(db,user,digest(cookie[1]))));
     if(path==='/admin/operations-backup')return reply(200,screen('Demo operations backup',operationsBackupPanel(db,user,digest(cookie[1]))));
+    if(path===careTemplatesPath||careTemplateRoute&&!careTemplateRoute[2]){
+      const row=careTemplateRoute?careTemplate(db,careTemplateRoute[1]):null;
+      if(row?.archived&&user.role!=='owner')throw fail(404,'Care template not found.');
+      const from=new URL(req.url,'http://localhost').searchParams.get('from');
+      const profile=!row&&user.role==='owner'&&/^[a-z][a-z0-9-]{0,39}$/.test(from??'')?careProfile(db,from,true):null;
+      return reply(200,screen('Growing care templates',careTemplatePanel(user,careTemplates(db,user.role==='owner'),row,profile?{id:from,profile}:null)));
+    }
     if(path==='/admin/operations')return reply(200,screen('Store operations',storeOperations(user)));
     if(path==='/admin'){
       const rows=db.prepare('SELECT * FROM listings ORDER BY rowid DESC').all();
@@ -381,7 +393,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const actionLabel={publish:l.retired?'Restore and publish':l.status==='active'?'Publish revision':'Publish listing',unpublish:'Retire listing'};
     return reply(200,screen(l.id,`<p>${h(listingState(l))} · Working revision ${l.version}</p>
       ${variants.map(v=>`<section><h2>${h(v.name)}</h2><a href="/admin/preview/${h(v.id)}">Preview ${h(v.id)}</a>${editor(db,user,l,v)}${photoPanel(db,l,v,user)}${seoEditor(l,v,user,productSeo(db,v.id,true),v.id===openedSeo)}</section>`).join('')}
-      ${careEditor(l,user,careProfile(db,l.id,true))}
+      ${careEditor(l,user,careProfile(db,l.id,true),careTemplates(db))}
       <script src="/product-photo.js" type="module"></script>
       <details><summary>Add variant</summary>${editor(db,user,l)}</details>
       ${user.role==='owner'?actions.map(action=>`<form method="post" action="/admin/${h(l.id)}/${action}">${hidden('csrf',user.csrf)}${hidden('version',l.version)}<button>${actionLabel[action]}</button></form>`).join(''):''}`));

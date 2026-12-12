@@ -93,6 +93,10 @@ export function migrate(db,seedLegacyProducts) {
           UNION ALL SELECT id,listing_id,name,category,details,price_minor,art,tone,ink,care,position FROM published_variants;`);
     }
     if(!cols.some(c=>c.name==='parcel_g'))db.exec('ALTER TABLE published_variants ADD COLUMN parcel_g INTEGER');
+    db.exec(`CREATE TABLE IF NOT EXISTS care_templates(
+      id INTEGER PRIMARY KEY, name TEXT NOT NULL, version INTEGER NOT NULL CHECK(version>=1),
+      profile TEXT NOT NULL CHECK(json_valid(profile)), archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1))
+    ) STRICT`);
     db.exec(`CREATE TABLE IF NOT EXISTS listing_care_profiles(
       listing_id TEXT PRIMARY KEY REFERENCES listings(id),
       draft TEXT NOT NULL CHECK(json_valid(draft)),
@@ -285,10 +289,68 @@ export function publishDraftBatch(db,user,choices,{preview=false}={}){
   });
 }
 
+function readCareProfile(form){
+  const light=form.get('light')??'';
+  if(!Object.hasOwn(lightOptions,light))throw fail(422,'Choose a listed light requirement.');
+  const chosen=form.getAll('growing_space');
+  if(chosen.some(code=>!validPlantingSpace(code))||new Set(chosen).size!==chosen.length)
+    throw fail(422,'Choose only listed planting spaces.');
+  return {light,water:field(form.get('water'),'watering',180,true),
+    placement:field(form.get('placement'),'where to grow it',180,true),
+    space:field(form.get('space'),'space when mature',180,true),...(chosen.length?{spaces:publishedSpaces(chosen)}:{})};
+}
+
+export function careTemplates(db,includeArchived=false){
+ return db.prepare('SELECT id,name,version,profile,archived FROM care_templates WHERE archived=0 OR ?=1 ORDER BY archived,name,id').all(includeArchived?1:0)
+  .map(row=>({...row,profile:JSON.parse(row.profile)}));
+}
+export function careTemplate(db,raw){
+ if(!/^[1-9][0-9]{0,8}$/.test(raw??''))throw fail(404,'Care template not found.');
+ const row=db.prepare('SELECT * FROM care_templates WHERE id=?').get(Number(raw));
+ if(!row)throw fail(404,'Care template not found.');
+ return {...row,profile:JSON.parse(row.profile)};
+}
+function careTemplateForCopy(db,value){
+ const match=/^([1-9][0-9]{0,8}):([1-9][0-9]{0,8})$/.exec(value??'');
+ if(!match)throw fail(422,'Choose a saved care template.');
+ const row=careTemplate(db,match[1]);
+ if(row.archived||row.version!==Number(match[2]))throw fail(409,'This template changed. Reopen the listing before applying it.');
+ return row.profile;
+}
+export function editCareTemplate(db,user,raw,form,action){
+ if(user.role!=='owner')throw fail(403,'Only the owner can manage shared care templates.');
+ return transaction(db,()=>{
+  if(action==='create'||action==='save'){
+   const name=field(form.get('name'),'template name',80),profile=readCareProfile(form);
+   if(!profile.light&&!profile.water&&!profile.placement&&!profile.space&&!profile.spaces?.length)
+    throw fail(422,'Add at least one growing requirement to the template.');
+   if(action==='create'){
+    if(db.prepare('SELECT count(*) n FROM care_templates WHERE archived=0').get().n>=100)throw fail(409,'Archive an unused template before adding another.');
+    const id=Number(db.prepare('INSERT INTO care_templates(name,version,profile) VALUES(?,1,?)').run(name,JSON.stringify(profile)).lastInsertRowid);
+    audit(db,user.name,'care-template-create',String(id),1);
+    return id;
+   }
+   const row=careTemplate(db,raw);
+   if(String(row.version)!==form.get('version')||row.archived)throw fail(409,'The template changed or was archived. Reopen it before saving.');
+   db.prepare('UPDATE care_templates SET name=?,profile=?,version=version+1 WHERE id=?').run(name,JSON.stringify(profile),row.id);
+   audit(db,user.name,'care-template-save',String(row.id),row.version+1);
+   return row.id;
+  }
+  const row=careTemplate(db,raw),archived=action==='archive'?1:0;
+  if(!['archive','restore'].includes(action)||String(row.version)!==form.get('version')||row.archived===archived)
+   throw fail(409,'The template changed. Refresh before trying again.');
+  if(!archived&&db.prepare('SELECT count(*) n FROM care_templates WHERE archived=0').get().n>=100)
+   throw fail(409,'Archive an unused template before restoring another.');
+  db.prepare('UPDATE care_templates SET archived=?,version=version+1 WHERE id=?').run(archived,row.id);
+  audit(db,user.name,'care-template-'+action,String(row.id),row.version+1);
+  return row.id;
+ });
+}
+
 export function save(db,user,id,form,action) {
   return transaction(db,()=>{
     const listing=id && db.prepare('SELECT * FROM listings WHERE id=?').get(id);
-    if((id||['care-profile','product-seo'].includes(action))&&!listing)throw fail(404,'Listing not found.');
+    if((id||['care-profile','apply-care-template','product-seo'].includes(action))&&!listing)throw fail(404,'Listing not found.');
     if((action==='publish'||action==='unpublish')&&user.role!=='owner')throw fail(403,'Owner access required.');
     if(listing && String(listing.version)!==form.get('version'))throw fail(409,'Another edit was saved. Reopen this listing before trying again.');
     const version=listing?listing.version+1:1;
@@ -309,15 +371,10 @@ export function save(db,user,id,form,action) {
         ON CONFLICT(sku) DO UPDATE SET draft_title=excluded.draft_title,
         draft_description=excluded.draft_description,draft_noindex=excluded.draft_noindex`).run(sku,title,description,noindex==='on'?1:0);
       db.prepare('UPDATE listings SET version=? WHERE id=?').run(version,id);
-    } else if(action==='care-profile'){
-      const light=form.get('light')??'';
-      if(!Object.hasOwn(lightOptions,light))throw fail(422,'Choose a listed light requirement.');
-      const chosen=form.getAll('growing_space');
-      if(chosen.some(code=>!validPlantingSpace(code))||new Set(chosen).size!==chosen.length)
-        throw fail(422,'Choose only listed planting spaces.');
-      const draft={light,water:field(form.get('water'),'watering',180,true),
-        placement:field(form.get('placement'),'where to grow it',180,true),
-        space:field(form.get('space'),'space when mature',180,true),...(chosen.length?{spaces:publishedSpaces(chosen)}:{})};
+    } else if(action==='care-profile'||action==='apply-care-template'){
+      const draft=action==='apply-care-template'?careTemplateForCopy(db,form.get('template')):readCareProfile(form);
+      if(action==='apply-care-template'&&careProfile(db,id,true)&&form.get('replace')!=='on')
+        throw fail(422,'Confirm that you want to replace the saved growing requirements draft.');
       freezeListing(db,listing);
       db.prepare(`INSERT INTO listing_care_profiles(listing_id,draft) VALUES(?,?)
         ON CONFLICT(listing_id) DO UPDATE SET draft=excluded.draft`).run(id,JSON.stringify(draft));

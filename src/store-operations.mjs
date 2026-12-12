@@ -6,6 +6,11 @@ export function storeOperations(user){
    ['/admin','Edit an existing listing'],['/admin/new','Create a product draft'],['/admin/inventory',owner?'Receive or adjust stock':'Inspect SKU balances'],
    ...(owner?[['/admin/bulk-products','Import draft products'],['/admin/publish-drafts','Review drafts for publication']]:[])
   ]],
+  ['Reusable templates and rules','Set up common information once. Apply it where needed instead of starting over.',[
+   ['/admin/care-templates',owner?'Manage growing care templates':'Browse growing care templates'],
+   ...(owner?[['/admin/cancellation-conditions/rules','Manage product cancellation rules']]:[]),
+   ['/admin/messages','Edit order-message templates']
+  ]],
   ['Delivery rules',owner?'Set coverage and fees for synthetic PINs, then publish the rules.':'Check published test coverage before answering delivery questions.',[
    ['/admin/delivery',owner?'Manage demo delivery rules':'View demo delivery rules']
   ]],
@@ -18,8 +23,8 @@ export function storeOperations(user){
    ['/admin/storefront','Edit the homepage'],['/admin/help','Update Help &amp; Contact'],['/admin/policies','Edit store policies'],
    ['/admin/guides','Prepare growing guides'],['/admin/sitemap',owner?'Manage the sitemap':'Inspect the sitemap']
   ]],
-  ['Promotions and messages','Use sample offers and local message templates. Delivery to customers is a launch dependency.',[
-   ['/admin/coupons',owner?'Manage demo coupons':'View demo coupons'],['/admin/messages','Edit order-message drafts']
+  ['Promotions','Use sample offers. Live promotions remain off.',[
+   ['/admin/coupons',owner?'Manage demo coupons':'View demo coupons']
   ]],
   ...(owner?[
    ['Integrations and checkout','Check local configuration and test policies. Live payment processing and customer verification still require production setup.',[
