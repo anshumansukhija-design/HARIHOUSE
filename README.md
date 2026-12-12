@@ -464,6 +464,17 @@ appear in Help, the footer and eligible sitemap URLs. Text is plain and
 escaped. No policy wording or legal terms are provided automatically,
 and publication does not enable live orders.
 
+## Account cart
+
+Shoppers can add products from the shop or product page after signing in
+to a local demo shopper profile. The basket follows that profile across
+browsers. Guest/device baskets are never copied automatically. A stale
+quantity change is rejected so it cannot overwrite another session's
+change; withdrawn products can still be removed. The cart can quote
+delivery with a synthetic PIN without reserving stock. Order placement is
+temporarily unavailable in the account cart until checkout and order
+ownership are linked. Historic demo order APIs remain for testing only.
+
 ## Saved items
 
 Sign in to a local demo shopper profile and choose **Save for later** on a
@@ -540,7 +551,7 @@ demo shopper profile, not to browser storage. A new session for the same
 profile sees the same plan; a different profile cannot read or change it.
 Old browser-only plans are not attached automatically. Demo profiles use
 the local test inbox only; do not enter real personal information.
-Checkout still uses the previous demo flow until moved to accounts.
+The signed-in cart is account-owned. Account checkout and order history are not connected yet; the local developer demo order APIs remain for testing.
 
 ## Product photos
 

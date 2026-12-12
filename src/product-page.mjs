@@ -29,7 +29,7 @@ export function productPage(product, variants=[], preview=false, recordedBalance
     <p>Sample price <strong>${price}</strong></p>
     ${recordedBalance==null?'':`<p>Sample inventory count: ${recordedBalance} units.</p>`}
     ${preview?'':`<div class="product-actions" ${productAttr} ${stockAttr}>
-      ${allowAdd?'<button type="button" class="pill" hidden>Add to cart</button>':'<p>Currently out of stock.</p>'}
+      ${allowAdd?'<button type="button" class="pill" hidden>Add to cart</button><a href="/account" data-cart-signin hidden>Sign in to add to cart</a>':'<p>Currently out of stock.</p>'}
       <a class="pill outline" href="/#cart">View cart</a>
       ${allowAdd?'<p role="status"></p><noscript>Enable JavaScript to use the demo cart.</noscript>':''}</div>`}
     ${preview?'':`<p><a href="/tree-plan#idea=${encodeURIComponent(product.id)}">Save as a planting idea</a></p>`}

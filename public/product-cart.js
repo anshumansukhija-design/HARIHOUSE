@@ -1,28 +1,43 @@
-import {readCart,writeCart,MAX_PRODUCTS,MAX_QUANTITY} from './cart-store.mjs';
+import {loadAccountCart,setAccountQuantity,cartMessage} from './account-cart.js';
+import {MAX_QUANTITY} from './cart-store.mjs';
 
 const buy=document.querySelector('[data-cart-product]');
-const sku=buy.dataset.cartProduct;
-const button=buy.querySelector('button');
-const status=buy.querySelector('[role="status"]');
-button.hidden=false;
-button.addEventListener('click',()=>{
+const sku=buy.dataset.cartProduct,button=buy.querySelector('button'),status=buy.querySelector('[role="status"]');
+const signIn=buy.querySelector('[data-cart-signin]');
+let cart=null,busy=false,epoch=0;
+async function refresh(){
+ if(busy)return;
+ const ticket=++epoch;
+ busy=true;button.disabled=true;
  try{
-  const cart=readCart(localStorage);
-  const count=cart[sku]??0;
-  if(!count&&Object.keys(cart).length>=MAX_PRODUCTS){
-   status.textContent='Your cart already has 12 different products. Open the cart to make room.';
-   return;
-  }
-  const available=Number(buy.dataset.available??MAX_QUANTITY);
-  const limit=Math.min(MAX_QUANTITY,available);
-  if(count>=limit){
-   status.textContent=limit===MAX_QUANTITY?'You already have the maximum of 99 for this item.':'Your cart already includes the available quantity for this item.';
-   return;
-  }
-  cart[sku]=count+1;
-  writeCart(localStorage,cart);
-  status.textContent='Added to cart. Quantity in your cart: '+cart[sku]+'.';
- }catch{
-  status.textContent='This browser couldn’t save your cart. Open the shop to add the item there.';
+  const next=await loadAccountCart();
+  if(ticket!==epoch)return;
+  cart=next;button.hidden=false;signIn.hidden=true;status.textContent='';
+ }catch(error){
+  if(ticket!==epoch)return;
+  cart=null;button.hidden=true;signIn.hidden=error.status!==401;
+  status.textContent=cartMessage(error);
+ }finally{
+  if(ticket===epoch){busy=false;button.disabled=!cart;}
  }
+}
+button.addEventListener('click',async()=>{
+ if(!cart||busy)return;
+ const quantity=(cart.items.find(row=>row.id===sku)?.quantity??0)+1;
+ if(quantity>MAX_QUANTITY){status.textContent='A cart can hold at most 99 units of this item.';return;}
+ const ticket=epoch;
+ try{
+  busy=true;button.disabled=true;
+  const next=await setAccountQuantity(cart,sku,quantity);
+  if(ticket!==epoch)return;
+  cart=next;status.textContent='Added to your account cart. Quantity: '+quantity+'.';
+ }catch(error){
+  if(ticket!==epoch)return;
+  if([401,403,409].includes(error.status)){busy=false;await refresh();}
+  if(error.status!==401)status.textContent=cartMessage(error);
+ }finally{if(ticket===epoch){busy=false;button.disabled=!cart;}}
 });
+window.addEventListener('pagehide',event=>{if(event.persisted){epoch++;cart=null;busy=false;button.hidden=true;status.textContent='Checking sign-in…';}});
+window.addEventListener('pageshow',event=>{if(event.persisted)refresh();});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refresh();});
+refresh();

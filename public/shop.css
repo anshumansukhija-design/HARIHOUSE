@@ -254,3 +254,5 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
 .plan-idea-list button{margin-inline-start:.6rem}
 
 .saved-product-actions [hidden]{display:none}
+
+.product-actions [hidden],#cartRetry[hidden]{display:none}
