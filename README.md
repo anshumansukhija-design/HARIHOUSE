@@ -585,3 +585,9 @@ A buyer can use the private tracking link to request cancellation once while the
 ## Store operations
 
 Open **Admin → Store operations** for tasks available to the signed-in role. The [owner operations launch gate](docs/store-operations-gate.md) maps routine business tasks to their in-app paths, acceptance exercises and remaining gaps.
+
+### Demo item cancellation
+
+In **My Orders**, open a placed order and choose an item under **Cancel part of this order** to read its checkout conditions and request a quantity. One item request is available per order and at least one unit must remain. Older items qualify only when their original conditions were recorded.
+
+In **Admin → Demo orders → Pending cancellation requests**, open the order to review the selected SKU, quantity and original wording. An owner can approve or decline. Packing or cancelling the whole order closes an outstanding item request. An approval reduces the packing and return quantities and restores only stock deducted for those units. The receipt keeps its original quantities, coupon, delivery charge and total. No refund is calculated or issued.

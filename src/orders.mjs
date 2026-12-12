@@ -1,3 +1,4 @@
+import {closeItemRequest,itemPanel,itemPending,migrateItemCancellation} from './item-cancellation.mjs';
 import {migrateProductCancellation,effectiveCancellationConditions,displayOrderCancellationRules} from './product-cancellation.mjs';
 import {migrateCancellationConditions,currentCancellationConditions,requestCancellationConditions,cancellationWindowOpen,cancellationSettingsPath} from './cancellation-conditions.mjs';
 import {orderPaymentChoice,orderPaymentFilter,orderPaymentLabel,orderPaymentModeSql,readOrderPaymentFilter} from './demo-payment.mjs';
@@ -47,13 +48,6 @@ export function migrateOrders(db){
       coalesce(c.version,p.version,1) AS version
     FROM orders o LEFT JOIN order_progress p ON p.order_id=o.id
     LEFT JOIN demo_order_cancellations c ON c.order_id=o.id;
-  -- Order receipts always use order_items. Operational readers use this projection.
-  CREATE VIEW IF NOT EXISTS demo_order_line_units AS
-    SELECT i.order_id,i.product_id,i.name,i.unit_minor,i.quantity AS ordered,
-      CASE WHEN c.order_id IS NULL THEN i.quantity ELSE 0 END AS remaining,
-      CASE WHEN c.order_id IS NULL THEN coalesce(s.units,0) ELSE 0 END AS restorable
-    FROM order_items i LEFT JOIN demo_order_cancellations c ON c.order_id=i.order_id
-    LEFT JOIN demo_stock_consumptions s ON s.order_id=i.order_id AND s.sku=i.product_id;
   CREATE TABLE IF NOT EXISTS buyer_cancel_requests (
     order_id TEXT PRIMARY KEY REFERENCES orders(id),
     status TEXT NOT NULL CHECK(status IN ('pending','approved','declined','packing')),
@@ -72,6 +66,7 @@ export function migrateOrders(db){
  `);
  migrateCancellationConditions(db);
  migrateProductCancellation(db);
+ migrateItemCancellation(db);
 }
 
 function adminOrder(db,id){
@@ -96,6 +91,7 @@ export function requestStatus(db,id){
 }
 
 function recordCancellationRequest(db,id){
+ if(itemPending(db,id))throw fail(409,'An item request is awaiting review.');
  const existing=requestStatus(db,id);
  if(existing)return {status:existing};
  if(adminOrder(db,id).state!=='placed')throw fail(409,'Cancellation requests close when packing starts or an order is cancelled.');
@@ -107,13 +103,14 @@ export function requestCancellation(db,token,now){
  return transaction(db,()=>recordCancellationRequest(db,guestOrderId(db,token,now)));
 }
 
-export function requestAccountCancellation(db,profile,id,revision,now){
+export function requestAccountCancellation(db,profile,id,revision,now,orderVersion){
  return transaction(db,()=>{
   if(!db.prepare('SELECT 1 FROM demo_account_orders WHERE profile_id=? AND order_id=?').get(profile,id))
    throw fail(404,'Demo order not found.');
   const existing=requestStatus(db,id);
   if(existing)return {status:existing};
   const order=adminOrder(db,id),conditions=currentCancellationConditions(db);
+  if(order.version>1&&String(order.version)!==orderVersion)throw fail(409,'Order quantities changed. Reopen the order before submitting.');
   const effective=effectiveCancellationConditions(db,id,conditions);
   if(effective.hasDefault&&revision!==String(conditions.revision))throw fail(409,'Cancellation conditions changed. Reopen the order and review them before requesting cancellation.');
   if(!cancellationWindowOpen(order,effective,now))throw fail(409,'The cancellation request window has ended.');
@@ -152,7 +149,7 @@ function recordProgress(db,user,current,state,note){
   DO UPDATE SET state=excluded.state,version=excluded.version`).run(id,state,version);
  db.prepare('INSERT INTO order_progress_events(order_id,version,state,actor,note) VALUES(?,?,?,?,?)')
   .run(id,version,state,user.name,note);
- if(state==='packing')resolveRequest(db,id,'packing',user.name);
+ if(state==='packing'){resolveRequest(db,id,'packing',user.name);closeItemRequest(db,id,user.name);}
 }
 function requireOrderStaff(user){
  if(!['owner','staff'].includes(user.role))throw fail(403,'Staff access required.');
@@ -223,6 +220,7 @@ export function cancelOrder(db,user,id,form,approveRequest=false){
   }
   db.prepare('INSERT INTO demo_order_cancellations(order_id,version,actor,reason) VALUES(?,?,?,?)')
     .run(id,current.version+1,user.name,reason);
+  closeItemRequest(db,id,user.name);
   resolveRequest(db,id,'approved',user.name);
  });
 }
@@ -244,7 +242,7 @@ export function ordersPanel(db,req){
  const {state,term,page,payment,pending}=queryFor(req);
  const clauses=`FROM orders o JOIN demo_order_states p ON p.order_id=o.id
    LEFT JOIN demo_order_cod pay ON pay.order_id=o.id
-   LEFT JOIN buyer_cancel_requests cr ON cr.order_id=o.id AND cr.status='pending'
+   LEFT JOIN (SELECT order_id FROM buyer_cancel_requests WHERE status='pending' UNION SELECT order_id FROM demo_item_requests WHERE status='pending') cr ON cr.order_id=o.id
    WHERE (?='' OR cr.order_id IS NOT NULL) AND (?='' OR substr(o.id,1,length(?))=?) AND (?='' OR (${orderPaymentModeSql})=?)`;
  const params=[pending,term,term,term,payment,payment];
  const rows=db.prepare(`SELECT o.id,o.created_at,o.subtotal_minor,p.state AS state,cr.order_id IS NOT NULL AS pending,
@@ -252,7 +250,7 @@ export function ordersPanel(db,req){
    ORDER BY o.created_at DESC,o.id DESC LIMIT 21 OFFSET ?`).all(...params,state,state,(page-1)*20);
  const stats=db.prepare(`SELECT p.state AS state,count(*) AS count
    ${clauses} GROUP BY p.state`).all(...params);
- const pendingTotal=db.prepare("SELECT count(*) AS count FROM buyer_cancel_requests WHERE status='pending'").get().count;
+ const pendingTotal=db.prepare("SELECT count(*) AS count FROM (SELECT order_id FROM buyer_cancel_requests WHERE status='pending' UNION SELECT order_id FROM demo_item_requests WHERE status='pending')").get().count;
  const url=(n,current=state,onlyPending=pending)=>'/admin/orders?'+new URLSearchParams({state:current,q:term,payment,...(onlyPending?{pending:onlyPending}:{}),page:String(n)});
  return `<p>Local demo orders only. No payment is taken and nothing ships.</p>
  <nav aria-label="Cancellation review"><a href="${h(url(1,state,'1'))}">Pending cancellation requests (${pendingTotal} overall)</a> · <a href="/admin/orders">View all orders</a></nav>
@@ -310,7 +308,7 @@ export function orderDetails(db,user,id,slip=false){
  <label>Internal cancellation reason<input name="reason" required maxlength="240"></label>
  <button>Confirm demo cancellation</button></form></details>`:'';
  return `<a href="/admin/orders">Back to orders</a><p>Status: <strong>${labels[order.state]}</strong> · No payment taken</p>
- ${requestPanel(db,user,order,manual)}
+ ${itemPanel(db,id,user.csrf,null,user.role)}${requestPanel(db,user,order,manual)}
  ${orderPaymentChoice(db,id)==='cod-demo'?'<p>Cash-on-delivery simulation recorded. Do not collect cash.</p>':''}
  <p>Placed ${h(order.created_at)} UTC</p><p>Synthetic PIN: ${h(order.synthetic_pin??'not supplied')}${dispatched(order.state)?' · Test dispatch reference '+trackingRef(id):''}</p>
  <h2>Original order items</h2><ul>${cards}</ul>

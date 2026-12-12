@@ -6,16 +6,17 @@ import {summaryMarkup} from '../public/order-summary.mjs';
 
 function readSummary(db,id,profile){
  const owned=profile!==undefined;
- const order=db.prepare(`SELECT o.id,o.created_at,o.subtotal_minor,p.state,d.shipping_minor,coalesce(c.discount_minor,0) AS discount_minor
+ const order=db.prepare(`SELECT o.id,o.created_at,o.subtotal_minor,p.state,p.version,d.shipping_minor,coalesce(c.discount_minor,0) AS discount_minor
   FROM orders o JOIN demo_order_states p ON p.order_id=o.id LEFT JOIN demo_order_delivery d ON d.order_id=o.id
   LEFT JOIN demo_coupon_uses c ON c.order_id=o.id
   ${owned?'JOIN demo_account_orders a ON a.order_id=o.id':''}
   WHERE o.id=? ${owned?'AND a.profile_id=?':''}`).get(id,...(owned?[profile]:[]));
  if(!order)throw fail(404,'Demo order not found.');
+ const itemCancellation=db.prepare("SELECT sku,units FROM demo_item_requests WHERE order_id=? AND status='approved'").get(id);
  const {subtotal_minor:subtotalMinor,shipping_minor:shippingMinor,discount_minor:discountMinor}=order;
  const items=db.prepare(`SELECT product_id AS sku,name,quantity,unit_minor AS unitMinor
   FROM order_items WHERE order_id=? ORDER BY product_id`).all(id);
- return {reference:'DEMO-'+order.id.slice(0,8).toUpperCase(),placedAt:order.created_at,...(owned?{state:order.state}:{}),...(order.state==='cancelled'?{cancelled:true}:{}),subtotalMinor,shippingMinor,discountMinor,
+ return {...(itemCancellation?{itemCancellation}:{}),reference:'DEMO-'+order.id.slice(0,8).toUpperCase(),placedAt:order.created_at,...(owned?{state:order.state,version:order.version}:{}),...(order.state==='cancelled'?{cancelled:true}:{}),subtotalMinor,shippingMinor,discountMinor,
   totalMinor:shippingMinor===null?null:subtotalMinor+shippingMinor-discountMinor,...paymentFields(orderPaymentChoice(db,id)),items};
 }
 

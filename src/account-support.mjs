@@ -27,7 +27,7 @@ export function orderSupportPage(id,csrf,{items,reasons,cases},{problem='',draft
  <form method="post" action="${url}/support">
  <input type="hidden" name="csrf" value="${h(csrf)}"><input type="hidden" name="requestKey" value="${h(key)}">
  <label for="support-item">Item</label><select id="support-item" name="sku" required><option value="">Choose an item</option>
- ${items.map(x=>`<option value="${h(x.sku)}"${x.sku===draft.sku?' selected':''}>${h(x.name)} · ${x.quantity} ordered</option>`).join('')}</select>
+ ${items.map(x=>`<option value="${h(x.sku)}"${x.sku===draft.sku?' selected':''}>${h(x.name)} · ${x.quantity} ordered${x.remaining<x.quantity?' · '+x.remaining+' for delivery':''}</option>`).join('')}</select>
  <label for="support-reason">Reason</label><select id="support-reason" name="reason" required><option value="">Choose a reason</option>
  ${reasons.map(r=>`<option value="${h(r.key)}"${r.key===draft.reason?' selected':''}>${h(r.label)}</option>`).join('')}</select>
  <label>Quantity affected<input name="quantity" type="number" min="1" max="99" required value="${draft.quantity??1}"></label>

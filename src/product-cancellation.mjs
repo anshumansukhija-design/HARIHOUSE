@@ -123,6 +123,7 @@ export function skuCancellationRule(db,sku,preview=false){
  return row?.rule?version(db,row.rule):null;
 }
 export function captureOrderCancellationRules(db,id){
+ db.prepare('INSERT INTO ordered_default_conditions SELECT ?,max(revision) FROM cancellation_condition_versions').run(id);
  db.prepare(`INSERT INTO ordered_cancellation_rules(order_id,sku,rule_id,revision)
   SELECT i.order_id,i.product_id,s.published_rule,(SELECT MAX(v.revision) FROM product_cancellation_versions v WHERE v.rule_id=s.published_rule)
   FROM order_items i JOIN sku_cancellation_rules s ON s.sku=i.product_id WHERE i.order_id=? AND s.published_rule IS NOT NULL`).run(id);
@@ -132,7 +133,7 @@ function orderCancellationLines(db,id){
   FROM order_items i JOIN orders o ON o.id=i.order_id
   LEFT JOIN ordered_cancellation_rules r ON r.order_id=i.order_id AND r.sku=i.product_id
   LEFT JOIN product_cancellation_versions v ON v.rule_id=r.rule_id AND v.revision=r.revision
-  WHERE i.order_id=? ORDER BY i.product_id`).all(id);
+  WHERE i.order_id=? AND NOT EXISTS(SELECT 1 FROM demo_item_requests a WHERE a.order_id=i.order_id AND a.sku=i.product_id AND a.status='approved' AND a.units=i.quantity) ORDER BY i.product_id`).all(id);
 }
 export function effectiveCancellationConditions(db,id,fallback){
  const lines=orderCancellationLines(db,id);
@@ -152,7 +153,7 @@ export function displayOrderCancellationRules(effective,fallback){
   ${h(policy.title??'Store default')} (version ${policy.revision}) · ${h(cutoff)}</li>`;
  }).join('');
  return `<h4>Cancellation window by ordered item</h4><ul>${breakdown}</ul>
- <p>Only the entire order can be requested for cancellation. The earliest item cutoff applies, and packing closes the request window.</p>
+ <p>For whole-order cancellation the earliest item cutoff applies, and packing closes the request window.</p>
  ${hasDefault&&fallback?`${rules.length?'<h4>Store default for other items</h4>':''}${cancellationConditionsText(fallback)}`:''}
  ${rules.map(r=>`<section><h4>${h(r.name)} · ${h(r.title)} (version ${r.revision})</h4>
  ${cancellationConditionsText(r,true)}</section>`).join('')}`;
