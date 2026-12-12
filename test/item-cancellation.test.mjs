@@ -65,3 +65,56 @@ test('item decisions respect the original window, remaining units and competing 
  const outcomes=db.prepare('SELECT order_id,status,credited FROM demo_item_requests ORDER BY order_id').all().map(Object.values);
  assert.deepEqual(outcomes,[['approve','approved',0],['cancel','closed',0],['decline','declined',0],['pack','closed',0]]);
 });
+
+test('partial cancellation and split returns conserve coupon paise without rewriting historical estimates',t=>{
+ const db=openDatabase(':memory:');t.after(()=>db.close());
+ issueTicket(db,'split-owner','owner');issueTicket(db,'split-staff','staff');
+ const owner={name:'split-owner',role:'owner'},staff={name:'split-staff',role:'staff'};
+ const form=fields=>new URLSearchParams({version:1,note:'Test review',...fields});
+ db.exec(`
+   INSERT INTO orders(id,request_key,cart_json,currency,subtotal_minor,created_at)
+     VALUES('split','split','[]','INR',1000,'2026-12-12 10:00:00');
+   INSERT INTO order_items VALUES('split','basil','Demo seeds',4,250);
+   INSERT INTO demo_account_orders VALUES('split','sample-gardener');
+   INSERT INTO demo_coupons VALUES('SPLIT',1,'Split','fixed',2,0,NULL,NULL,NULL,'[]','[]',1);
+   INSERT INTO demo_coupon_uses VALUES('split','SPLIT',2,1);
+   INSERT INTO demo_coupon_allocations VALUES('split','basil',2);
+ `);
+ captureOrderCancellationRules(db,'split');
+ requestItem(db,'sample-gardener','split',form({sku:'basil',units:1}),Date.parse('2026-12-12T10:00:01Z'));
+ decideItem(db,owner,'split',form({decision:'approved'}));
+ for(const [index,stage] of ['packing','packed','dispatched','delivered'].entries())
+  advanceOrder(db,staff,'split',form({state:stage,version:index+2}));
+ function makeCase(reason){
+  const id=openAccountSupportCase(db,'sample-gardener','split',{
+   sku:'basil',quantity:1,reason,requestKey:randomUUID(),message:'Synthetic item issue'
+  }).data.id;
+  db.prepare("UPDATE support_cases SET state='in_review',version=2 WHERE id=?").run(id);
+  return id;
+ }
+ const propose=id=>returnDecision(db,staff,id,form({version:2,action:'propose',quantity:1}));
+ const decide=(id,action)=>returnDecision(db,owner,id,form({version:3,action}));
+ const read=id=>db.prepare('SELECT quantity,amount_minor,coupon_deduction_minor,unit_positions,state FROM demo_return_reviews WHERE case_id=?').get(id);
+ const a=makeCase('damaged');propose(a);
+ assert.deepEqual(Object.values(read(a)),[1,250,1,'[1]','pending']);
+ // An older pending snapshot with no positions cannot be silently reassigned.
+ db.prepare('UPDATE demo_return_reviews SET unit_positions=NULL WHERE case_id=?').run(a);
+ const b=makeCase('wrong-item');
+ assert.throws(()=>propose(b),{status:409,message:/earlier return/});
+ assert.deepEqual(Object.values(read(a)),[1,250,1,null,'pending']);
+ decide(a,'reject');
+ // A rejected proposal frees its units, while its saved preview remains unchanged.
+ propose(b);decide(b,'approve');
+ assert.deepEqual(Object.values(read(b)),[1,250,1,'[1]','approved']);
+ db.prepare("UPDATE support_cases SET state='resolved' WHERE id=?").run(a);
+ const c=makeCase('damaged');propose(c);decide(c,'approve');
+ db.prepare("UPDATE support_cases SET state='resolved' WHERE id=?").run(c);
+ const d=makeCase('damaged');
+ db.prepare("DELETE FROM demo_coupon_allocations WHERE order_id='split'").run();
+ assert.throws(()=>propose(d),{status:409,message:/do not reconcile/});
+ db.prepare("INSERT INTO demo_coupon_allocations VALUES('split','basil',2)").run();
+ propose(d);decide(d,'approve');
+ assert.deepEqual([read(c).unit_positions,read(d).unit_positions],['[2]','[3]']);
+ assert.equal(249+[b,c,d].map(read).reduce((sum,r)=>sum+r.amount_minor-r.coupon_deduction_minor,0),998);
+ assert.deepEqual(Object.values(read(a)),[1,250,1,null,'rejected']);
+});
