@@ -1,3 +1,4 @@
+import {exportOperationsBackup,operationsBackupPanel} from './operations-backup.mjs';
 import {manageStaff,staffPanel,staffCodePanel} from './staff-access.mjs';
 import {issueSession,enroll,enrollmentOpen,passphraseLogin,recoverOwner} from './owner-access.mjs';
 import {storeOperations} from './store-operations.mjs';
@@ -225,6 +226,12 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       if(path==='/admin/publish-drafts/confirm')return reply(200,screen('Draft listings published',confirmDraftPublication(db,user,form,now())));
       if(path==='/admin/bulk-products/preview')return reply(200,screen('Preview draft products',bulkPreview(db,user,form,now())));
       if(path==='/admin/bulk-products/create')return reply(201,screen('Draft products created',bulkCreate(db,user,form,now())));
+      if(path==='/admin/operations-backup'){
+        const file=exportOperationsBackup(db,user,digest(cookie[1]),now());
+        return res.writeHead(200,{...headers,'Content-Type':'application/json; charset=utf-8',
+          'Content-Disposition':'attachment; filename="'+file.filename+'"','Content-Length':file.bytes,
+          'X-Robots-Tag':'noindex, nofollow'}).end(file.content);
+      }
       if(path==='/admin/catalogue-backup/photos'){
         const file=exportProductPhotos(db,user,now());
         return res.writeHead(200,{...headers,'Content-Type':'application/zip','Content-Length':file.content.length,
@@ -331,6 +338,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         '<p>To enroll or rotate, sign in with a new local owner ticket and open this page within five minutes.</p><a href="/admin/login">Open local sign-in</a>'}`));
     }
     if(path==='/admin/staff-access')return reply(200,screen('Staff access',staffPanel(db,user,digest(cookie[1]))));
+    if(path==='/admin/operations-backup')return reply(200,screen('Demo operations backup',operationsBackupPanel(db,user,digest(cookie[1]))));
     if(path==='/admin/operations')return reply(200,screen('Store operations',storeOperations(user)));
     if(path==='/admin'){
       const rows=db.prepare('SELECT * FROM listings ORDER BY rowid DESC').all();

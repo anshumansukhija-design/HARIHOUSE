@@ -361,6 +361,20 @@ in the file or only in the current catalogue. Nothing from the file is
 uploaded or restored. This review does not validate a full database restore
 or compare prices and descriptions with their current values.
 
+### Private demo operations backup
+
+Open **Admin → Store operations → Back up demo orders and operations** after
+a fresh owner sign-in. The versioned JSON holds a consistent catalogue and
+business-data snapshot: saved order amounts and fulfilment, stock movements,
+support and returns, and selected shop settings. It can contain internal
+notes and operator names. Keep it private and do not commit it to GitHub.
+
+The export is limited to 8 MiB and 5,000 rows per operations section and
+fails without downloading a partial file. It excludes photos (separate
+ZIP), login and recovery information, provider settings, order tracking
+links, temporary holds, and retry keys. It cannot be imported or used as
+a full-store restore.
+
 ### Rehearse catalogue recovery safely
 
 For local maintenance or CI, run:

@@ -26,7 +26,7 @@ export function storeOperations(user){
     ['/admin/integrations','Review integration settings'],['/admin/checkout-otp','Manage demo checkout verification'],['/admin/demo-payment','Manage simulated payment choices']
    ]],
    ['Backup and recovery','Download and check a private catalogue export or rehearse recovery in memory. Full-store restoration still needs a recovery workflow.',[
-    ['/admin/catalogue-backup','Back up the catalogue']
+    ['/admin/catalogue-backup','Back up the catalogue'],['/admin/operations-backup','Back up demo orders and operations']
    ]]
   ]:[])
  ];
