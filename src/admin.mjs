@@ -1,3 +1,4 @@
+import {openingBatchPath,openingBatchPage,openingBatchAction} from './opening-batch.mjs';
 import {cancellationReport} from './cancellation-report.mjs';
 import {decideItem} from './item-cancellation.mjs';
 import {packagingPresetsPath,packagingPresetPanel,packagingPresetPicker,availablePackagingPresets,changePackagingPreset} from './packaging-presets.mjs';
@@ -189,6 +190,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const integrationContext={origin,refs:integrationRefs,smtpCapturePort};
     if(post){
       if(form.get('csrf')!==user.csrf)throw fail(403,'Invalid form token.');
+      if(path===openingBatchPath){
+        const result=openingBatchAction(db,user,form,now());
+        return reply(200,screen(result.saved?'Opening counts saved':'Review opening counts',result.html));
+      }
       if(copyRoute){
         const id=copyProductDraft(db,user,copyRoute[1],form);
         return redirect('/admin/listing/'+id);
@@ -422,6 +427,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       return res.writeHead(200,{...headers,'Content-Type':'text/csv; charset=utf-8',
         'Content-Disposition':'attachment; filename="'+file.filename+'"','X-Robots-Tag':'noindex, nofollow'}).end(file.csv);
     }
+    if(path===openingBatchPath)return reply(200,screen('Batch opening stock counts',openingBatchPage(db,req,user)));
     if(path==='/admin/inventory')return reply(200,screen('SKU inventory',inventoryOverview(db,req,user)));
     if(parts.length===2&&parts[0]==='inventory')return reply(200,screen('Stock for '+parts[1],stockDetail(db,user,parts[1])));
     if(path==='/admin/owner-access'){

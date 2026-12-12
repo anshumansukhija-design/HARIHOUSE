@@ -38,7 +38,10 @@ export function stockLabel(balance,threshold=defaultThreshold){
 
 export function recordMovement(db,user,sku,form){
   if(user.role!=='owner')throw fail(403,'Owner access required.');
-  return transaction(db,()=>{
+  return transaction(db,()=>writeMovement(db,user,sku,form));
+}
+
+function writeMovement(db,user,sku,form){
     if(!db.prepare('SELECT 1 FROM products WHERE id=?').get(sku))throw fail(404,'SKU not found.');
     const last=physicalStock(db,sku);
     const revision=last?.revision??0;
@@ -59,6 +62,14 @@ export function recordMovement(db,user,sku,form){
     if(batch&&(kind!=='receipt'||! /^[a-z0-9][a-z0-9 ._-]{0,63}$/i.test(batch)))throw fail(422,'Use a short batch reference on receipts only.');
     db.prepare('INSERT INTO stock_movements(sku,revision,kind,delta,balance,reason,actor,batch) VALUES(?,?,?,?,?,?,?,?)')
       .run(sku,revision+1,kind,delta,balance,reason,user.name,batch||null);
+}
+
+export function recordOpeningBatch(db,user,rows,reason,validate){
+  if(user.role!=='owner')throw fail(403,'Owner access required.');
+  return transaction(db,()=>{
+    validate();
+    for(const {sku,quantity} of rows)
+      writeMovement(db,user,sku,new URLSearchParams({kind:'opening',revision:'0',units:quantity,reason}));
   });
 }
 
@@ -102,6 +113,7 @@ export function inventoryOverview(db,req,user){
     <button>Search inventory</button>${q?`<a href="/admin/inventory?view=${view}">Clear search</a>`:''}</form>
     ${view==='restock'?'<p>Published variants at or below their threshold. Uses recorded on-hand stock after demo orders, excluding temporary cart holds.</p>':''}
     ${view==='opening'?'<p>Published variants without a recorded count. A recorded zero is tracked and does not appear here. Open a SKU to review its stock; only the owner can record a count.</p>':''}
+    ${view==='opening'&&user?.role==='owner'&&needsOpening.length?'<p><a href="/admin/inventory/batch/opening">Enter a batch of opening counts</a></p>':''}
     ${view==='restock'&&user?.role==='owner'&&matching.length?matching.length>exportLimit?
       '<p>Narrow your search to download up to 5,000 rows.</p>':`<p><a href="${h(download)}">Download restock CSV</a></p>`:''}
     ${matching.length?`<ul>${matching.map(r=>`<li><a href="/admin/inventory/${encodeURIComponent(r.id)}">${h(r.name)} (${h(r.id)})</a>
