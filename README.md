@@ -591,3 +591,9 @@ Open **Admin → Store operations** for tasks available to the signed-in role. T
 In **My Orders**, open a placed order and choose an item under **Cancel part of this order** to read its checkout conditions and request a quantity. One item request is available per order and at least one unit must remain. Older items qualify only when their original conditions were recorded.
 
 In **Admin → Demo orders → Pending cancellation requests**, open the order to review the selected SKU, quantity and original wording. An owner can approve or decline. Packing or cancelling the whole order closes an outstanding item request. An approval reduces the packing and return quantities and restores only stock deducted for those units. The receipt keeps its original quantities, coupon, delivery charge and total. No refund is calculated or issued.
+
+### Larger incoming deliveries
+
+In **Admin → SKU inventory → Receive a batch of stock → Upload a larger receipt CSV**, download the sample and replace its rows with published, tracked SKUs and positive whole quantities. The file must be UTF-8, at most 16 KiB, with the header `sku,quantity` and 1–100 data rows. Use each SKU once and omit blank rows. Enter a reason and, optionally, one batch reference for the delivery.
+
+Review all projected balances, then confirm within ten minutes in the same owner session. If a selected listing or its recorded stock changes, review the entire file again. Manual entry supports up to 15 SKUs. Record opening counts separately for untracked stock.
