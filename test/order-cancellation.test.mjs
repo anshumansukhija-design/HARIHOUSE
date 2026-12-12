@@ -36,6 +36,24 @@ test('owner cancellation is terminal, restores consumed units once, and stays co
  const saved=await json('/api/demo-orders',basket,key);
  assert.equal(saved.status,201);
  const order=await saved.json(),token=order.trackingPath.split('#')[1],path='/admin/orders/'+order.id;
+ const request=(token,extra={})=>json('/api/demo-cancellation-request',{token,...extra});
+ const requestState=async token=>(await (await json('/api/demo-tracking',{token})).json()).cancellationRequest;
+ assert.equal(await requestState(token),null);
+ assert.equal((await request(order.id)).status,404);
+ assert.equal((await request('0'.repeat(64))).status,404);
+ assert.equal((await get('/api/demo-cancellation-request')).status,405);
+ const originalExpiry=db.prepare('SELECT expires_ms FROM order_tracking_links WHERE order_id=?').get(order.id).expires_ms;
+ db.prepare('UPDATE order_tracking_links SET expires_ms=0 WHERE order_id=?').run(order.id);
+ assert.equal((await request(token)).status,404);
+ db.prepare('UPDATE order_tracking_links SET expires_ms=? WHERE order_id=?').run(originalExpiry,order.id);
+ for(const response of await Promise.all([request(token),request(token)]))assert.deepEqual(await response.json(),{status:'pending'});
+ assert.equal(db.prepare('SELECT count(*) AS n FROM buyer_cancel_requests').get().n,1);
+ assert.equal(physicalStock(db,'basil').balance,4);
+ assert.equal((await post(path+'/approve-request',{version:1},staff)).status,403);
+ assert.equal((await post(path+'/decline-request',{version:1},staff)).status,403);
+ assert.equal((await post(path+'/approve-request',{version:1,csrf:'wrong'},owner)).status,403);
+ assert.equal((await post(path+'/approve-request',{version:0},owner)).status,409);
+ assert.match(await (await get(path,owner)).text(),/Pending owner review/);
  const cancel=(opts={},user=owner,origin=base)=>post(path+'/cancel',{version:1,reason:'Buyer asked <privately>',...opts},user,origin);
  assert.equal(physicalStock(db,'basil').balance,4);
  assert.equal(physicalStock(db,'pot').balance,5);
@@ -56,7 +74,9 @@ test('owner cancellation is terminal, restores consumed units once, and stays co
  assert.equal(physicalStock(db,'pot').balance,8);
  const heldKey=randomUUID(),later={items:[{id:'basil',quantity:3}],pin:'000000'};
  assert.equal((await json('/api/demo-holds',later,heldKey)).status,201);
- const duplicates=await Promise.all([cancel(),cancel()]);
+ assert.equal(await requestState(token),'pending');
+ const approve=()=>post(path+'/approve-request',{version:1},owner);
+ const duplicates=await Promise.all([approve(),approve()]);
  assert.deepEqual(duplicates.map(r=>r.status).sort(),[303,409]);
  assert.equal(physicalStock(db,'basil').balance,6);
  assert.equal(physicalStock(db,'pot').balance,10);
@@ -67,13 +87,15 @@ test('owner cancellation is terminal, restores consumed units once, and stays co
    .map(r=>[r.sku,r.units]),[['basil',6],['pot',10]]);
  const details=await (await get(path,owner)).text();
  assert.match(details,/Cancelled/);
- assert.match(details,/Buyer asked &lt;privately&gt;/);
+ assert.match(details,/Approved buyer cancellation request/);
  assert.doesNotMatch(details,/Mark packing|Open demo packing slip|Confirm demo cancellation/);
  assert.equal((await get(path+'/packing-slip',staff)).status,409);
  assert.equal((await post('/admin/orders/pick-list',{order:order.id},staff)).status,409);
  assert.equal((await post(path,{version:2,state:'packing'},staff)).status,422);
  const tracking=await (await json('/api/demo-tracking',{token})).json();
  assert.deepEqual(tracking.events.map(e=>e.state),['placed','cancelled']);
+ assert.equal(tracking.cancellationRequest,'approved');
+ assert.deepEqual(await (await request(token)).json(),{status:'approved'});
  assert.equal(tracking.dispatchReference,null);
  assert.doesNotMatch(JSON.stringify(tracking),/privately|cancel-owner/);
  assert.equal((await (await json('/api/demo-order-summary',{token})).json()).cancelled,true);
@@ -88,15 +110,40 @@ test('owner cancellation is terminal, restores consumed units once, and stays co
  assert.deepEqual(await retry.json(),{...order,cancelled:true});
  assert.equal(db.prepare('SELECT count(*) AS n FROM orders').get().n,1);
  const next=await (await json('/api/demo-orders',later,heldKey)).json(),nextPath='/admin/orders/'+next.id;
- assert.equal((await post(nextPath,{version:1,state:'packing'},staff)).status,303);
+ const nextToken=next.trackingPath.split('#')[1];
+ assert.equal((await request(nextToken,{orderId:order.id})).status,200);
+ const [pack,lateApprove]=await Promise.all([post(nextPath,{version:1,state:'packing'},staff),post(nextPath+'/approve-request',{version:1},owner)]);
+ assert.deepEqual([pack.status,lateApprove.status].sort(),[303,409]);
+ if(pack.status===303){
+ assert.equal(await requestState(nextToken),'packing');
  assert.equal((await post(nextPath+'/cancel',{version:2,reason:'Too late'},owner)).status,409);
  assert.equal(physicalStock(db,'basil').balance,3);
+ }else{
+ assert.equal(await requestState(nextToken),'approved');
+ assert.equal(physicalStock(db,'basil').balance,6);
+ }
  // The untracked order can be cancelled, but it must not create a stock count.
  const looseKey=randomUUID();
  const loose=await json('/api/demo-orders',{items:[{id:'trowel',quantity:1}]},looseKey);
  if(loose.status!==201)throw Error(await loose.text());
- const looseId=(await loose.json()).id;
- assert.equal((await post('/admin/orders/'+looseId+'/cancel',{version:1,reason:'Untracked test'},owner)).status,303);
+ const looseOrder=await loose.json(),looseId=looseOrder.id,looseToken=looseOrder.trackingPath.split('#')[1];
+ await request(looseToken);
+
+ assert.equal((await post('/admin/orders/'+looseId+'/cancel',{version:1,reason:'Buyer asked <privately>'},owner)).status,303);
+ assert.match(await (await get('/admin/orders/'+looseId,owner)).text(),/Buyer asked &lt;privately&gt;/);
+ assert.doesNotMatch(await (await json('/api/demo-tracking',{token:looseToken})).text(),/privately|cancel-owner/);
+ assert.equal(await requestState(looseToken),'approved');
  assert.equal(physicalStock(db,'trowel'),undefined);
+ const otherKey=randomUUID(),otherBasket={items:[{id:'pot',quantity:1}],pin:'000000'};
+ assert.equal((await json('/api/demo-holds',otherBasket,otherKey)).status,201);
+ const other=await (await json('/api/demo-orders',otherBasket,otherKey)).json();
+ const otherToken=other.trackingPath.split('#')[1],otherPath='/admin/orders/'+other.id;
+ const balance=physicalStock(db,'pot').balance;
+ await request(otherToken);
+ assert.equal((await post(otherPath+'/decline-request',{version:1},owner)).status,303);
+ assert.equal((await post(otherPath+'/approve-request',{version:1},owner)).status,409);
+ assert.deepEqual(await (await request(otherToken)).json(),{status:'declined'});
+ assert.equal((await (await json('/api/demo-tracking',{token:otherToken})).json()).state,'placed');
+ assert.equal(physicalStock(db,'pot').balance,balance);
  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
 });

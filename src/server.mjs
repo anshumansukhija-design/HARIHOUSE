@@ -27,7 +27,7 @@ import {admin} from './admin.mjs';
 import {migrate,careProfile,productSeo,variantPhotoInfo} from './catalogue.mjs';
 import {availableStock,expireReservations,holdBasket,migrateReservations,releaseBasket,validateAndConsume} from './reservations.mjs';
 import seed from './seed.mjs';
-import {guestTracking,migrateOrders,trackingPath} from './orders.mjs';
+import {guestTracking,requestCancellation,migrateOrders,trackingPath} from './orders.mjs';
 import {migrateDelivery} from './delivery.mjs';
 
 const assets = new Map([
@@ -275,6 +275,10 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
     if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open the order summary from this store.');
     return json(res,200,guestOrderSummary(db,(await body(req))?.token,now()));
    }
+   if(path==='/api/demo-cancellation-request'&&req.method==='POST'){
+    if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open the private tracking page.');
+    return json(res,200,requestCancellation(db,(await body(req))?.token,now()));
+   }
    if(path==='/api/demo-tracking'&&req.method==='POST'){
     if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open the private tracking link in this store.');
     return json(res,200,guestTracking(db,(await body(req))?.token,now()));
@@ -328,7 +332,7 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
      paymentChoice(draft.paymentDemo),customerDemoAllowed(req,customerOtpEnabled));
     return json(res,status,{...order,demo:true});
    }
-   if(path==='/api/products'||path==='/api/demo-orders'||path==='/api/demo-holds'||path==='/api/demo-delivery'||path==='/api/demo-tracking'||path==='/api/demo-order-summary'||path==='/api/demo-support'||path==='/api/demo-support/create'){
+   if(path==='/api/products'||path==='/api/demo-orders'||path==='/api/demo-holds'||path==='/api/demo-delivery'||path==='/api/demo-cancellation-request'||path==='/api/demo-tracking'||path==='/api/demo-order-summary'||path==='/api/demo-support'||path==='/api/demo-support/create'){
     res.setHeader('Allow',path==='/api/products'?'GET':path==='/api/demo-holds'?'POST, DELETE':'POST');
     return json(res,405,{error:'Method not allowed.'});
    }

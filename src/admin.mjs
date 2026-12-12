@@ -22,7 +22,7 @@ import {adminSitemapDownload,generateAdminSitemap,saveSitemapSettings,sitemapPan
 import {changeStorefront,renderHome,storefrontPanel} from './storefront.mjs';
 import {returnDecision,returnPanel,returnsQueue} from './returns.mjs';
 import {supportDetail,supportQueue,updateSupport} from './support.mjs';
-import {advanceOrder,cancelOrder,orderDetails,ordersPanel} from './orders.mjs';
+import {advanceOrder,cancelOrder,declineRequest,orderDetails,ordersPanel} from './orders.mjs';
 import {deliveryPanel,deliveryLines,quoteDelivery,updateDelivery} from './delivery.mjs';
 import {recordMovement,inventoryOverview,stockDetail,saveReorderLevel,restockDownload} from './inventory.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
@@ -109,7 +109,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     }
     const form=post ? await readForm(req) : null;
     const parts=path.split('/').slice(2);
-    const orderRoute=/^\/admin\/orders\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(\/(?:packing-slip|summary|cancel))?$/.exec(path);
+    const orderRoute=/^\/admin\/orders\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(\/(?:packing-slip|summary|cancel|approve-request|decline-request))?$/.exec(path);
     const caseRoute=/^\/admin\/support\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(path);
     const returnRoute=/^\/admin\/returns\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(path);
     const guideRoute=/^\/admin\/guides\/([a-z][a-z0-9-]{0,59})(?:\/(save|publish|unpublish|preview))?$/.exec(path);
@@ -145,8 +145,12 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         return redirect(path);
       }
       if(path==='/admin/orders/pick-list')return reply(200,packingList(db,user,form));
-      if(orderRoute?.[2]==='/cancel'){
-        cancelOrder(db,user,orderRoute[1],form);
+      if(orderRoute?.[2]==='/decline-request'){
+        declineRequest(db,user,orderRoute[1],form);
+        return redirect('/admin/orders/'+orderRoute[1]);
+      }
+      if(['/approve-request','/cancel'].includes(orderRoute?.[2])){
+        cancelOrder(db,user,orderRoute[1],form,orderRoute[2]==='/approve-request');
         return redirect('/admin/orders/'+orderRoute[1]);
       }
       if(orderRoute&&!orderRoute[2]){
@@ -276,7 +280,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(caseRoute)return reply(200,screen('Demo support case',supportDetail(db,user,caseRoute[1])));
     if(path==='/admin/orders/pick-list')return reply(200,screen('Build a packing list',pickListPanel(db,req,user)));
     if(path==='/admin/orders')return reply(200,screen('Demo orders',ordersPanel(db,req)));
-    if(orderRoute?.[2]==='/cancel')throw fail(405,'Use the cancellation form on the order page.');
+    if(['/approve-request','/decline-request','/cancel'].includes(orderRoute?.[2]))throw fail(405,'Use the cancellation form on the order page.');
     if(orderRoute?.[2]==='/summary')return reply(200,adminOrderSummary(db,orderRoute[1]));
     if(orderRoute)return reply(200,screen(orderRoute[2]?'Packing slip':'Order '+orderRoute[1].slice(0,8).toUpperCase(),orderDetails(db,user,orderRoute[1],!!orderRoute[2])));
     if(path==='/admin/delivery')return reply(200,screen('Demo delivery',deliveryPanel(db,user)));

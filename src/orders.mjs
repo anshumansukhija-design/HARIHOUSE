@@ -46,6 +46,12 @@ export function migrateOrders(db){
       coalesce(c.version,p.version,1) AS version
     FROM orders o LEFT JOIN order_progress p ON p.order_id=o.id
     LEFT JOIN demo_order_cancellations c ON c.order_id=o.id;
+  CREATE TABLE IF NOT EXISTS buyer_cancel_requests (
+    order_id TEXT PRIMARY KEY REFERENCES orders(id),
+    status TEXT NOT NULL CHECK(status IN ('pending','approved','declined','packing')),
+    requested_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    decided_at TEXT, actor TEXT REFERENCES operators(name)
+  ) STRICT;
   CREATE TABLE IF NOT EXISTS local_tracking_secret (
     id INTEGER PRIMARY KEY CHECK(id=1),
     secret TEXT NOT NULL
@@ -83,13 +89,42 @@ export function guestOrderId(db,token,now){
  return access.order_id;
 }
 
+function requestStatus(db,id){
+ return db.prepare('SELECT status FROM buyer_cancel_requests WHERE order_id=?').get(id)?.status??null;
+}
+
+export function requestCancellation(db,token,now){
+ return transaction(db,()=>{
+  const id=guestOrderId(db,token,now);
+  const existing=requestStatus(db,id);
+  if(existing)return {status:existing};
+  if(adminOrder(db,id).state!=='placed')throw fail(409,'Requests close when packing starts or an order is cancelled.');
+  db.prepare("INSERT INTO buyer_cancel_requests(order_id,status) VALUES(?,'pending')").run(id);
+  return {status:'pending'};
+ });
+}
+
+function resolveRequest(db,id,status,actor){
+ return db.prepare("UPDATE buyer_cancel_requests SET status=?,decided_at=CURRENT_TIMESTAMP,actor=? WHERE order_id=? AND status='pending'")
+   .run(status,actor,id).changes;
+}
+
+export function declineRequest(db,user,id,form){
+ if(user.role!=='owner')throw fail(403,'Owner access required.');
+ return transaction(db,()=>{
+  const current=adminOrder(db,id);
+  if(current.state!=='placed'||String(current.version)!==form.get('version')||!resolveRequest(db,id,'declined',user.name))
+    throw fail(409,'This request is no longer actionable. Refresh the order.');
+ });
+}
+
 export function guestTracking(db,token,now){
  const order=adminOrder(db,guestOrderId(db,token,now));
  const events=db.prepare(`SELECT state,at,version FROM order_progress_events WHERE order_id=?
    UNION ALL SELECT 'cancelled' AS state,at,version FROM demo_order_cancellations WHERE order_id=? ORDER BY version`).all(order.id,order.id);
  return {demo:true,reference:short(order.id),state:order.state,status:labels[order.state],
    events:[{state:'placed',label:'Placed',at:order.created_at},...events.map(e=>({state:e.state,label:labels[e.state],at:e.at}))],
-   dispatchReference:dispatched(order.state)?trackingRef(order.id):null};
+   cancellationRequest:requestStatus(db,order.id),dispatchReference:dispatched(order.state)?trackingRef(order.id):null};
 }
 
 export function advanceOrder(db,user,id,form){
@@ -106,16 +141,18 @@ export function advanceOrder(db,user,id,form){
      DO UPDATE SET state=excluded.state,version=excluded.version`).run(id,state,version);
    db.prepare('INSERT INTO order_progress_events(order_id,version,state,actor,note) VALUES(?,?,?,?,?)')
      .run(id,version,state,user.name,note);
+   if(state==='packing')resolveRequest(db,id,'packing',user.name);
  });
 }
 
-export function cancelOrder(db,user,id,form){
+export function cancelOrder(db,user,id,form,approveRequest=false){
  if(user.role!=='owner')throw fail(403,'Only the owner can cancel demo orders.');
  return transaction(db,()=>{
   const current=adminOrder(db,id);
   if(form.get('version')!==String(current.version))throw fail(409,'Order status has changed. Reopen this order before trying again.');
   if(current.state!=='placed')throw fail(409,'Only placed demo orders can be cancelled before packing starts.');
-  const reason=(form.get('reason')??'').trim();
+  if(approveRequest&&requestStatus(db,id)!=='pending')throw fail(409,'This request is no longer pending.');
+  const reason=approveRequest?'Approved buyer cancellation request':(form.get('reason')??'').trim();
   if(!reason||reason.length>240||/[\x00-\x1f\x7f]/.test(reason))throw fail(422,'Enter a short cancellation reason without control characters.');
   const consumed=db.prepare('SELECT sku,units FROM demo_stock_consumptions WHERE order_id=? ORDER BY sku').all(id);
   const restore=db.prepare(`INSERT INTO stock_movements(sku,revision,kind,delta,balance,reason,actor)
@@ -130,6 +167,7 @@ export function cancelOrder(db,user,id,form){
   }
   db.prepare('INSERT INTO demo_order_cancellations(order_id,version,actor,reason) VALUES(?,?,?,?)')
     .run(id,current.version+1,user.name,reason);
+  resolveRequest(db,id,'approved',user.name);
  });
 }
 
@@ -168,6 +206,16 @@ export function ordersPanel(db,req){
  <nav aria-label="Order pages">${page>1?`<a href="${h(url(page-1))}">Previous page</a> · `:''}Page ${page}${rows.length>20?` · <a href="${h(url(page+1))}">Next page</a>`:''}</nav>`;
 }
 
+function requestPanel(db,user,order){
+ const status=requestStatus(db,order.id);
+ if(!status)return '';
+ const labels={pending:'Pending owner review',approved:'Approved',declined:'Declined',packing:'Closed when packing started'};
+ const form=(action,label)=>`<form method="post" action="/admin/orders/${h(order.id)}/${action}">
+ <input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="version" value="${order.version}"><button>${label}</button></form>`;
+ return `<section><h2>Buyer cancellation request</h2><strong>${labels[status]}</strong>
+ ${status==='pending'&&user.role==='owner'?form('approve-request','Approve and cancel demo order')+form('decline-request','Decline request'):''}</section>`;
+}
+
 export function orderDetails(db,user,id,slip=false){
  const order=adminOrder(db,id);
  const coupon=savedCouponUse(db,id);
@@ -180,6 +228,7 @@ export function orderDetails(db,user,id,slip=false){
    UNION ALL SELECT 'cancelled',actor,reason,at,version FROM demo_order_cancellations WHERE order_id=? ORDER BY version DESC`).all(id,id);
  const next=nextFor(order.state);
  return `<a href="/admin/orders">Back to orders</a><p>Status: <strong>${labels[order.state]}</strong> · No payment taken</p>
+ ${requestPanel(db,user,order)}
  ${orderPaymentChoice(db,id)==='cod-demo'?'<p>Cash-on-delivery simulation recorded. Do not collect cash.</p>':''}
  <p>Placed ${h(order.created_at)} UTC</p><p>Synthetic PIN: ${h(order.synthetic_pin??'not supplied')}${dispatched(order.state)?' · Test dispatch reference '+trackingRef(id):''}</p>
  <h2>Original order items</h2><ul>${cards}</ul>
