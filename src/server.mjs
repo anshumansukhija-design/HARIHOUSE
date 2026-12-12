@@ -1,3 +1,4 @@
+import {accountCart,migrateAccountCart} from './account-cart.mjs';
 import {accountSaved,migrateAccountSaved} from './account-saved-items.mjs';
 import {accountPlan,migrateAccountPlan} from './account-planting-plan.mjs';
 import {migrateStaffAccess} from './staff-access.mjs';
@@ -39,6 +40,7 @@ const assets = new Map([
   ['/html.mjs', ['html.mjs','text/javascript; charset=utf-8']],
   ['/cart-store.mjs', ['cart-store.mjs','text/javascript; charset=utf-8']],
   ['/product-delivery.js', ['product-delivery.js','text/javascript; charset=utf-8']],
+  ['/account-cart.js', ['account-cart.js','text/javascript; charset=utf-8']],
   ['/product-cart.js', ['product-cart.js','text/javascript; charset=utf-8']],
   ['/catalogue-backup-format.mjs', ['catalogue-backup-format.mjs','text/javascript; charset=utf-8']],
   ['/operations-backup-format.mjs', ['operations-backup-format.mjs','text/javascript; charset=utf-8']],
@@ -143,6 +145,7 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
  migrateCustomerDemo(db);
  migrateAccountPlan(db);
  migrateAccountSaved(db);
+ migrateAccountCart(db);
  migrateCheckoutOtp(db);
  return db;
 }
@@ -226,10 +229,10 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
  const server=createServer(async(req,res)=>{
   try{
    const path=req.url.split('?',1)[0];
-   if(path==='/api/account/planting-plan'||path==='/api/account/saved-items'){
+   if(path==='/api/account/planting-plan'||path==='/api/account/saved-items'||path==='/api/account/cart'){
     if(!['GET','POST'].includes(req.method)){res.setHeader('Allow','GET, POST');throw problem(405,'Use the signed-in account page.');}
     if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open the signed-in account page.');
-    const feature=path.endsWith('/saved-items')?accountSaved:accountPlan;
+    const feature=path.endsWith('/cart')?accountCart:path.endsWith('/saved-items')?accountSaved:accountPlan;
     return json(res,200,feature(db,req,now,customerOtpEnabled,req.method==='POST'?await body(req):null));
    }
    if(path==='/account'||path.startsWith('/account/'))return await customerDemo(db,req,res,path,headers,{enabled:customerOtpEnabled,port:smtpCapturePort,now});
@@ -277,7 +280,7 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
      return res.writeHead(404,{...headers,'Content-Type':'text/html; charset=utf-8','X-Robots-Tag':'noindex'}).end('<!doctype html><html lang="en"><meta charset="utf-8"><title>Guide not found</title><link rel="stylesheet" href="/shop.css"><main class="wrap admin"><h1>Guide not found</h1><a href="/guides">Back to growing guides</a></main></html>');
     }
    }
-   if(req.method==='GET'&&path==='/')return res.writeHead(200,{...headers,'Content-Type':'text/html; charset=utf-8'}).end(renderHome(db,{accountLink:customerDemoAllowed(req,customerOtpEnabled),demoCod:demoCodEnabled(db)}));
+   if(req.method==='GET'&&path==='/')return res.writeHead(200,{...headers,'Content-Type':'text/html; charset=utf-8'}).end(renderHome(db,{accountLink:customerDemoAllowed(req,customerOtpEnabled)}));
    if(req.method==='GET'&&assets.has(path)){
     const [file,type]=assets.get(path);
     return res.writeHead(200,{...headers,...((path==='/track'||path==='/order-summary'||path==='/saved'||path==='/tree-plan')?{'X-Robots-Tag':'noindex, nofollow'}:{}),'Content-Type':type}).end(readFileSync(new URL('../public/'+file,import.meta.url)));
