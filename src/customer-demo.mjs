@@ -8,8 +8,14 @@ const digest=s=>createHash('sha256').update(s).digest('hex');
 const randomToken=()=>randomBytes(32).toString('hex');
 const challengesCookie='__Host-hari-otp',sessionCookie='__Host-hari-shopper';
 
+const profiles=Object.freeze({'sample-gardener':'Sample Gardener','sample-balcony':'Sample Balcony Gardener'});
+const defaultProfile='sample-gardener';
+
 export function migrateCustomerDemo(db){
  db.exec(`
+ CREATE TABLE IF NOT EXISTS demo_shopper_profiles(
+  id TEXT PRIMARY KEY, label TEXT NOT NULL
+ ) STRICT;
  CREATE TABLE IF NOT EXISTS demo_customer_otp_secret(
   id INTEGER PRIMARY KEY CHECK(id=1),
   secret TEXT NOT NULL
@@ -30,7 +36,16 @@ export function migrateCustomerDemo(db){
   hash TEXT PRIMARY KEY,
   expires INTEGER NOT NULL
  ) STRICT;`);
- db.prepare('INSERT OR IGNORE INTO demo_customer_otp_secret VALUES(1,?)').run(randomToken());
+ transaction(db,()=>{
+  for(const [id,label] of Object.entries(profiles))db.prepare('INSERT OR IGNORE INTO demo_shopper_profiles VALUES(?,?)').run(id,label);
+  for(const table of ['demo_customer_challenges','demo_customer_sessions']){
+   const columns=db.prepare('PRAGMA table_info('+table+')').all();
+   if(!columns.some(c=>c.name==='profile_id'))db.exec('ALTER TABLE '+table+' ADD COLUMN profile_id TEXT REFERENCES demo_shopper_profiles(id)');
+  }
+  if(!db.prepare('PRAGMA table_info(demo_customer_sessions)').all().some(c=>c.name==='csrf'))
+   db.exec('ALTER TABLE demo_customer_sessions ADD COLUMN csrf TEXT');
+  db.prepare('INSERT OR IGNORE INTO demo_customer_otp_secret VALUES(1,?)').run(randomToken());
+ });
 }
 
 function answer(db,token,code){
@@ -60,24 +75,27 @@ async function readForm(req){
 }
 function current(db,token,now){
  if(!token)return null;
- return db.prepare('SELECT answer,attempts FROM demo_customer_challenges WHERE hash=? AND ready=1 AND expires>?').get(digest(token),now);
+ return db.prepare('SELECT answer,attempts,profile_id FROM demo_customer_challenges WHERE profile_id IS NOT NULL AND hash=? AND ready=1 AND expires>?').get(digest(token),now);
 }
-function signedIn(db,token,now){
- return Boolean(token&&db.prepare('SELECT 1 FROM demo_customer_sessions WHERE hash=? AND expires>?').get(digest(token),now));
+export function shopperSession(db,req,now){
+ const token=received(req,sessionCookie);
+ if(!token)return null;
+ return db.prepare(`SELECT p.id,p.label,s.csrf FROM demo_customer_sessions s JOIN demo_shopper_profiles p ON p.id=s.profile_id
+  WHERE s.hash=? AND s.expires>? AND s.csrf IS NOT NULL`).get(digest(token),now)??null;
 }
 
-async function sendChallenge(db,port,now){
+async function sendChallenge(db,port,now,profile){
  if(port===null)throw fail(503,'The local OTP test inbox has not been configured.');
  const issued=now(),token=randomToken(),code=String(randomInt(1000000)).padStart(6,'0'),hash=digest(token);
  transaction(db,()=>{
   const last=db.prepare('SELECT last_sent FROM demo_customer_otp_limit WHERE id=1').get().last_sent;
   if(last!==null&&issued-last<cooldown)throw fail(429,'Please wait 30 seconds before asking for another sample code.');
   db.prepare('UPDATE demo_customer_otp_limit SET last_sent=? WHERE id=1').run(issued);
-  // One sample customer: a new code supersedes the previous outstanding one.
+  // One shared local inbox: a new code supersedes the previous outstanding one.
   db.prepare('DELETE FROM demo_customer_challenges').run();
   db.prepare('DELETE FROM demo_customer_sessions WHERE expires<=?').run(issued);
-  db.prepare('INSERT INTO demo_customer_challenges(hash,answer,expires) VALUES(?,?,?)')
-   .run(hash,answer(db,token,code).toString('hex'),issued+life);
+  db.prepare('INSERT INTO demo_customer_challenges(hash,answer,expires,profile_id) VALUES(?,?,?,?)')
+   .run(hash,answer(db,token,code).toString('hex'),issued+life,profile);
  });
  try{await sendLocalSample(port,{subject:'Customer demo sign-in code',body:'Demo sign-in code: '+code+'\nUse only on the local Hari House test site. This code expires in five minutes.'});}
  catch{
@@ -100,7 +118,7 @@ function verifyCode(db,token,code,now){
   }
   db.prepare('DELETE FROM demo_customer_challenges WHERE hash=?').run(digest(token));
   const session=randomToken();
-  db.prepare('INSERT INTO demo_customer_sessions VALUES(?,?)').run(digest(session),now+sessionLife);
+  db.prepare('INSERT INTO demo_customer_sessions(hash,expires,profile_id,csrf) VALUES(?,?,?,?)').run(digest(session),now+sessionLife,row.profile_id,randomToken());
   return {session};
  });
 }
@@ -114,7 +132,7 @@ function signInPanel(challenge,port){
  return (challenge&&challenge.attempts<maxAttempts?`<form method="post" action="/account/verify">
    <label>Six-digit sample code<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
    <button>Verify sample code</button></form>`:'<p>Request a sample code to start. Codes expire after five minutes.</p>')+
-   (port===null?'<p>The local test inbox needs configuration.</p>':`<form method="post" action="/account/request"><button>${challenge?'Resend sample code':'Send sample code'}</button></form><p>Sample delivery uses only the local test inbox. Resends are limited to once every 30 seconds.</p>`);
+   (port===null?'<p>The local test inbox needs configuration.</p>':`<form method="post" action="/account/request"><label for="demo-shopper-profile">Demo shopper</label><select id="demo-shopper-profile" name="profile">${Object.entries(profiles).map(([id,label])=>`<option value="${id}"${challenge?.profile_id===id?' selected':''}>${h(label)}</option>`).join('')}</select><button>${challenge?'Resend sample code':'Send sample code'}</button></form><p>Sample delivery uses only the local test inbox. Resends are limited to once every 30 seconds.</p>`);
 }
 
 export async function customerDemo(db,req,res,path,headers,{enabled,port,now}){
@@ -125,7 +143,8 @@ export async function customerDemo(db,req,res,path,headers,{enabled,port,now}){
  const token=received(req,challengesCookie),session=received(req,sessionCookie);
  try{
   if(req.method==='GET'&&path==='/account'){
-   if(signedIn(db,session,now()))return reply(200,'<p>Signed in as Sample Gardener.</p><p>This test profile is separate from guest orders and staff access.</p><form method="post" action="/account/signout"><button>Sign out</button></form>');
+   const shopper=shopperSession(db,req,now());
+   if(shopper)return reply(200,`<p>Signed in as ${h(shopper.label)}.</p><p><a href="/tree-plan">Open account planting plan</a></p><p>This test profile is separate from guest orders and staff access.</p><form method="post" action="/account/signout"><button>Sign out</button></form>`);
    return reply(200,signInPanel(current(db,token,now()),port));
   }
   if(req.method!=='POST')return reply(404,'<p>Page unavailable.</p>');
@@ -133,15 +152,17 @@ export async function customerDemo(db,req,res,path,headers,{enabled,port,now}){
   if(origin!=='http://'+host&&origin!=='https://'+host)throw fail(403,'Open the local sign-in page to continue.');
   const form=await readForm(req);
   if(path==='/account/request'){
-   if(signedIn(db,session,now()))return redirect();
-   const fresh=await sendChallenge(db,port,now);
+   if(shopperSession(db,req,now()))return redirect();
+   const profile=form.get('profile')??defaultProfile;
+   if(!Object.hasOwn(profiles,profile))throw fail(422,'Choose a demo shopper.');
+   const fresh=await sendChallenge(db,port,now,profile);
    res.setHeader('Set-Cookie',cookie(challengesCookie,fresh,life/1000));
    return redirect();
   }
   if(path==='/account/verify'){
    const result=verifyCode(db,token,form.get('code'),now());
    if(!result.session)throw fail(401,result.blocked?'This code expired, was replaced or reached the attempt limit. Request another code.':'The code was not accepted. Try again.');
-   if(signedIn(db,session,now()))db.prepare('DELETE FROM demo_customer_sessions WHERE hash=?').run(digest(session));
+   if(session)db.prepare('DELETE FROM demo_customer_sessions WHERE hash=?').run(digest(session));
    res.setHeader('Set-Cookie',[cookie(challengesCookie,'',0),cookie(sessionCookie,result.session,sessionLife/1000)]);
    return redirect();
   }
