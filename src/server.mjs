@@ -1,3 +1,4 @@
+import {migrateCustomerSessions} from './customer-sessions.mjs';
 import {migrateCustomerIdentities} from './customer-identities.mjs';
 import {orderWriter} from './order-writer.mjs';
 import {skuCancellationRule} from './product-cancellation.mjs';
@@ -146,6 +147,7 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
  migrateIntegrations(db);
  migrateCustomerDemo(db);
  migrateCustomerIdentities(db);
+ migrateCustomerSessions(db);
  migrateAccountPlan(db);
  migrateAccountSaved(db);
  migrateAccountCart(db);
