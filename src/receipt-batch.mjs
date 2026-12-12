@@ -1,3 +1,4 @@
+import {parseReceiptCsv} from './receipt-csv.mjs';
 import {fail} from './catalogue.mjs';
 import {movementDetails,recordStockBatch,stockMarker} from './inventory.mjs';
 import {physicalStock} from './reservations.mjs';
@@ -5,6 +6,7 @@ import {makeReview,readReview} from './stock-review.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 
 export const receiptPath='/admin/inventory/batch/receipt';
+export const csvReceiptPath=receiptPath+'/csv';
 const limit=15;
 const published='FROM public_variants v JOIN listings l ON l.id=v.listing_id';
 const back='<p><a href="/admin/inventory">Back to SKU inventory</a></p>';
@@ -19,7 +21,7 @@ export function receiptPage(db,req,user){
  const rows=db.prepare(`SELECT v.id,v.name,l.version ${published}
    WHERE EXISTS(SELECT 1 FROM stock_movements m WHERE m.sku=v.id)
    ORDER BY v.name,v.id LIMIT ? OFFSET ?`).all(limit+1,(page-1)*limit);
- return back+`<p>Enter incoming units for up to 15 published SKUs with recorded stock. Leave other quantities blank.</p>
+ return back+`<p><a href="${csvReceiptPath}">Upload a larger receipt CSV</a></p><p>Enter incoming units for up to 15 published SKUs with recorded stock. Leave other quantities blank.</p>
  ${rows.length?`<form method="post">${hidden('csrf',user.csrf)}<fieldset><legend>Received quantities</legend>
  ${rows.slice(0,limit).map(r=>{
   const stock=physicalStock(db,r.id);
@@ -44,21 +46,28 @@ function entries(form){
  if(!rows.length||rows.length>limit)throw fail(422,'Choose 1 to 15 SKUs.');
  return rows;
 }
-function resolve(db,rows){
+function resolve(db,rows,csv){
  const lookup=db.prepare('SELECT v.name,l.version '+published+' WHERE v.id=?');
- return rows.map(r=>{
+ return rows.map((r,index)=>{
   const listing=lookup.get(r.sku),stock=physicalStock(db,r.sku);
-  if(!listing||!stock||listing.version!==r.version||stockMarker(stock)!==r.marker||
-     (r.balance!==undefined&&stock.balance!==r.balance))throw fail(409,'A selected SKU or its stock changed. Start a new receipt.');
-  if(stock.balance+r.quantity>1000000000)throw fail(422,'A projected balance exceeds 1,000,000,000 units.');
-  return {...r,name:listing.name,balance:stock.balance};
+  const prefix=csv?'Row '+(index+2)+' ('+r.sku+'): ':'SKU '+r.sku+': ';
+  if(!listing){
+   const known=db.prepare('SELECT 1 FROM products WHERE id=?').get(r.sku);
+   throw fail(409,prefix+(known?'SKU is unpublished.':'Unknown SKU.'));
+  }
+  if(!stock)throw fail(409,prefix+'SKU needs an opening count.');
+  if((r.version!==undefined&&listing.version!==r.version)||(r.marker!==undefined&&stockMarker(stock)!==r.marker)||
+     (r.balance!==undefined&&stock.balance!==r.balance))throw fail(409,prefix+'SKU or stock changed. Start a new receipt.');
+  if(stock.balance+r.quantity>1000000000)throw fail(422,prefix+'Projected balance exceeds 1,000,000,000 units.');
+  return {...r,version:listing.version,marker:stockMarker(stock),name:listing.name,balance:stock.balance};
  });
 }
-export function receiptAction(db,user,form,now){
+export function receiptAction(db,user,form,now,csv=false){
+ const scope=csv?'csv-receipt':'receipt';
  owner(user);
  if(form.get('action')==='review'){
-  const details=movementDetails(form,'receipt'),rows=resolve(db,entries(form));
-  const signed=makeReview(user,'receipt',{rows:rows.map(({name,...r})=>r),...details},now);
+  const details=movementDetails(form,'receipt'),rows=resolve(db,csv?parseReceiptCsv(form):entries(form),csv);
+  const signed=makeReview(user,scope,{rows:rows.map(({name,...r})=>r),...details},now);
   return {html:`<p>Review the recorded balance, incoming units and projected balance for each SKU.</p><ul>
    ${rows.map(r=>`<li><strong>${h(r.name)}</strong> · SKU ${h(r.sku)}<br>${r.balance} recorded + ${r.quantity} received = ${r.balance+r.quantity} projected</li>`).join('')}</ul>
    <p>Reason: ${h(details.reason)}</p>${details.batch?`<p>Batch reference: ${h(details.batch)}</p>`:''}
@@ -67,7 +76,7 @@ export function receiptAction(db,user,form,now){
    <button name="action" value="confirm">Record receipt</button></form>${back}`};
  }
  if(form.get('action')!=='confirm'||form.get('reviewed')!=='on')throw fail(422,'Confirm the reviewed receipt before recording it.');
- const {rows,reason,batch}=readReview(user,'receipt',form.get('review'),now);
- recordStockBatch(db,user,rows,{kind:'receipt',reason,batch},()=>resolve(db,rows));
+ const {rows,reason,batch}=readReview(user,scope,form.get('review'),now);
+ recordStockBatch(db,user,rows,{kind:'receipt',reason,batch},()=>resolve(db,rows,csv));
  return {saved:true,html:`<p>Recorded receipts for ${rows.length} SKU(s).</p><ul>${rows.map(r=>`<li><a href="/admin/inventory/${h(r.sku)}">${h(r.sku)} stock history</a> · +${r.quantity}</li>`).join('')}</ul>${back}`};
 }

@@ -1,4 +1,5 @@
-import {receiptPath,receiptPage,receiptAction} from './receipt-batch.mjs';
+import {csvReceiptPage,readReceiptUpload} from './receipt-csv.mjs';
+import {csvReceiptPath,receiptPath,receiptPage,receiptAction} from './receipt-batch.mjs';
 import {openingBatchPath,openingBatchPage,openingBatchAction} from './opening-batch.mjs';
 import {cancellationReport} from './cancellation-report.mjs';
 import {decideItem} from './item-cancellation.mjs';
@@ -115,12 +116,12 @@ function copyListingEditor(source,user){
  <button>Create separate draft</button></form>`;
 }
 
-async function readForm(req){
+async function readForm(req,maxBytes=16384){
   if(req.headers['content-type']?.split(';')[0]!=='application/x-www-form-urlencoded')throw fail(415,'Expected a form.');
   const chunks=[];let size=0;
   for await(const chunk of req){
     size+=chunk.length;
-    if(size>16384)throw fail(413,'Form too large.');
+    if(size>maxBytes)throw fail(413,'Form too large.');
     chunks.push(chunk);
   }
   return new URLSearchParams(Buffer.concat(chunks).toString());
@@ -174,7 +175,18 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       if(!image)throw fail(404,'Draft photo not found.');
       return res.writeHead(200,{...headers,'Content-Type':'image/jpeg','X-Robots-Tag':'noindex'}).end(image);
     }
-    const form=post ? await readForm(req) : null;
+    const csvReceipt=path===csvReceiptPath;
+    if(csvReceipt||path===csvReceiptPath+'/sample'){
+      if(user.role!=='owner')throw fail(403,'Owner access required.');
+      if(path.endsWith('/sample')){
+        if(post)throw fail(405,'Download the sample using GET.');
+        return res.writeHead(200,{...headers,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="receipt-sample.csv"','X-Robots-Tag':'noindex'}).end('sku,quantity\r\nbasil,5\r\npot,2\r\n');
+      }
+      if(!post)return reply(200,screen('Upload stock receipt CSV',csvReceiptPage(user)));
+    }
+    const upload=csvReceipt&&req.headers['content-type']?.split(';')[0]==='multipart/form-data';
+    const form=post?(upload?await readReceiptUpload(req):await readForm(req,csvReceipt?65536:16384)):null;
+    if(csvReceipt&&!upload&&form.get('action')!=='confirm')throw fail(415,'Upload a CSV file before confirmation.');
     const parts=path.split('/').slice(2);
     const orderRoute=/^\/admin\/orders\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(\/(?:packing-slip|summary|cancel|item-decision|approve-request|decline-request))?$/.exec(path);
     const cancellationRuleRoute=/^\/admin\/cancellation-conditions\/rules(?:\/([1-9][0-9]{0,8})(?:\/(save|publish))?)?$/.exec(path);
@@ -191,8 +203,8 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const integrationContext={origin,refs:integrationRefs,smtpCapturePort};
     if(post){
       if(form.get('csrf')!==user.csrf)throw fail(403,'Invalid form token.');
-      if(path===receiptPath){
-        const result=receiptAction(db,user,form,now());
+      if(csvReceipt||path===receiptPath){
+        const result=receiptAction(db,user,form,now(),csvReceipt);
         return reply(200,screen(result.saved?'Receipt recorded':'Review batch receipt',result.html));
       }
       if(path===openingBatchPath){

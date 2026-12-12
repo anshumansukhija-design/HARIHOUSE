@@ -1,0 +1,64 @@
+import {csvRows} from './csv.mjs';
+import {fail} from './catalogue.mjs';
+import {escapeHtml as h} from '../public/html.mjs';
+
+const maxBytes=16*1024;
+export function csvReceiptPage(user){
+ return `<p><a href="/admin/inventory/batch/receipt">Manual stock receipt</a></p>
+ <p>Upload a UTF-8 CSV with the header <code>sku,quantity</code> and 1–100 rows, up to 16 KiB. Use a published SKU with an opening count once per file. Quantities are positive whole units.</p>
+ <p><a href="/admin/inventory/batch/receipt/csv/sample">Download sample CSV</a></p>
+ <form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf" value="${h(user.csrf)}">
+ <input type="hidden" name="action" value="review"><label>Receipt CSV<input type="file" name="file" accept=".csv,text/csv" required></label>
+ <label>Receipt reason<input name="reason" maxlength="240" required></label><label>Shared batch reference (optional)<input name="batch" maxlength="64"></label>
+ <button>Review CSV receipt</button></form>`;
+}
+export async function readReceiptUpload(req){
+ const parts=[];let bytes=0;
+ for await(const chunk of req){
+  bytes+=chunk.length;
+  if(bytes>maxBytes+8192)throw fail(413,'CSV form is too large. Use a file of up to 16 KiB.');
+  parts.push(chunk);
+ }
+ let form;
+ try{form=await new Response(Buffer.concat(parts),{headers:{'content-type':req.headers['content-type']}}).formData();}
+ catch{throw fail(422,'Invalid file upload. Choose the CSV file again.');}
+ const file=form.get('file');
+ if(form.getAll('file').length!==1||!(file instanceof File)||!file.size)throw fail(422,'Choose one nonempty CSV file.');
+ if(file.size>maxBytes)throw fail(413,'The CSV file exceeds 16 KiB.');
+ if(form.get('action')!=='review')throw fail(422,'Review the uploaded file before recording stock.');
+ const data=new URLSearchParams();
+ for(const name of ['csrf','action','reason','batch']){
+  const values=form.getAll(name);
+  if(values.length>1||values.some(v=>typeof v!=='string'))throw fail(422,'Invalid receipt form.');
+  data.set(name,values[0]??'');
+ }
+ try{data.set('csv',new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer()));}
+ catch{throw fail(422,'Save the CSV as UTF-8.');}
+ return data;
+}
+export function parseReceiptCsv(form){
+ const raw=form.get('csv');
+ if(!raw||Buffer.byteLength(raw)>maxBytes)throw fail(422,'Upload a CSV of up to 16 KiB.');
+ const lines=raw.replace(/\r\n?/g,'\n').split('\n');
+ if(lines.at(-1)==='')lines.pop();
+ const seen=new Set();
+ const records=lines.map((line,index)=>{
+  const prefix='Row '+(index+1)+': ';
+  let fields;
+  try{fields=csvRows(line,true)[0]??[];}catch(error){throw fail(422,prefix+error.message);}
+  if(index===0){
+   if(fields.length!==2||fields[0]!=='sku'||fields[1]!=='quantity')throw fail(422,prefix+'Use the header sku,quantity.');
+   return null;
+  }
+  if(index>100)throw fail(422,prefix+'Maximum 100 receipt rows.');
+  if(fields.length!==2)throw fail(422,prefix+'Expected a SKU and a quantity.');
+  const [sku,units]=fields.map(v=>v.trim());
+  if(!/^[a-z][a-z0-9-]{0,39}$/.test(sku))throw fail(422,prefix+'Enter a valid SKU.');
+  if(seen.has(sku))throw fail(422,prefix+'Duplicate SKU '+sku+'.');
+  if(!/^[1-9][0-9]{0,9}$/.test(units)||Number(units)>1000000000)throw fail(422,prefix+'Enter a positive whole quantity up to 1,000,000,000.');
+  seen.add(sku);
+  return {sku,quantity:Number(units)};
+ });
+ if(records.length<2)throw fail(422,'Include at least one receipt row below the header.');
+ return records.slice(1);
+}
