@@ -1,3 +1,4 @@
+import {migratePackagingPresets} from './packaging-presets.mjs';
 import {migrateSavedReplies} from './saved-support-replies.mjs';
 import {migratePhonePreview} from './phone-preview-auth.mjs';
 import {migratePreviewCheckout} from './preview-checkout.mjs';
@@ -143,6 +144,7 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
  migrateDemoPayment(db);
  migrateSupport(db);
  migrateSavedReplies(db);
+ migratePackagingPresets(db);
  migrateReturns(db);
  migrateCoupons(db);
  migrateStorefront(db);

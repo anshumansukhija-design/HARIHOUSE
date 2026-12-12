@@ -7,6 +7,7 @@ export function storeOperations(user){
    ...(owner?[['/admin/bulk-products','Import draft products'],['/admin/publish-drafts','Review drafts for publication']]:[])
   ]],
   ['Reusable templates and rules','Set up common information once. To reuse a product, open it in the catalogue and choose Copy as new draft.',[
+   ['/admin/packaging-presets',owner?'Manage packaging presets':'Browse packaging presets'],
    ['/admin/care-templates',owner?'Manage growing care templates':'Browse growing care templates'],
    ...(owner?[['/admin/cancellation-conditions/rules','Manage product cancellation rules']]:[]),
    ['/admin/messages','Edit order-message templates'],

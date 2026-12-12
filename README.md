@@ -69,6 +69,10 @@ Reviewing a demo cart holds its tracked units for five minutes. The review shows
 
 Confirming a tracked demo purchase records stock consumption and the order in the same SQLite transaction. Repeating an order request with its original key returns the saved order without consuming stock again. Staff can see recorded demo consumption in SKU inventory. Rows are additive and preserve the operator ledger and historical orders. Do not expose this local demo to the public: real reservations require an authenticated or abuse-controlled checkout, operational stock, and approved fulfilment and payment policies.
 
+## Reusable packaging presets
+
+In **Store operations → Reusable templates and rules → Manage packaging presets**, the owner can save a measured packed weight and shipping class once. Staff can apply those settings to a single variant under **Reusable packaging**, after checking they fit. This changes only the working draft; an owner must publish it. Editing or archiving a preset does not change any product that already used it.
+
 ## Synthetic PIN delivery rules
 
 From local admin, open **Demo delivery rules**. An owner can set a flat rate,
