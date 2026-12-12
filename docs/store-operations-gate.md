@@ -6,7 +6,7 @@ Start at **Admin → Store operations**. The canonical local checks and producti
 
 | Operation | In-app acceptance exercise | Gap before launch |
 | --- | --- | --- |
-| Owner access and recovery | Sign in at `/admin/login`, sign out, then recover access independently. | **Not ready.** Even subsequent sign-ins and provisioning staff require a terminal-issued code. No in-app owner recovery. |
+| Owner access and recovery | Sign in at `/admin/login`, sign out, then recover access independently. | **Not ready.** An enrolled local owner signs in with a passphrase. Initial provisioning, rotation, recovery and staff tickets require terminal access. Production identity and in-app recovery remain open. |
 | Product publishing | Open a listing in `/admin`, edit a draft and preview it; publish as owner and verify its public page. | Local workflow exists. Verify actual catalogue, prices and role assignments. |
 | Stock | In `/admin/inventory`, inspect a SKU, record a receipt or adjustment as owner, and check its ledger and restock state. | Synthetic balances and reservations only. Reconcile real opening counts and operating procedures. |
 | Delivery | Draft and publish a rule in `/admin/delivery`; exercise an eligible and an ineligible PIN at checkout. | Synthetic PINs and fees; real coverage and fulfilment unverified. |
