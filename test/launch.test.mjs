@@ -151,4 +151,52 @@ test('launch readiness is private, read-only, current, and never reports demo se
  assert.equal(balances.get(secondSku),2);
  assert.equal(balances.get(thirdSku),9);
 
+ await t.test('owner reviews tracked receipts and confirms against live balances',async()=>{
+  const receipt='/admin/inventory/batch/receipt';
+  assert.match(await read('/admin/inventory',owner),/Receive a batch of stock/);
+  assert.doesNotMatch(await read('/admin/inventory',staff),/Receive a batch of stock/);
+  assert.equal((await get(receipt)).status,401);
+  assert.equal((await get(receipt,staff)).status,403);
+  const proposal=async()=>{
+   const page=await read(receipt,owner);
+   const field=sku=>Array.from(page.matchAll(/name="(qty:[^"]+)"/g),m=>m[1]).find(key=>key.startsWith('qty:'+sku+':'));
+   return {action:'review',reason:'Demo delivery',batch:'LOT-12',[field('basil')]:'1',[field(thirdSku)]:'3'};
+  };
+  const review=async(data)=>{
+   const result=await post(receipt,data,owner);
+   assert.equal(result.status,200);
+   const html=await result.text();
+   assert.match(html,/0 recorded \+ 1 received = 1 projected/);
+   return html.match(/name="review" value="([^"]+)"/)[1];
+  };
+  const data=await proposal(),initial=additions(),field=Object.keys(data).find(k=>k.startsWith('qty:basil:'));
+  assert.equal((await post(receipt,data,staff)).status,403);
+  for(const value of ['0','-1','1.5','1000000001'])assert.equal((await post(receipt,{...data,[field]:value},owner)).status,422);
+  assert.equal((await post(receipt,{...data,batch:'invalid@ref'},owner)).status,422);
+  assert.equal((await post(receipt,{...data,'qty:pot:1:1':'2'},owner)).status,409);
+  const token=await review(data),confirm={action:'confirm',reviewed:'on',review:token};
+  assert.deepEqual(additions(),initial);
+  assert.equal((await post(receipt,{...confirm,reviewed:''},owner)).status,422);
+  assert.equal((await post(receipt,confirm,staff)).status,403);
+  assert.equal((await post(receipt,confirm,owner2)).status,409);
+  assert.equal((await post(batch,confirm,owner)).status,409);
+  db.prepare("INSERT INTO orders VALUES('demo-consumed','demo-consumed','[]','INR',100,CURRENT_TIMESTAMP)").run();
+  db.prepare("INSERT INTO demo_stock_consumptions(order_id,sku,stock_revision,units) VALUES('demo-consumed',?,1,2)").run(thirdSku);
+  assert.equal((await post(receipt,confirm,owner)).status,409);
+  assert.equal((await post(receipt,data,owner)).status,409);
+  assert.deepEqual(additions(),initial);
+  const fresh={...confirm,review:await review(await proposal())};
+  assert.equal((await post(receipt,fresh,owner)).status,200);
+  assert.equal((await post(receipt,fresh,owner)).status,409);
+  assert.match(await read('/admin/inventory/'+thirdSku,owner),/receipt<\/strong> · \+3 → 10 units/);
+  assert.match(await read('/admin/inventory/basil',owner),/Demo delivery · launch-owner.*Batch LOT-12/s);
+  const next=await proposal();
+  const checked=await post(receipt,next,owner);
+  const stale=(await checked.text()).match(/name="review" value="([^"]+)"/)[1];
+  assert.equal((await post('/admin/'+thirdSku+'/unpublish',{version:1},owner)).status,303);
+  const snapshot=additions();
+  assert.equal((await post(receipt,{...confirm,review:stale},owner)).status,409);
+  assert.deepEqual(additions(),snapshot);
+ });
+
 });
