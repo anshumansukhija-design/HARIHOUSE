@@ -1,3 +1,5 @@
+import {readPreviewCheckout,reviewPreviewCheckout,confirmPreviewCheckout,readPreviewReceipt} from './preview-checkout.mjs';
+import {previewCheckoutPath,previewReceiptPath,previewCheckoutPage,previewReceiptPage} from './customer-preview-checkout.mjs';
 import {changePreviewCart} from './account-cart.mjs';
 import {previewCartPath,previewCartPage,cartShell} from './customer-preview-cart.mjs';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
@@ -7,7 +9,7 @@ import {publicOrigin} from './sitemap.mjs';
 import {googleCustomerSessionFlow,readLiveCustomerSession,signOutLiveCustomer} from './customer-sessions.mjs';
 
 const routes=new Map([
- [previewCartPath,'GET, POST'],['/auth/customer','GET'],['/auth/google/start','POST'],['/auth/google/callback','GET'],['/auth/customer/signout','POST'],
+ [previewCheckoutPath,'GET, POST'],[previewReceiptPath,'GET'],[previewCartPath,'GET, POST'],['/auth/customer','GET'],['/auth/google/start','POST'],['/auth/google/callback','GET'],['/auth/customer/signout','POST'],
 ]);
 const account='/auth/customer',bindingName='__Host-hari-auth-flow',opaque=/^[a-f0-9]{64}$/;
 const bindingCookie=(value,age)=>bindingName+'='+value+'; Path=/; Max-Age='+age+'; Secure; HttpOnly; SameSite=Lax';
@@ -41,9 +43,9 @@ function screen(session,binding,result){
  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
  <title>Customer sign-in preview | Hari House</title><link rel="stylesheet" href="/shop.css"></head><body>
  <main class="wrap admin"><a href="/">Back to Hari House</a><h1>Customer sign-in preview</h1>
- <p>This isolated sign-in setup does not connect to live orders or enable checkout.</p>
+ <p>This isolated sign-in setup does not connect to live orders, reservations or payments.</p>
  ${message?`<p role="status">${h(message)}</p>`:''}
- ${session?`<p><strong>Signed in to your customer account.</strong></p><p><a href="${previewCartPath}">Open preview cart</a></p>
+ ${session?`<p><strong>Signed in to your customer account.</strong></p><p><a href="${previewCartPath}">Open preview cart</a> · <a href="${previewCheckoutPath}">Test checkout and receipts</a></p>
  <form action="/auth/customer/signout" method="post"><input type="hidden" name="csrf" value="${h(session.csrf)}"><button>Sign out</button></form>`:
  `<form action="/auth/google/start" method="post"><input type="hidden" name="csrf" value="${csrfFor(binding)}">
  <button name="purpose" value="sign-in">Sign in with Google</button>
@@ -93,6 +95,36 @@ export function customerAuthHandler(db,options,now=Date.now){
       redirect(previewCartPath+(search?'?'+new URLSearchParams({q:search}):''));
      }catch(error){
       if([409,422].includes(error.status))html(error.status,previewCartPage(db,shopper,search,error.message));
+      else throw error;
+     }
+    }
+   }else if(path===previewCheckoutPath||path===previewReceiptPath){
+    const current=()=>readLiveCustomerSession(db,cookieHeader,now());
+    let shopper=current();
+    if(!shopper){html(401,cartShell('<h1>Sign in to view test checkout</h1><a href="/auth/customer">Open customer sign-in</a>'));return true;}
+    const render=(status=200,message='')=>html(status,previewCheckoutPage(shopper,readPreviewCheckout(db,shopper.accountId,now()),message));
+    if(path===previewReceiptPath){
+     const receipt=readPreviewReceipt(db,shopper.accountId,single(query,'id'));
+     html(200,previewReceiptPage(receipt));
+    }else if(req.method==='GET')render();
+    else{
+     const params=await form(req);
+     shopper=current();
+     if(!shopper)throw fail(401,'This customer session has ended.');
+     if(!sameToken(single(params,'csrf'),shopper.csrf))throw fail(403,'Reopen test checkout before making changes.');
+     const action=single(params,'action');
+     try{
+      if(action==='review'){
+       const rawRevision=single(params,'revision');
+       const revision=/^(?:0|[1-9][0-9]{0,15})$/.test(rawRevision??'')?Number(rawRevision):null;
+       reviewPreviewCheckout(db,shopper.accountId,{pin:single(params,'pin'),revision},now());
+       redirect(previewCheckoutPath);
+      }else if(action==='confirm'){
+       const receiptId=confirmPreviewCheckout(db,shopper.accountId,single(params,'review'),now());
+       redirect(previewReceiptPath+'?'+new URLSearchParams({id:receiptId}));
+      }else throw fail(422,'Choose review or confirm.');
+     }catch(error){
+      if([409,410,422].includes(error.status))render(error.status,error.message);
       else throw error;
      }
     }

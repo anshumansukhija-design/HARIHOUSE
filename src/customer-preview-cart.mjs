@@ -22,7 +22,7 @@ export function previewCartPage(db,session,query='',problem=''){
      <button>Update ${h(name)}</button>`}</form>`;
  }
  const page=`<a href="/auth/customer">Back to sign-in preview</a><h1>Private cart preview</h1>
- <p>Items follow your signed-in preview account, not this device. This cart does not reserve stock, place orders or take payments. Use quantity zero to remove a listed item.</p>
+ <p>Items follow your signed-in preview account, not this device. This cart does not reserve stock or place real orders. Use quantity zero to remove a listed item.</p>
  ${problem?`<p role="alert">${h(problem)}</p>`:''}
  <section aria-labelledby="cart-items"><h2 id="cart-items">Items in your cart</h2>
  ${cart.items.length?`<ul class="summary-lines">${cart.items.map(row=>{
@@ -30,6 +30,7 @@ export function previewCartPage(db,session,query='',problem=''){
   return `<li><div><strong>${h(name)}</strong> · ${row.quantity} ${row.product?' · '+format(row.product.priceMinor)+' each':' · No longer listed'}
    ${quantityForm(row.id,name,row.quantity,{withdrawn:!row.product})}</div></li>`;
  }).join('')}</ul><p><strong>Listed item subtotal:</strong> ${format(subtotal)}</p>`:'<p>Your preview cart is empty.</p>'}</section>
+ ${cart.items.length?'<p><a class="pill" href="/auth/customer/checkout">Open test checkout</a></p>':''}
  <section aria-labelledby="cart-browse"><h2 id="cart-browse">Add a demo product</h2>
  <form action="${previewCartPath}" method="get"><label>Search by product name or SKU<input name="q" maxlength="80" value="${h(term)}"></label><button>Search products</button></form>
  ${rows.length?`<ul class="summary-lines">${rows.slice(0,maxResults).map(row=>`<li><div><strong>${h(row.name)}</strong> · ${format(row.price_minor)}
