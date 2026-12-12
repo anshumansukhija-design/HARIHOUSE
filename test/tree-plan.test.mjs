@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {createApp} from '../src/server.mjs';
-import {PLAN_KEY,MAX_SPOTS,readSpots,saveSpot,removeSpot} from '../public/tree-plan-store.mjs';
+import {PLAN_KEY,MAX_SPOTS,readSpots,saveSpot,removeSpot,changeSpotIdea,MAX_SPOT_IDEAS} from '../public/tree-plan-store.mjs';
 
 test('planting plans preserve distinct spots, validate fields and reject stale edits',()=>{
  const memory=new Map([['sprig-soil-cart','{"pot":1}']]);
@@ -38,5 +38,28 @@ test('planting planner is linked from the storefront and not indexed',async t=>{
  assert.equal(planner.headers.get('cache-control'),'no-store');
  assert.match(await planner.text(),/Your plan stays in this browser/);
  assert.match(await (await fetch(base)).text(),/href="\/tree-plan">Open my planting plan/);
+ assert.match(await (await fetch(base+'/products/pot')).text(),/href="\/tree-plan#idea=pot">Save as a planting idea/);
  assert.equal((await fetch(base+'/tree-plan',{method:'POST'})).status,404);
+});
+
+
+test('spot ideas are bounded, unique, revision-checked, and separate from cart and saved products',()=>{
+ const memory=new Map([['sprig-soil-cart','{"pot":1}'],['hari-house-saved-items-v1','["basil"]']]);
+ const storage={getItem:k=>memory.get(k)??null,setItem:(k,v)=>memory.set(k,v),removeItem:k=>memory.delete(k)};
+ const a=randomUUID(),b=randomUUID(),value={label:'Terrace',space:'terrace',stage:'check',note:''};
+ saveSpot(storage,a,0,value);saveSpot(storage,b,0,{...value,label:'Other spot'});
+ assert.throws(()=>changeSpotIdea(storage,a,1,'constructor',true),/valid product idea/);
+ let row=changeSpotIdea(storage,a,1,'pot',true);
+ assert.deepEqual(row.productIdeas,['pot']);
+ assert.equal(changeSpotIdea(storage,a,row.revision,'pot',true).revision,row.revision);
+ assert.throws(()=>changeSpotIdea(storage,a,1,'basil',true),/changed in another tab/);
+ row=saveSpot(storage,a,row.revision,{...value,stage:'reviewed',productIdeas:['invalid-overwrite']});
+ assert.deepEqual(row.productIdeas,['pot']);
+ for(let i=1;i<MAX_SPOT_IDEAS;i++)row=changeSpotIdea(storage,a,row.revision,'item-'+i,true);
+ assert.throws(()=>changeSpotIdea(storage,a,row.revision,'one-more',true),/up to four/);
+ row=changeSpotIdea(storage,a,row.revision,'pot',false);
+ assert.equal(row.productIdeas.includes('pot'),false);
+ assert.equal(readSpots(storage).find(r=>r.id===b).productIdeas,undefined);
+ assert.equal(memory.get('sprig-soil-cart'),'{"pot":1}');
+ assert.equal(memory.get('hari-house-saved-items-v1'),'["basil"]');
 });

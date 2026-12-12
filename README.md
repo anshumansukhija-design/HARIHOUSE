@@ -528,6 +528,12 @@ The planner links to these filtered results by space type only; spot names
 and notes never leave the plan. Tags support discovery, not confirmation
 that an item is suitable for a particular site.
 
+On a product page, **Save as a planting idea** opens **My planting plan**
+so you can choose where to save it. Each spot can hold up to four different
+ideas. They stay in that browser and do not affect the cart, stock, or
+Saved items. If a product is withdrawn it remains removable and is shown
+as no longer listed, without the old product details.
+
 ## Product photos
 
 In the listing editor, expand **Product photo** for a variant. Choose a

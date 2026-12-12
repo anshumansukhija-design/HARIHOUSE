@@ -32,6 +32,7 @@ export function productPage(product, variants=[], preview=false, recordedBalance
       ${allowAdd?'<button type="button" class="pill" hidden>Add to cart</button>':'<p>Currently out of stock.</p>'}
       <a class="pill outline" href="/#cart">View cart</a>
       ${allowAdd?'<p role="status"></p><noscript>Enable JavaScript to use the demo cart.</noscript>':''}</div>`}
+    ${preview?'':`<p><a href="/tree-plan#idea=${encodeURIComponent(product.id)}">Save as a planting idea</a></p>`}
     ${preview?'':`<div class="saved-product-actions" data-save-product="${escapeHtml(product.id)}" hidden>
       <button type="button" class="pill outline" aria-pressed="false">Save for later</button>
       <a href="/saved">Saved items</a><p role="status"></p></div>`}
