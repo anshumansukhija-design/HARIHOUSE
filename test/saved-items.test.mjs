@@ -1,28 +1,12 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createApp} from '../src/server.mjs';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {issueTicket} from '../src/access.mjs';
+import {openCapture} from '../test-support/smtp-capture.mjs';
+import {createApp,openDatabase} from '../src/server.mjs';
 import {productPage} from '../src/product-page.mjs';
-import {CART_KEY} from '../public/cart-store.mjs';
-import {SAVED_KEY,MAX_SAVED,readSaved,updateSaved,savedProducts} from '../public/saved-store.mjs';
-
-test('saved items store holds only valid unique product IDs and never edits the cart',()=>{
- const memory=new Map([[CART_KEY,'{"pot":1}'],[SAVED_KEY,'["pot","pot","constructor","__proto__",5,"basil"]']]);
- const storage={getItem:k=>memory.get(k),setItem:(k,v)=>memory.set(k,v),removeItem:k=>memory.delete(k)};
- assert.deepEqual(readSaved(storage),['pot','basil']);
- assert.deepEqual(updateSaved(storage,'marigold',true),['marigold','pot','basil']);
- assert.deepEqual(updateSaved(storage,'marigold',true),['marigold','pot','basil']);
- assert.deepEqual(updateSaved(storage,'pot',false),['marigold','basil']);
- assert.equal(memory.get(CART_KEY),'{"pot":1}');
- const current=[{id:'basil',name:'Current basil title',priceMinor:10000}];
- assert.deepEqual(savedProducts(readSaved(storage),current),[{id:'marigold',product:null},{id:'basil',product:current[0]}]);
- memory.set(SAVED_KEY,JSON.stringify(Array.from({length:MAX_SAVED},(_,i)=>'sku-'+i)));
- assert.throws(()=>updateSaved(storage,'pot',true),RangeError);
- assert.equal(readSaved(storage).length,MAX_SAVED);
- memory.set(SAVED_KEY,'broken JSON');
- assert.deepEqual(readSaved(storage),[]);
- assert.throws(()=>updateSaved(storage,'bad sku',true),TypeError);
-});
-
 test('saved list is not indexable and public products expose save controls only outside admin preview',async t=>{
  const server=createApp({dbPath:':memory:'});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -32,10 +16,76 @@ test('saved list is not indexable and public products expose save controls only 
  assert.equal(list.status,200);
  assert.equal(list.headers.get('x-robots-tag'),'noindex, nofollow');
  assert.equal(list.headers.get('cache-control'),'no-store');
- assert.match(await list.text(),/Your list is kept in this browser/);
+ assert.match(await list.text(),/Your list follows your signed-in shopper account/);
  assert.match(await (await fetch(base)).text(),/href="\/saved">Saved items/);
  assert.match(await (await fetch(base+'/products/basil')).text(),/data-save-product="basil"/);
  const variant={id:'test',name:'Sample',category:'Seeds',details:'1 packet',price_minor:8900};
  assert.doesNotMatch(productPage(variant,[],true),/data-save-product|saved\.js/);
  assert.match(productPage(variant,[],false,0),/data-save-product="test"/);
+});
+
+test('saved items are isolated by shopper profile and hide withdrawn catalogue fields',async t=>{
+ const cap=await openCapture(),dir=await mkdtemp(join(tmpdir(),'hari-account-saved-')),dbPath=join(dir,'store.sqlite'),db=openDatabase(dbPath);
+ let clock=Date.now();
+ const app=createApp({dbPath,customerOtpEnabled:true,smtpTestPort:cap.port,now:()=>clock});
+ const off=createApp({dbPath,customerOtpEnabled:false});
+ await Promise.all([app,off].map(s=>new Promise(r=>s.listen(0,'127.0.0.1',r))));
+ t.after(async()=>{await Promise.all([app,off].map(s=>new Promise(r=>s.close(r))));await cap.close();db.close();await rm(dir,{recursive:true,force:true});});
+ const base='http://127.0.0.1:'+app.address().port,path='/api/account/saved-items';
+ const form=(p,input,cookie='')=>fetch(base+p,{method:'POST',redirect:'manual',headers:{origin:base,cookie},body:new URLSearchParams(input)});
+ const get=(auth='',p=path)=>fetch(base+p,{headers:{cookie:auth}});
+ const post=(payload,auth='',csrf='',extra={})=>fetch(base+path,{method:'POST',
+  headers:{origin:base,cookie:auth,'Content-Type':'application/json','X-Hari-CSRF':csrf,...extra},body:JSON.stringify(payload)});
+ const cookie=(response,name)=>response.headers.getSetCookie().find(x=>x.startsWith(name+'=')).split(';')[0];
+ const login=async profile=>{
+  clock+=31000;
+  const ask=await form('/account/request',{profile});
+  assert.equal(ask.status,303);
+  const message=Buffer.from(cap.samples.at(-1).split('\r\n\r\n')[1].replace(/\r\n/g,''),'base64').toString('utf8');
+  const code=message.match(/Demo sign-in code: (\d{6})/)[1];
+  const signed=await form('/account/verify',{code},cookie(ask,'__Host-hari-otp'));
+  assert.equal(signed.status,303);
+  const auth=cookie(signed,'__Host-hari-shopper');
+  return {auth,...await (await get(auth)).json()};
+ };
+ assert.equal((await get()).status,401);
+ assert.equal((await post({id:'pot',save:true})).status,401);
+ assert.equal((await fetch('http://127.0.0.1:'+off.address().port+path)).status,404);
+ const owner=cookie(await form('/admin/login',{code:issueTicket(db,'saved-test-owner','owner')}),'__Host-hari');
+ assert.equal((await get(owner)).status,401);
+ const ownerCsrf=(await (await get(owner,'/admin')).text()).match(/name="csrf" value="([^"]+)"/)[1];
+ const first=await login('sample-gardener');
+ const change=(data,profile=first,extra={})=>post(data,profile.auth,profile.csrf,extra);
+ assert.deepEqual(first.items,[]);
+ assert.equal((await post({id:'pot',save:true},first.auth,'bad')).status,403);
+ assert.equal((await change({id:'pot',save:true},first,{origin:'https://elsewhere.test'})).status,403);
+ assert.equal((await change({id:'constructor',save:true})).status,422);
+ assert.equal((await change({id:'pot',save:'yes'})).status,422);
+ const add=await change({id:'pot',save:true,profile_id:'sample-balcony'});
+ assert.equal(add.status,200);
+ assert.match(add.headers.get('cache-control'),/no-store/);
+ const original=[{id:'pot',product:{name:'Terracotta Grow Pot',priceMinor:24900}}];
+ assert.deepEqual((await add.json()).items,original);
+ assert.deepEqual((await (await change({id:'pot',save:true})).json()).items,original);
+ const other=await login('sample-balcony');
+ assert.deepEqual(other.items,[]);
+ assert.deepEqual((await (await change({id:'pot',save:false},other)).json()).items,[]);
+ assert.deepEqual((await (await get(first.auth)).json()).items,original);
+ const again=await login('sample-gardener');
+ assert.deepEqual(again.items,original);
+ assert.equal((await form('/admin/pot/unpublish',{csrf:ownerCsrf,version:1},owner)).status,303);
+ assert.deepEqual((await (await get(again.auth)).json()).items,[{id:'pot',product:null}]);
+ assert.equal((await change({id:'pot',save:true},other)).status,422);
+ assert.deepEqual((await (await change({id:'pot',save:false},again)).json()).items,[]);
+ db.exec(`WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<50)
+   INSERT INTO products(id,name,category,price_minor,details,art,tone,ink,listing_id)
+   SELECT 'demo-saved-'||n,'Demo saved product','Seeds',9900,'Sample packet','seed','#dae4d4','#224422','basil' FROM ids;
+   INSERT INTO demo_account_saved_items(profile_id,sku) SELECT 'sample-balcony',id FROM products WHERE id LIKE 'demo-saved-%';`);
+ assert.equal((await (await get(other.auth)).json()).items.length,50);
+ assert.equal((await change({id:'basil',save:true},other)).status,422);
+ assert.equal((await change({id:'demo-saved-1',save:true},other)).status,200);
+ assert.equal((await form('/account/signout',{},again.auth)).status,303);
+ assert.equal((await get(again.auth)).status,401);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM orders').get().n,0);
+ assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
 });

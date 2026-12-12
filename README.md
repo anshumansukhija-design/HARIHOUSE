@@ -466,11 +466,12 @@ and publication does not enable live orders.
 
 ## Saved items
 
-Use **Save for later** on a public product page, then open **Saved items**
-from the product page or footer. The list only stores product IDs in the
-current browser and looks up current published details. A retired product
-can be removed but its former name and price are not shown. The list is
-separate from the cart, requires no account, and does not reserve stock.
+Sign in to a local demo shopper profile and choose **Save for later** on a
+public product page. **Saved items** follows the profile across browsers.
+Each profile can save up to 50 products. A withdrawn item remains removable
+without showing its unpublished details. Browser-only lists from older
+builds are not attached to an account. Saving does not affect stock, cart
+or checkout. No live customer identity is enabled.
 
 ## Save a planting plan
 
@@ -539,8 +540,7 @@ demo shopper profile, not to browser storage. A new session for the same
 profile sees the same plan; a different profile cannot read or change it.
 Old browser-only plans are not attached automatically. Demo profiles use
 the local test inbox only; do not enter real personal information.
-Checkout and Saved items still use their previous demo flows until moved
-to customer accounts separately.
+Checkout still uses the previous demo flow until moved to accounts.
 
 ## Product photos
 

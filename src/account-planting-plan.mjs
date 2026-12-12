@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {fail,transaction} from './catalogue.mjs';
-import {shopperSession,customerDemoAllowed} from './customer-demo.mjs';
+import {requireShopper,requireShopperWrite} from './shopper-data.mjs';
 import {PLAN_KEY,readSpots,saveSpot,removeSpot,changeSpotIdea,validIdeaSku} from '../public/tree-plan-store.mjs';
 
 export function migrateAccountPlan(db){
@@ -20,12 +20,7 @@ function planStorage(db,profile){
 }
 
 export function accountPlan(db,req,now,enabled,input){
- if(!customerDemoAllowed(req,enabled))throw fail(404,'Customer sign-in is not enabled in this demo.');
- const access=()=>{
-  const shopper=shopperSession(db,req,now());
-  if(!shopper)throw fail(401,'Sign in to open your planting plan.');
-  return shopper;
- };
+ const access=()=>requireShopper(db,req,now,enabled);
  if(req.method==='GET'){
   const shopper=access();
   return {spots:readSpots(planStorage(db,shopper.id)),csrf:shopper.csrf,profileLabel:shopper.label};
@@ -33,8 +28,7 @@ export function accountPlan(db,req,now,enabled,input){
  if(req.method!=='POST')throw fail(405,'Use the signed-in planting planner.');
  return transaction(db,()=>{
   const shopper=access();
-  if(req.headers.origin!==(req.socket.encrypted?'https://':'http://')+req.headers.host||req.headers['x-hari-csrf']!==shopper.csrf)
-   throw fail(403,'Reopen the signed-in planting planner before editing.');
+  requireShopperWrite(req,shopper);
   const storage=planStorage(db,shopper.id),rows=readSpots(storage),action=input?.action;
   if(!['create','edit','remove','add-idea','remove-idea'].includes(action))throw fail(422,'Choose a planting plan action.');
   const row=rows.find(r=>r.id===input.id);
