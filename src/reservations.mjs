@@ -67,8 +67,10 @@ function quote(h){
 }
 
 export function holdBasket(db,key,cart,linesForCart,now,deliveryForCart){
+ return transaction(db,()=>holdBasketInTransaction(db,key,cart,linesForCart,now,deliveryForCart));
+}
+export function holdBasketInTransaction(db,key,cart,linesForCart,now,deliveryForCart){
   const withDelivery=(hold,delivery)=>delivery?{...quote(hold),shippingMinor:delivery.shippingMinor,totalMinor:delivery.totalMinor,pin:delivery.pin,...(delivery.paymentDemo?{paymentDemo:delivery.paymentDemo}:{}),...(delivery.coupon?{couponCode:delivery.coupon.code,discountMinor:delivery.coupon.discountMinor}:{})}:quote(hold);
-  return transaction(db,()=>{
     expireReservations(db,now);
     if(db.prepare('SELECT 1 FROM orders WHERE request_key=?').get(key))throw fail(409,'That retry key already has a saved demo order.');
     const existing=reservationByKey(db,key);
@@ -96,7 +98,6 @@ export function holdBasket(db,key,cart,linesForCart,now,deliveryForCart){
     for(const l of lines)add.run(key,l.id,l.quantity);
     if(delivery)db.prepare('INSERT INTO demo_hold_delivery VALUES(?,?)').run(key,JSON.stringify(delivery));
     return {status:201,value:withDelivery({subtotal_minor:subtotalMinor,expires_ms:expiresAt},delivery)};
-  });
 }
 
 export function releaseBasket(db,key,now){

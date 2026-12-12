@@ -27,13 +27,13 @@ test('cash-on-delivery simulation starts off, binds a synthetic hold, and never 
   headers:{'Content-Type':'application/json','Idempotency-Key':key},body:JSON.stringify(body)});
  const hold='/api/demo-holds',confirm='/api/demo-orders',cart={items:[{id:'pot',quantity:1}],pin:'000000'};
  const demo={...cart,paymentDemo:'cod-demo'};
- assert.match(await read('/'),/Account checkout is not connected yet/);
+ assert.match(await read('/'),/id="accountCod" hidden/);
  assert.equal((await api(hold,demo)).status,409);
  assert.equal((await post(mode,{revision:1,cod:'on'},staff)).status,403);
  assert.equal((await post(mode,{revision:1,cod:'on'},owner)).status,303);
  assert.equal((await post(mode,{revision:1,cod:'on'},owner)).status,409);
- assert.match(await read('/'),/Account checkout is not connected yet/);
- assert.match(await read('/admin/storefront/preview',owner),/Account checkout is not connected yet/);
+ assert.match(await read('/'),/id="accountCod" hidden/);
+ assert.match(await read('/admin/storefront/preview',owner),/id="accountCod" hidden/);
  assert.equal((await api(hold,{...demo,pin:undefined})).status,422);
  assert.equal((await api(hold,{...demo,pin:'110001'})).status,422);
  assert.equal((await api(hold,{...demo,pin:'099999'})).status,409);

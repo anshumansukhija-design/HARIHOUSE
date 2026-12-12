@@ -1,17 +1,21 @@
-const endpoint='/api/account/cart';
-async function request(options={}){
- const response=await fetch(endpoint,{...options,cache:'no-store',signal:AbortSignal.timeout(7000)});
+const endpoint='/api/account/cart',checkout='/api/account/checkout';
+async function request(path,options={}){
+ const response=await fetch(path,{...options,cache:'no-store',signal:AbortSignal.timeout(7000)});
  let data;
  try{data=await response.json();}catch{data={};}
  if(!response.ok)throw Object.assign(Error(data.error??'Could not load your cart.'),{status:response.status});
+ return data;
+}
+function validateCart(data){
  if(!Array.isArray(data.items)||!Number.isSafeInteger(data.revision))throw Error('Could not read your cart.');
  return data;
 }
-export function loadAccountCart(){return request();}
-export function setAccountQuantity(cart,id,quantity){
- return request({method:'POST',headers:{'Content-Type':'application/json','X-Hari-CSRF':cart.csrf},
-  body:JSON.stringify({id,quantity,revision:cart.revision})}).then(next=>({...next,csrf:cart.csrf}));
-}
+const change=(path,csrf,input)=>request(path,{method:'POST',headers:{'Content-Type':'application/json','X-Hari-CSRF':csrf},body:JSON.stringify(input)});
+export const loadAccountCart=()=>request(endpoint).then(validateCart);
+export const loadAccountCheckout=()=>request(checkout);
+export const changeAccountCheckout=(csrf,input)=>change(checkout,csrf,input);
+export const setAccountQuantity=(cart,id,quantity)=>change(endpoint,cart.csrf,{id,quantity,revision:cart.revision})
+ .then(next=>({...validateCart(next),csrf:cart.csrf}));
 export function cartMessage(error){
  if(error.status===401)return 'Sign in to use your account cart.';
  if(error.status===404)return 'Account shopping is not enabled in this demo.';

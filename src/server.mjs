@@ -1,3 +1,4 @@
+import {accountCheckout,migrateAccountCheckout} from './account-checkout.mjs';
 import {accountCart,migrateAccountCart} from './account-cart.mjs';
 import {accountSaved,migrateAccountSaved} from './account-saved-items.mjs';
 import {accountPlan,migrateAccountPlan} from './account-planting-plan.mjs';
@@ -29,7 +30,7 @@ import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {missingProduct, productPage} from './product-page.mjs';
 import {admin} from './admin.mjs';
-import {migrate,careProfile,productSeo,variantPhotoInfo} from './catalogue.mjs';
+import {migrate,careProfile,productSeo,variantPhotoInfo,transaction} from './catalogue.mjs';
 import {availableStock,expireReservations,holdBasket,migrateReservations,releaseBasket,validateAndConsume} from './reservations.mjs';
 import seed from './seed.mjs';
 import {guestTracking,requestCancellation,migrateOrders,trackingPath} from './orders.mjs';
@@ -147,6 +148,7 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
  migrateAccountSaved(db);
  migrateAccountCart(db);
  migrateCheckoutOtp(db);
+ migrateAccountCheckout(db);
  return db;
 }
 
@@ -178,10 +180,8 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
  const withShipping=(shipping,subtotalMinor,coupon)=>shipping.pin?{pin:shipping.pin,shippingMinor:shipping.shippingMinor,
   totalMinor:subtotalMinor+shipping.shippingMinor-(coupon?.discountMinor??0),
   ...(coupon?{couponCode:coupon.code,discountMinor:coupon.discountMinor}:{})}:{};
- const createOrder=(items,key,pin,coupon,choice,localCheckout)=>{
+ const saveOrderInTransaction=(items,key,pin,coupon,choice,localCheckout,account=false)=>{
    const cart=JSON.stringify(items);
-   db.exec('BEGIN IMMEDIATE');
-   try{
     const previous=findOrder.get(key);
     if(previous){
       if(previous.cart_json!==cart)throw problem(409,'That retry key belongs to a different cart.');
@@ -189,9 +189,8 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
       const saved=orderDelivery(previous.id);
       const promotion=savedCouponUse(db,previous.id);
       if(pin!==saved.pin||coupon!==(promotion?.code??null))throw problem(409,'That retry key belongs to a different cart or delivery review.');
-      const tracking=trackingPath(db,previous.id,key,now());
-      db.exec('COMMIT');
-      return {status:200,trackingPath:tracking,id:previous.id,...(previous.state==='cancelled'?{cancelled:true}:{}),currency:previous.currency,subtotalMinor:previous.subtotal_minor,...paymentFields(choice),...withShipping(saved,previous.subtotal_minor,promotion)};
+      const tracking=account?{}:{trackingPath:trackingPath(db,previous.id,key,now())};
+      return {status:200,...tracking,id:previous.id,...(previous.state==='cancelled'?{cancelled:true}:{}),currency:previous.currency,subtotalMinor:previous.subtotal_minor,...paymentFields(choice),...withShipping(saved,previous.subtotal_minor,promotion)};
     }
     if(choice==='cod-demo'&&!demoCodEnabled(db))throw problem(409,'The cash-on-delivery simulation is off. Review your cart again.');
     if(choice==='cod-demo'&&pin===undefined)throw problem(409,'Review synthetic delivery before choosing cash on delivery.');
@@ -221,14 +220,20 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
     if(delivery)db.prepare('INSERT INTO demo_order_delivery VALUES(?,?,?,?)').run(id,delivery.shippingMinor,delivery.rulesVersion,delivery.pin);
     saveCouponUse(db,id,delivery,checkedAt);
     saveOrderPaymentChoice(db,id,choice);
-    const tracking=trackingPath(db,id,key,checkedAt);
-    db.exec('COMMIT');
-    return {status:201,trackingPath:tracking,id,currency:'INR',subtotalMinor,...paymentFields(choice),...withShipping(delivery??{},subtotalMinor,delivery?.coupon)};
-   }catch(error){db.exec('ROLLBACK');throw error;}
+    const tracking=account?{}:{trackingPath:trackingPath(db,id,key,checkedAt)};
+    return {status:201,...tracking,id,currency:'INR',subtotalMinor,...paymentFields(choice),...withShipping(delivery??{},subtotalMinor,delivery?.coupon)};
  };
+ const createOrder=(...args)=>transaction(db,()=>saveOrderInTransaction(...args));
  const server=createServer(async(req,res)=>{
   try{
    const path=req.url.split('?',1)[0];
+   if(path==='/api/account/checkout'){
+    if(!['GET','POST'].includes(req.method)){res.setHeader('Allow','GET, POST');throw problem(405,'Open signed-in checkout.');}
+    if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open signed-in checkout.');
+    const {status,...value}=await accountCheckout(db,req,now,customerOtpEnabled,smtpCapturePort,
+     req.method==='POST'?await body(req):null,{catalogueLines,saveOrderInTransaction});
+    return json(res,status,value);
+   }
    if(path==='/api/account/planting-plan'||path==='/api/account/saved-items'||path==='/api/account/cart'){
     if(!['GET','POST'].includes(req.method)){res.setHeader('Allow','GET, POST');throw problem(405,'Use the signed-in account page.');}
     if(req.headers['sec-fetch-site']==='cross-site')throw problem(403,'Open the signed-in account page.');

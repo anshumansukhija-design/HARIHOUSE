@@ -1,4 +1,4 @@
-import {loadAccountCart,setAccountQuantity,cartMessage} from "./account-cart.js";
+import {loadAccountCheckout,changeAccountCheckout,setAccountQuantity,cartMessage} from "./account-cart.js";
 import {browseProducts,lightChoices,lightOptions,publishedLight,plantingSpaces,validPlantingSpace,publishedSpaces} from "./catalogue-browse.mjs";
 import {MAX_QUANTITY} from "./cart-store.mjs";
 import {escapeHtml} from "./html.mjs";
@@ -18,7 +18,7 @@ const art={
 };
 const linkedSpace=new URLSearchParams(location.search).get("space");
 let selectedSpace=validPlantingSpace(linkedSpace)?linkedSpace:"";
-let category="All",cart=null,accountState="loading",cartBusy=false,cartRead=false,cartEpoch=0;
+let category="All",cart=null,accountState="loading",cartBusy=false,cartRead=false,cartEpoch=0,checkout=null,checkoutBusy=false;
 function select(name){category=name;for(const el of $("filters").children)el.setAttribute("aria-pressed",String(el.dataset.category===name));renderProducts()}
 function renderProducts(){
  const matches=browseProducts(inventory,{category,query:$("query").value,light:$("shopLight").value,space:selectedSpace,sort:$("shopSort").value});
@@ -41,17 +41,17 @@ function statusFor(error){
  return cartMessage(error);
 }
 async function refreshCart(){
- if(previewMode||cartBusy||cartRead)return;
+ if(previewMode||cartBusy||cartRead||checkoutBusy)return;
  const epoch=cartEpoch;
  cartRead=true;
  try{
-  const next=await loadAccountCart();
+  const next=await loadAccountCheckout();
   if(epoch!==cartEpoch)return;
-  if(cart?.revision!==next.revision||cart?.csrf!==next.csrf)$("quoteResult").textContent="";
-  cart=next;accountState="ready";$("checkoutStatus").textContent="";
+  installCheckout(next,next.csrf);
+  accountState="ready";$("checkoutStatus").textContent="";
  }catch(error){
   if(epoch!==cartEpoch)return;
-  cart=null;$("checkoutStatus").textContent=statusFor(error);
+  cart=null;checkout=null;$("checkoutStatus").textContent=statusFor(error);
  }finally{
   if(epoch===cartEpoch){
    cartRead=false;renderCart();
@@ -60,7 +60,7 @@ async function refreshCart(){
  }
 }
 async function update(id,delta){
- if(previewMode||cartRead||cartBusy||!cart)return;
+ if(previewMode||cartRead||cartBusy||checkoutBusy||checkout?.review||!cart)return;
  const quantity=(cart.items.find(row=>row.id===id)?.quantity??0)+delta;
  if(quantity<0||quantity>MAX_QUANTITY)return;
  const epoch=cartEpoch;
@@ -81,6 +81,38 @@ async function update(id,delta){
   }
  }
 }
+function installCheckout(next,csrf){
+ if(cart?.revision!==next.cart.revision||cart?.csrf!==csrf)$("quoteResult").textContent="";
+ if(checkout?.review?.version!==next.review?.version||cart?.csrf!==csrf)$("accountCode").value="";
+ checkout=next;cart={...next.cart,csrf};
+ if(next.review){
+  $("demoPin").value=next.review.pin;$("accountCoupon").value=next.review.coupon;
+  $("accountPayment").value=next.review.paymentDemo;
+ }
+}
+function renderCheckout(){
+ const review=checkout?.review,canReview=Boolean(cart?.items.length)&&!cart.items.some(r=>!r.product)&&!review;
+ $("accountCheckoutStart").hidden=!canReview;
+ $("accountCheckoutReview").hidden=!review;
+ $("accountCod").hidden=!checkout?.codAvailable;
+ if(!checkout?.codAvailable&&!review)$("accountPayment").value="none";
+ $("accountReview").disabled=checkoutBusy||!canReview;
+ $("accountRelease").disabled=checkoutBusy;
+ $("demoPin").readOnly=Boolean(review)||checkoutBusy;
+ $("accountOtp").hidden=!review?.verificationRequired||Boolean(review?.verified)||Boolean(review?.stale);
+ $("accountSendCode").disabled=$("accountVerifyCode").disabled=checkoutBusy;
+ $("accountConfirm").disabled=checkoutBusy||!review||review.stale||review.verificationRequired&&!review.verified;
+ if(review){
+  $("activeCheckoutQuote").textContent="Demo total: "+money(review.totalMinor/100)+
+   " (delivery "+money(review.shippingMinor/100)+", discount "+money(review.discountMinor/100)+"). "+
+   (review.paymentDemo==="cod-demo"?"Cash-on-delivery simulation. ":"")+
+   (review.stale?"Your cart changed. Release this hold and review the latest items.":"Stock is held until "+new Date(review.expiresAt).toLocaleTimeString()+".");
+ }
+ const order=checkout?.order;
+ $("checkoutReceipt").hidden=!order||Boolean(review);
+ if(order)$("checkoutReceipt").textContent="Demo order "+order.id.slice(0,8).toUpperCase()+
+  (order.state==="cancelled"?" was cancelled.":" saved to this account. Original total: "+money(order.totalMinor/100)+". No payment or shipment.");
+}
 function renderCart(){
  const items=cart?.items??[];
  $("count").textContent=items.reduce((sum,row)=>sum+row.quantity,0);
@@ -95,13 +127,15 @@ function renderCart(){
  }).join(""):cart?"<p>Your account cart is empty.</p>":"";
  $("cartFoot").hidden=!items.length;
  $("total").textContent=money(items.reduce((sum,row)=>sum+(row.product?.priceMinor??0)*row.quantity,0)/100);
- $("deliveryQuote").disabled=!items.length||items.some(row=>!row.product);
+ $("deliveryQuote").disabled=!items.length||items.some(row=>!row.product)||Boolean(checkout?.review)||checkoutBusy;
+ if(checkout?.review||checkoutBusy)for(const b of $("cartRows").querySelectorAll("button"))b.disabled=true;
+ renderCheckout();
 }
 window.addEventListener("pageshow",event=>{if(event.persisted)void refreshCart();openRequestedCart();});
 window.addEventListener("hashchange",openRequestedCart);
 window.addEventListener("pagehide",event=>{
  if(!event.persisted)return;
- cartEpoch++;cart=null;cartBusy=cartRead=false;accountState="loading";$("quoteResult").textContent="";
+ cartEpoch++;cart=null;checkout=null;cartBusy=cartRead=checkoutBusy=false;accountState="loading";$("quoteResult").textContent="";
  $("checkoutStatus").textContent="Checking sign-in…";renderCart();if(catalogueReady)renderProducts();
 });
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")void refreshCart();});
@@ -157,6 +191,30 @@ $("deliveryQuote").addEventListener("click",async()=>{
  }catch(error){if(cart===snapshot)$("quoteResult").textContent=error.message||"Could not check demo delivery.";}
 });
 $("demoPin").addEventListener("input",()=>{$("quoteResult").textContent="";});
+async function checkoutAction(action){
+ if(!cart||checkoutBusy||cartBusy||cartRead)return;
+ const epoch=cartEpoch;
+ const input=action==="review"?{action,cartRevision:cart.revision,pin:$("demoPin").value,coupon:$("accountCoupon").value,
+  paymentDemo:$("accountPayment").value}:{action,reviewVersion:checkout?.review?.version,...(action==="verify-code"?{code:$("accountCode").value}:{})};
+ checkoutBusy=true;renderCart();
+ try{
+  const next=await changeAccountCheckout(cart.csrf,input);
+  if(epoch!==cartEpoch)return;
+  installCheckout(next,cart.csrf);
+  $("checkoutStatus").textContent=action==="send-code"?"Code sent to the local test inbox.":
+   action==="verify-code"?"This checkout was verified.":action==="release"?"Stock hold released.":"";
+  if(action==="verify-code")$("accountCode").value="";
+ }catch(error){
+  if(epoch!==cartEpoch)return;
+  if([401,403,409,410,428].includes(error.status)){checkoutBusy=false;await refreshCart();}
+  $("checkoutStatus").textContent=error.message||"Could not complete demo checkout. Reopen the cart to see its current state.";
+ }finally{
+  if(epoch===cartEpoch){checkoutBusy=false;renderCart();}
+ }
+}
+for(const [id,action] of [["accountReview","review"],["accountConfirm","confirm"],["accountRelease","release"],
+ ["accountSendCode","send-code"],["accountVerifyCode","verify-code"]])
+ $(id).addEventListener("click",()=>checkoutAction(action));
 async function init(){
  try{
   const response=await fetch("/api/products");
