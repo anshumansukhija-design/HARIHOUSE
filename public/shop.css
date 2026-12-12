@@ -240,3 +240,10 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
 
 #operations-file-check input[type=file]{box-sizing:border-box;max-width:100%;width:100%;min-width:0}
 #operations-file-check dd{overflow-wrap:anywhere}
+
+.recovered-records{list-style:none;padding:0}
+.recovered-records li{padding:.7rem 1rem;margin:.5rem 0;border:1px solid #d9dfd4;border-radius:.6rem;overflow-wrap:anywhere}
+.recovered-records h4{margin:.2rem 0 .6rem}
+.recovered-records dl{margin:.25rem 0}
+.recovered-records dt{font-weight:650}
+.recovered-records dd{margin:0 0 .45rem}

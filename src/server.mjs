@@ -40,6 +40,7 @@ const assets = new Map([
   ['/product-cart.js', ['product-cart.js','text/javascript; charset=utf-8']],
   ['/catalogue-backup-format.mjs', ['catalogue-backup-format.mjs','text/javascript; charset=utf-8']],
   ['/operations-backup-format.mjs', ['operations-backup-format.mjs','text/javascript; charset=utf-8']],
+  ['/recovered-records.mjs', ['recovered-records.mjs','text/javascript; charset=utf-8']],
   ['/operations-backup-check.js', ['operations-backup-check.js','text/javascript; charset=utf-8']],
   ['/catalogue-backup-check.js', ['catalogue-backup-check.js','text/javascript; charset=utf-8']],
   ['/catalogue-browse.mjs', ['catalogue-browse.mjs','text/javascript; charset=utf-8']],

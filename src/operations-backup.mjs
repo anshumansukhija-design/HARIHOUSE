@@ -33,7 +33,17 @@ export function operationsBackupPanel(db,user,hash){
  ${recentOwnerAuth(db,user,hash)?`<h3>Save a separate recovered copy</h3>
  <p>After a successful rehearsal, download a verified SQLite copy for inspection. This sends the checked file to the local server again. It excludes credentials, old tracking links and photos. Keep it offline; the store cannot start from this copy.</p>
  <button type="button" data-recovered-copy disabled>Download recovered demo copy</button>
- <p id="operations-copy-status" role="status"></p>`:''}
+ <p id="operations-copy-status" role="status"></p>
+ <section id="recovered-records-panel" hidden aria-labelledby="recovered-records-title">
+ <h3 id="recovered-records-title">Inspect verified backup records</h3>
+ <p>These are saved records from the JSON backup that passed rehearsal, not current store data. No changes can be made here. Internal notes are not shown.</p>
+ <label for="recovered-record-type">Record type</label><select id="recovered-record-type"><option value="orders">Orders</option><option value="balances">Stock balances</option>
+ <option value="movements">Stock history</option><option value="support">Support and returns</option></select>
+ <label>Search these records<input type="search" maxlength="100" placeholder="Order reference, SKU, or status"></label>
+ <p role="status"></p><ul class="recovered-records" data-records></ul>
+ <nav aria-label="Recovered record pages"><button type="button" data-previous>Previous records</button>
+ <button type="button" data-next>Next records</button></nav>
+ </section>`:''}
  </section><script type="module" src="/operations-backup-check.js"></script>`;
 }
 
