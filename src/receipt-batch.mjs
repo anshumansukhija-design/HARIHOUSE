@@ -23,7 +23,7 @@ export function receiptPage(db,req,user,counted=false){
    ORDER BY v.name,v.id LIMIT ? OFFSET ?`).all(limit+1,(page-1)*limit);
  const instructions=counted?'Enter the physical count for up to 15 tracked, published SKUs. Enter zero for an empty count or leave a field blank to skip it.':
   'Enter incoming units for up to 15 published SKUs with recorded stock. Leave other quantities blank.';
- return back+`${counted?'':`<p><a href="${csvReceiptPath}">Upload a larger receipt CSV</a></p>`}<p>${instructions}</p>
+ return back+`${counted?'<p><a href="/admin/inventory/batch/count/csv">Upload physical counts CSV</a></p>':`<p><a href="${csvReceiptPath}">Upload a larger receipt CSV</a></p>`}<p>${instructions}</p>
  ${rows.length?`<form method="post">${hidden('csrf',user.csrf)}<fieldset><legend>${counted?'Physical counts':'Received quantities'}</legend>
  ${rows.slice(0,limit).map(r=>{
   const stock=physicalStock(db,r.id);

@@ -1,4 +1,4 @@
-import {countPath,countAction} from './counted-stock.mjs';
+import {countPath,csvCountPath,countAction} from './counted-stock.mjs';
 import {receiptHistory,receiptHistoryPath} from './receipt-history.mjs';
 import {csvReceiptPage,readReceiptUpload} from './receipt-csv.mjs';
 import {csvReceiptPath,receiptPath,receiptPage,receiptAction} from './receipt-batch.mjs';
@@ -177,18 +177,19 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       if(!image)throw fail(404,'Draft photo not found.');
       return res.writeHead(200,{...headers,'Content-Type':'image/jpeg','X-Robots-Tag':'noindex'}).end(image);
     }
-    const csvReceipt=path===csvReceiptPath;
-    if(csvReceipt||path===csvReceiptPath+'/sample'){
+    const csvReceipt=path===csvReceiptPath,csvCount=path===csvCountPath,csvStock=csvReceipt||csvCount;
+    const countSample=path===csvCountPath+'/sample';
+    if(csvStock||countSample||path===csvReceiptPath+'/sample'){
       if(user.role!=='owner')throw fail(403,'Owner access required.');
       if(path.endsWith('/sample')){
         if(post)throw fail(405,'Download the sample using GET.');
-        return res.writeHead(200,{...headers,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="receipt-sample.csv"','X-Robots-Tag':'noindex'}).end('sku,quantity\r\nbasil,5\r\npot,2\r\n');
+        return res.writeHead(200,{...headers,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="'+(countSample?'physical-count-sample.csv':'receipt-sample.csv')+'"','X-Robots-Tag':'noindex'}).end(countSample?'sku,counted_units\r\nbasil,0\r\npot,2\r\n':'sku,quantity\r\nbasil,5\r\npot,2\r\n');
       }
-      if(!post)return reply(200,screen('Upload stock receipt CSV',csvReceiptPage(user)));
+      if(!post)return reply(200,screen(csvCount?'Upload physical stock counts':'Upload stock receipt CSV',csvReceiptPage(user,csvCount)));
     }
-    const upload=csvReceipt&&req.headers['content-type']?.split(';')[0]==='multipart/form-data';
-    const form=post?(upload?await readReceiptUpload(req):await readForm(req,csvReceipt?65536:16384)):null;
-    if(csvReceipt&&!upload&&form.get('action')!=='confirm')throw fail(415,'Upload a CSV file before confirmation.');
+    const upload=csvStock&&req.headers['content-type']?.split(';')[0]==='multipart/form-data';
+    const form=post?(upload?await readReceiptUpload(req):await readForm(req,csvStock?65536:16384)):null;
+    if(csvStock&&!upload&&form.get('action')!=='confirm')throw fail(415,'Upload a CSV file before confirmation.');
     const parts=path.split('/').slice(2);
     const orderRoute=/^\/admin\/orders\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(\/(?:packing-slip|summary|cancel|item-decision|approve-request|decline-request))?$/.exec(path);
     const cancellationRuleRoute=/^\/admin\/cancellation-conditions\/rules(?:\/([1-9][0-9]{0,8})(?:\/(save|publish))?)?$/.exec(path);
@@ -205,8 +206,8 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const integrationContext={origin,refs:integrationRefs,smtpCapturePort};
     if(post){
       if(form.get('csrf')!==user.csrf)throw fail(403,'Invalid form token.');
-      if(path===countPath){
-        const result=countAction(db,user,form,now());
+      if(csvCount||path===countPath){
+        const result=countAction(db,user,form,now(),csvCount);
         return reply(200,screen(result.saved?'Physical counts confirmed':'Review physical counts',result.html));
       }
       if(csvReceipt||path===receiptPath){
