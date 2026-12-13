@@ -190,6 +190,9 @@ test('launch readiness is private, read-only, current, and never reports demo se
   assert.equal((await post(receipt,fresh,owner)).status,409);
   assert.match(await read('/admin/inventory/'+thirdSku,owner),/receipt<\/strong> · \+3 → 10 units/);
   assert.match(await read('/admin/inventory/basil',owner),/Demo delivery · launch-owner.*Batch LOT-12/s);
+  const receiptHistory=await read('/admin/inventory/receipts/history?batch=LOT-12',owner);
+  assert.match(receiptHistory,/3 received · 10 recorded after receipt/);
+  assert.match(receiptHistory,/1 received · 1 recorded after receipt/);
   const next=await proposal();
   const checked=await post(receipt,next,owner);
   const stale=(await checked.text()).match(/name="review" value="([^"]+)"/)[1];
