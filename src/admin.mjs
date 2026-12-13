@@ -178,14 +178,15 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       if(!image)throw fail(404,'Draft photo not found.');
       return res.writeHead(200,{...headers,'Content-Type':'image/jpeg','X-Robots-Tag':'noindex'}).end(image);
     }
-    if(path===worksheetPath||path===worksheetPath+'/download'){
+    if(path===worksheetPath||path===worksheetPath+'/download'||path===worksheetPath+'/protected-download'){
       if(post)throw fail(405,'Open the worksheet using GET.');
       if(path===worksheetPath)return reply(200,screen('Stocktake worksheets',stocktakeWorksheet(db,req,user,false)));
-      const file=stocktakeWorksheet(db,req,user,true);
+      const file=stocktakeWorksheet(db,req,user,path.endsWith('/protected-download')?'protected':true,now());
       return res.writeHead(200,{...headers,'Content-Type':'text/csv; charset=utf-8',
         'Content-Disposition':'attachment; filename="'+file.filename+'"','X-Robots-Tag':'noindex, nofollow','Cache-Control':'private, no-store'}).end(file.csv);
     }
-    const csvReceipt=path===csvReceiptPath,csvCount=path===csvCountPath,csvStock=csvReceipt||csvCount;
+    const protectedCount=path===csvCountPath+'/protected';
+    const csvReceipt=path===csvReceiptPath,csvCount=path===csvCountPath||protectedCount,csvStock=csvReceipt||csvCount;
     const countSample=path===csvCountPath+'/sample';
     if(csvStock||countSample||path===csvReceiptPath+'/sample'){
       if(user.role!=='owner')throw fail(403,'Owner access required.');
@@ -193,7 +194,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         if(post)throw fail(405,'Download the sample using GET.');
         return res.writeHead(200,{...headers,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="'+(countSample?'physical-count-sample.csv':'receipt-sample.csv')+'"','X-Robots-Tag':'noindex'}).end(countSample?'sku,counted_units\r\nbasil,0\r\npot,2\r\n':'sku,quantity\r\nbasil,5\r\npot,2\r\n');
       }
-      if(!post)return reply(200,screen(csvCount?'Upload physical stock counts':'Upload stock receipt CSV',csvReceiptPage(user,csvCount)));
+      if(!post)return reply(200,screen(protectedCount?'Upload protected worksheet':csvCount?'Upload physical stock counts':'Upload stock receipt CSV',csvReceiptPage(user,csvCount,protectedCount)));
     }
     const upload=csvStock&&req.headers['content-type']?.split(';')[0]==='multipart/form-data';
     const form=post?(upload?await readReceiptUpload(req):await readForm(req,csvStock?65536:16384)):null;
@@ -215,7 +216,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(post){
       if(form.get('csrf')!==user.csrf)throw fail(403,'Invalid form token.');
       if(csvCount||path===countPath){
-        const result=countAction(db,user,form,now(),csvCount);
+        const result=countAction(db,user,form,now(),csvCount,protectedCount);
         return reply(200,screen(result.saved?'Physical counts confirmed':'Review physical counts',result.html));
       }
       if(csvReceipt||path===receiptPath){

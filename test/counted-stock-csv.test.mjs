@@ -8,7 +8,8 @@ import {issueTicket} from '../src/access.mjs';
 
 test('CSV physical counts handle 100 long SKUs, stale stock and active holds',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'count-csv-')),dbPath=join(dir,'store.sqlite');
- const db=openDatabase(dbPath),server=createApp({dbPath});
+ let clock=Date.now();
+ const db=openDatabase(dbPath),server=createApp({dbPath,now:()=>clock});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
  t.after(async()=>{await new Promise(r=>server.close(r));db.close();await rm(dir,{recursive:true,force:true});});
  const base='http://127.0.0.1:'+server.address().port,path='/admin/inventory/batch/count/csv';
@@ -29,11 +30,11 @@ test('CSV physical counts handle 100 long SKUs, stale stock and active holds',as
   db.prepare("INSERT INTO stock_movements(sku,revision,kind,delta,balance,reason,actor) VALUES(?,1,'opening',100000000,100000000,'Test','receipt-owner')").run(sku);
  }
  const csv='sku,counted_units\r\n'+skus.map((id,i)=>'"'+id+'",'+(i===0?100000000:i===99?0:123456789)).join('\r\n')+'\r\n';
- const upload=(content,u=owner)=>{
+ const upload=(content,u=owner,route=path)=>{
   const body=new FormData();
   for(const [key,value] of Object.entries({csrf:u.csrf,action:'review',reason:'Physical count'}))body.set(key,value);
   body.set('file',new Blob([content]),'stock.csv');
-  return post(path,body,u);
+  return post(route,body,u);
  };
  const confirm=(token,u=owner,route=path)=>post(route,new URLSearchParams({action:'confirm',reviewed:'on',csrf:u.csrf,review:token}),u);
  const adjustments=()=>db.prepare("SELECT count(*) AS n FROM stock_movements WHERE kind='adjustment'").get().n;
@@ -89,6 +90,30 @@ test('CSV physical counts handle 100 long SKUs, stale stock and active holds',as
   assert.match(html,/100000000 counted · Unchanged/);assert.match(html,/0 counted · Adjustment -(?:100000000|99999999)/);
   return html.match(/name="review" value="([^"]+)"/)[1];
  }
+ const protectedPath=path+'/protected',download=path.slice(0,-4)+'/worksheet/protected-download?q=receipt-';
+ const filled=async()=> (await (await get(download,owner)).text()).replaceAll(',,',',100000000,');
+ const protectedUpload=(file,user=owner)=>upload(file,user,protectedPath);
+ assert.equal((await get(download,staff)).status,403);
+ assert.equal((await get(protectedPath,staff)).status,403);
+ const sheet=await filled(),lines=sheet.trimEnd().split('\r\n');
+ assert.equal(lines.length,101);
+ assert.equal((await protectedUpload(sheet,staff)).status,403);
+ assert.equal((await protectedUpload(sheet,other)).status,409);
+ assert.equal((await protectedUpload(csv)).status,422);
+ assert.equal((await upload(sheet)).status,422);
+ const mixed=(await filled()).trimEnd().split('\r\n');
+ mixed[1]=lines[1];
+ assert.equal((await protectedUpload(mixed.join('\r\n'))).status,409);
+ assert.equal((await protectedUpload(sheet.replace(/,[0-9a-z]+\./,',0.'))).status,409);
+ assert.equal((await protectedUpload(lines[0]+'\n'+lines[1].replace(/,[^,]+$/,','))).status,409);
+ clock+=4*60*60*1000;
+ assert.equal((await protectedUpload(sheet)).status,409);
+ clock-=4*60*60*1000;
+ const preview=await protectedUpload(sheet);
+ assert.equal(preview.status,200);
+ const guarded=(await preview.text()).match(/name="review" value="([^"]+)"/)[1];
+ assert.equal((await confirm(guarded)).status,409);
+ assert.equal((await confirm(guarded,owner,protectedPath)).status,200);
  const last=skus.at(-1),original=await review();
  assert.ok(original.length>16384);
  assert.equal((await confirm(original,other)).status,409);
@@ -102,6 +127,8 @@ test('CSV physical counts handle 100 long SKUs, stale stock and active holds',as
  db.exec("UPDATE demo_holds SET status='released' WHERE request_key='count-hold'");
  db.exec("INSERT INTO orders VALUES('count-order','count-key','[]','INR',100,CURRENT_TIMESTAMP)");
  db.prepare("INSERT INTO demo_stock_consumptions(order_id,sku,stock_revision,units) VALUES('count-order',?,1,1)").run(last);
+ assert.equal((await protectedUpload(sheet)).status,409);
+ assert.equal((await confirm(guarded,owner,protectedPath)).status,409);
  assert.equal((await confirm(original)).status,409);
  assert.equal(adjustments(),0);
  const result=await confirm(await review());
@@ -110,4 +137,13 @@ test('CSV physical counts handle 100 long SKUs, stale stock and active holds',as
  assert.equal(adjustments(),99);
  assert.equal(db.prepare("SELECT count(*) AS n FROM stock_movements WHERE kind='receipt'").get().n,0);
  assert.equal(db.prepare('SELECT balance FROM stock_movements WHERE sku=? AND revision=2').get(last).balance,0);
+ const fresh=(await filled()).replaceAll(',100000000,',',1,');
+ const finalReview=await protectedUpload(fresh);
+ assert.equal(finalReview.status,200);
+ const finalToken=(await finalReview.text()).match(/name="review" value="([^"]+)"/)[1];
+ const saved=await confirm(finalToken,owner,protectedPath);
+ assert.equal(saved.status,200);
+ assert.match(await saved.text(),/Adjustments recorded: 100/);
+ assert.equal((await confirm(finalToken,owner,protectedPath)).status,409);
+ assert.equal(adjustments(),199);
 });
