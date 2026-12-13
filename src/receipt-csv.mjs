@@ -6,6 +6,7 @@ const maxBytes=16*1024;
 export function csvReceiptPage(user,counted=false){
  const mode=counted?'count':'receipt',header=counted?'sku,counted_units':'sku,quantity';
  return `<p><a href="/admin/inventory/batch/${mode}">${counted?'Manual physical stock count':'Manual stock receipt'}</a></p>
+ ${counted?'<p><a href="/admin/inventory/batch/count/worksheet">Stocktake worksheets</a></p>':''}
  <p>Upload a UTF-8 CSV with the header <code>${header}</code> and 1–100 rows, up to 16 KiB. Use each published SKU with an opening count once per file. ${counted?'Enter what you physically counted, including zero for an empty count. This is not an incoming stock receipt.':'Quantities are positive whole units.'}</p>
  <p><a href="/admin/inventory/batch/${mode}/csv/sample">Download sample CSV</a></p>
  <form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf" value="${h(user.csrf)}">

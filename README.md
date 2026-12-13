@@ -597,3 +597,9 @@ In **Admin → Demo orders → Pending cancellation requests**, open the order t
 In **Admin → SKU inventory → Receive a batch of stock → Upload a larger receipt CSV**, download the sample and replace its rows with published, tracked SKUs and positive whole quantities. The file must be UTF-8, at most 16 KiB, with the header `sku,quantity` and 1–100 data rows. Use each SKU once and omit blank rows. Enter a reason and, optionally, one batch reference for the delivery.
 
 Review all projected balances, then confirm within ten minutes in the same owner session. If a selected listing or its recorded stock changes, review the entire file again. Manual entry supports up to 15 SKUs. Record opening counts separately for untracked stock.
+
+### Blank stocktake worksheets
+
+In **Admin → SKU inventory → Review counted stock → Stocktake worksheets**, search by SKU or published product name. Download each batch separately. Each UTF-8 file contains up to 100 currently tracked, published SKUs, ordered by SKU, with the header `sku,counted_units` and an empty count for every row. Eligibility is checked again at download time.
+
+Fill in the physical counts, including zero where applicable. Delete any rows you did not count. On **Upload physical counts CSV**, choose the completed file to review the proposed adjustments.
