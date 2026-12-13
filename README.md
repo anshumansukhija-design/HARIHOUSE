@@ -600,6 +600,11 @@ Review all projected balances, then confirm within ten minutes in the same owner
 
 ### Blank stocktake worksheets
 
-In **Admin → SKU inventory → Review counted stock → Stocktake worksheets**, search by SKU or published product name. Download each batch separately. Each UTF-8 file contains up to 100 currently tracked, published SKUs, ordered by SKU, with the header `sku,counted_units` and an empty count for every row. Eligibility is checked again at download time.
+In **Admin → SKU inventory → Review counted stock → Stocktake worksheets**, search by SKU or published product name. Download each batch separately. Each UTF-8 file contains up to 100 currently tracked, published SKUs, ordered by SKU, with an empty count for every row. Eligibility is checked again at download time.
 
-Fill in the physical counts, including zero where applicable. Delete any rows you did not count. On **Upload physical counts CSV**, choose the completed file to review the proposed adjustments.
+Fill in the physical counts, including zero where applicable. Delete any rows you did not count. Choose the upload that matches the download.
+
+- **Download protected worksheet** includes a third column, `worksheet_marker`. Keep its value beside the original SKU. Use **Upload a protected worksheet** within four hours in the same owner session. A stock movement, order consumption or listing version change on any submitted row invalidates the file. If the check fails or the server restarts, download a fresh worksheet and recount. Upload each batch separately.
+- **Download this blank worksheet** uses the manual `sku,counted_units` format. Use **Upload physical counts CSV**. Changes that happened before review are undetectable in this format.
+
+Review the proposed adjustments and confirm within ten minutes. Confirmation checks the reviewed stock, listing versions and active holds again before recording any adjustment.

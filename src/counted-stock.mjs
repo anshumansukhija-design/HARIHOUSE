@@ -1,3 +1,4 @@
+import {verifyWorksheet} from './worksheet-marker.mjs';
 import {parseReceiptCsv} from './receipt-csv.mjs';
 import {fail} from './catalogue.mjs';
 import {movementDetails,recordStockBatch} from './inventory.mjs';
@@ -15,11 +16,14 @@ function checkCounts(db,entries,now,csv){
  }
  return rows;
 }
-export function countAction(db,user,form,now,csv=false){
- const scope=csv?'csv-physical-count':'physical-count';
+export function countAction(db,user,form,now,csv=false,protectedCount=false){
+ const scope=protectedCount?'protected-physical-count':csv?'csv-physical-count':'physical-count';
  stockBatchOwner(user);
  if(form.get('action')==='review'){
-  const {reason}=movementDetails(form,'adjustment'),rows=checkCounts(db,csv?parseReceiptCsv(form,true):stockEntries(form,true),now,csv);
+  const {reason}=movementDetails(form,'adjustment');
+  const entries=csv?parseReceiptCsv(form,true,protectedCount):stockEntries(form,true);
+  const rows=checkCounts(db,entries.map(({worksheet,...entry})=>entry),now,csv);
+  if(protectedCount)verifyWorksheet(user,rows,entries.map(r=>r.worksheet),now);
   const token=makeReview(user,scope,{reason,rows:rows.map(({name,...r})=>r)},now);
   return {html:`<p>Check each recorded balance against the physical count.</p><ul>
    ${rows.map(r=>{
