@@ -23,6 +23,37 @@ test('launch readiness is private, read-only, current, and never reports demo se
   return {cookie,csrf:(await read('/admin',{cookie})).match(/name="csrf" value="([^"]+)"/)[1]};
  };
  const owner=await login('launch-owner','owner'),staff=await login('launch-staff','staff'),path='/admin/launch';
+ await t.test('owner pilot links use existing read-only entry points and respect local OTP availability',async()=>{
+  const pilot=path+'/pilot';
+  const version=()=>db.prepare('PRAGMA data_version').get().data_version;
+  const before=version();
+  assert.equal((await get(pilot)).status,401);
+  assert.equal((await get(pilot,staff)).status,403);
+  assert.ok((await read(path,owner)).includes('href="'+pilot+'"'));
+  const result=await get(pilot,owner);
+  assert.equal(result.status,200);
+  assert.equal(result.headers.get('cache-control'),'no-store');
+  assert.match(result.headers.get('x-robots-tag'),/noindex/);
+  const guide=await result.text();
+  assert.match(guide,/Skip the order-dependent steps/);
+  assert.doesNotMatch(guide,/<form|href="\/account/);
+  assert.equal((guide.match(/<li><h2>/g)??[]).length,8);
+  for(const [,url] of guide.matchAll(/href="([^"]+)"/g)){
+   const destination=await get(url,owner);
+   assert.equal(destination.status,200,url);await destination.text();
+  }
+  assert.equal((await post(pilot,{action:'run'},owner)).status,404);
+  assert.equal(version(),before);
+  const enabled=createApp({dbPath,customerOtpEnabled:true,smtpTestPort:2525});
+  await new Promise(resolve=>enabled.listen(0,'127.0.0.1',resolve));
+  try{
+   const origin='http://127.0.0.1:'+enabled.address().port;
+   const page=await (await fetch(origin+pilot,{headers:{cookie:owner.cookie}})).text();
+   assert.match(page,/href="\/account">Demo account/);
+   assert.match(page,/href="\/account\/orders">My Orders/);
+   assert.match(await (await fetch(origin+'/account')).text(),/Send sample code/);
+  }finally{await new Promise(resolve=>enabled.close(resolve));}
+ });
  await t.test('operations links open authorized GET screens for the signed-in role',async()=>{
   const hub='/admin/operations';
   assert.equal((await get(hub)).status,401);
