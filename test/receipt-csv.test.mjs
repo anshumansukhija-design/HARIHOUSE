@@ -73,6 +73,8 @@ test('CSV receipt reviews 100 long SKUs and records the signed batch once',async
  assert.equal((await confirm(token)).status,200);
  assert.equal((await confirm(token)).status,409);
  assert.equal(receipts(),100);
+ const history=await get('/admin/inventory/receipts/history/download?batch=LOT-100',owner);
+ assert.equal((await history.text()).trim().split('\r\n').length,101);
  assert.equal(db.prepare("SELECT count(*) AS n FROM stock_movements WHERE kind='receipt' AND delta=123456789 AND batch='LOT-100' AND reason='Incoming demo stock'").get().n,100);
  assert.equal(db.prepare('SELECT balance FROM stock_movements WHERE sku=? AND revision=2').get(last).balance,223456788);
 });

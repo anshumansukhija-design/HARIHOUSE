@@ -17,7 +17,7 @@ function dayStart(value){
 }
 
 export function reportRange(req,now,user){
- if(user.role!=='owner')throw fail(403,'Only the owner can view or export order reports.');
+ if(user.role!=='owner')throw fail(403,'Only the owner can view or export reports.');
  const query=new URL(req.url,'http://localhost').searchParams;
  const today=dayStart(date(now+india));
  const from=query.get('from')??date(today-29*day), to=query.get('to')??date(today);

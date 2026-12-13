@@ -1,3 +1,4 @@
+import {receiptHistory,receiptHistoryPath} from './receipt-history.mjs';
 import {csvReceiptPage,readReceiptUpload} from './receipt-csv.mjs';
 import {csvReceiptPath,receiptPath,receiptPage,receiptAction} from './receipt-batch.mjs';
 import {openingBatchPath,openingBatchPage,openingBatchAction} from './opening-batch.mjs';
@@ -381,6 +382,12 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       if(!(path==='/admin/create'||(parts.length===2&&/^[a-z][a-z0-9-]{0,39}$/.test(parts[0])&&['edit','variant','publish','unpublish','care-profile','apply-care-template','apply-packaging-preset','product-seo'].includes(action))))throw fail(404,'Action not found.');
       const id=save(db,user,parts.length===2?parts[0]:null,form,action);
       return redirect('/admin/listing/'+id+(['care-profile','apply-care-template'].includes(action)?'#growing-requirements':action==='apply-packaging-preset'?'#packaging-'+encodeURIComponent(form.get('sku')):action==='product-seo'?'?seo='+encodeURIComponent(form.get('sku'))+'#seo-'+encodeURIComponent(form.get('sku')):''));
+    }
+    if(path===receiptHistoryPath)return reply(200,screen('Incoming stock receipt history',receiptHistory(db,req,user,now())));
+    if(path===receiptHistoryPath+'/download'){
+      const file=receiptHistory(db,req,user,now(),true);
+      return res.writeHead(200,{...headers,'Content-Type':'text/csv; charset=utf-8',
+        'Content-Disposition':'attachment; filename="'+file.filename+'"','X-Robots-Tag':'noindex, nofollow'}).end(file.csv);
     }
     if(path==='/admin/reports/cancellations')return reply(200,screen('Demo cancellation report',cancellationReport(db,req,user,now())));
     if(path==='/admin/reports/orders/download'||path==='/admin/reports/cancellations/download'){

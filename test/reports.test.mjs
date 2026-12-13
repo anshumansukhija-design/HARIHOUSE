@@ -21,6 +21,46 @@ test('owner order report filters by IST dates and current stage; CSV omits priva
    return r.headers.get('set-cookie').split(';')[0];
  };
  const owner=await login('finance-owner','owner'), staff=await login('packing-helper','staff');
+ const history='/admin/inventory/receipts/history',istDay='?from=2026-12-11&to=2026-12-11';
+ const insert=db.prepare('INSERT INTO stock_movements(sku,revision,kind,delta,balance,reason,actor,batch,at) VALUES(?,?,?,?,?,?,?,?,?)');
+ for(const [sku,revision,kind,delta,balance,batch,at] of [
+  ['basil',1,'opening',2,2,null,'2026-12-10 18:00:00'],
+  ['basil',2,'receipt',5,7,'LOT-A','2026-12-10 18:29:59'],
+  ['basil',3,'receipt',4,11,'LOT-A','2026-12-10 18:30:00'],
+  ['basil',4,'receipt',3,14,'LOT-A','2026-12-11 18:29:59'],
+  ['basil',5,'adjustment',-2,12,null,'2026-12-11 18:29:59'],
+  ['basil',6,'receipt',1,13,'LOT-A','2026-12-11 18:30:00'],
+  ['pot',1,'opening',0,0,null,'2026-12-10 18:00:00'],
+  ['pot',2,'receipt',2,2,'LOT-A','2026-12-11 12:00:00']
+ ])insert.run(sku,revision,kind,delta,balance,'private@example.invalid','finance-owner',batch,at);
+ for(const url of [history,history+'/download']){
+  assert.equal((await get(url)).status,401);
+  assert.equal((await get(url,staff)).status,403);
+ }
+ assert.match(await (await get('/admin/inventory',owner)).text(),/Incoming stock receipt history/);
+ assert.doesNotMatch(await (await get('/admin/inventory',staff)).text(),/Incoming stock receipt history/);
+ const beforeHistory=db.prepare('SELECT * FROM stock_movements ORDER BY sku,revision').all();
+ const criteria=istDay+'&batch=LOT-A&sku=basil';
+ const historyPage=await (await get(history+criteria,owner)).text();
+ assert.match(historyPage,/4 received · 11 recorded after receipt/);
+ assert.match(historyPage,/3 received · 14 recorded after receipt/);
+ assert.equal((historyPage.match(/Batch LOT-A/g)??[]).length,2);
+ const historyFile=await get(history+'/download'+criteria,owner);
+ assert.equal(historyFile.headers.get('cache-control'),'no-store');
+ const contents=await historyFile.text();
+ assert.deepEqual(contents.trim().split('\r\n').slice(1),[
+  '"2026-12-11 23:59:59","basil","4","3","14"',
+  '"2026-12-11 00:00:00","basil","3","4","11"'
+ ]);
+ assert.doesNotMatch(contents,/finance-owner|private@|LOT-A|adjustment|opening/);
+ assert.match(await (await get(history+istDay+'&batch=lot-a',owner)).text(),/No receipts/);
+ assert.equal((await get(history+'?from=2026-02-30',owner)).status,422);
+ assert.deepEqual(db.prepare('SELECT * FROM stock_movements ORDER BY sku,revision').all(),beforeHistory);
+ db.exec(`WITH RECURSIVE n(x) AS (VALUES(7) UNION ALL SELECT x+1 FROM n WHERE x<5007)
+  INSERT INTO stock_movements(sku,revision,kind,delta,balance,reason,actor,at)
+  SELECT 'basil',x,'receipt',1,x+7,'Bulk demo','finance-owner','2026-12-11 12:00:00' FROM n`);
+ assert.equal((await get(history+'/download'+istDay,owner)).status,422);
+ assert.match(await (await get(history+istDay+'&page=2',owner)).text(),/Previous page/);
  const report='/admin/reports/orders';
  const range='?from=2026-12-11&to=2026-12-11';
  const order=(prefix,time,value,shipping,state)=>{
