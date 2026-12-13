@@ -49,6 +49,40 @@ test('CSV physical counts handle 100 long SKUs, stale stock and active holds',as
  ]){
   const r=await upload(content);assert.equal(r.status,status);assert.match(await r.text(),message);
  }
+ await t.test('blank worksheets paginate eligible SKUs and round-trip into count review',async()=>{
+  const sheet='/admin/inventory/batch/count/worksheet';
+  for(const route of [sheet,sheet+'/download']){
+   assert.equal((await get(route)).status,401);
+   assert.equal((await get(route,staff)).status,403);
+  }
+  for(const route of [path,path.slice(0,-4)])assert.match(await (await get(route,owner)).text(),/Stocktake worksheets/);
+  const snapshot=()=>db.prepare('SELECT * FROM stock_movements ORDER BY sku,revision').all();
+  const before=snapshot();
+  const file=await get(sheet+'/download',owner);
+  assert.equal(file.headers.get('content-type'),'text/csv; charset=utf-8');
+  assert.equal(file.headers.get('cache-control'),'private, no-store');
+  assert.match(file.headers.get('content-disposition'),/^attachment; filename="stocktake-/);
+  assert.match(file.headers.get('x-robots-tag'),/noindex/);
+  const blank=await file.text();
+  assert.equal(blank,'sku,counted_units\r\n'+skus.map(sku=>'"'+sku+'",\r\n').join(''));
+  assert.equal((await upload(blank)).status,422);
+  const filled=blank.replace(/,(?=\r\n)/g,',0');
+  assert.equal((await upload(filled)).status,200);
+  assert.deepEqual(snapshot(),before);
+  assert.doesNotMatch(await (await get(sheet,owner)).text(),/Next batch/);
+  db.prepare("INSERT INTO stock_movements(sku,revision,kind,delta,balance,reason,actor) VALUES('pot',1,'opening',0,0,'Private test','receipt-owner')").run();
+  const first=await (await get(sheet,owner)).text();
+  const next=first.match(/href="([^"]+)">Next batch/)[1].replaceAll('&amp;','&');
+  const second=await (await get(next,owner)).text();
+  assert.match(second,/1 SKU\(s\)/);
+  const previous=second.match(/href="([^"]+)">Previous batch/)[1].replaceAll('&amp;','&');
+  assert.match(await (await get(previous,owner)).text(),/100 SKU\(s\)/);
+  const single=await (await get(sheet+'/download?q=terracotta',owner)).text();
+  assert.equal(single,'sku,counted_units\r\n"pot",\r\n');
+  db.prepare("UPDATE listings SET status='draft' WHERE id='pot'").run();
+  assert.equal((await get(sheet+'/download?q=terracotta',owner)).status,404);
+  assert.equal((await get(sheet+'/download?q=basil-no-such-sku',owner)).status,404);
+ });
  async function review(){
   const result=await upload(csv);assert.equal(result.status,200);
   const html=await result.text();assert.equal((html.match(/ counted · /g)??[]).length,100);

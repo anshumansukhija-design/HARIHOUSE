@@ -9,6 +9,7 @@ export const receiptPath='/admin/inventory/batch/receipt';
 export const csvReceiptPath=receiptPath+'/csv';
 const limit=15;
 const published='FROM public_variants v JOIN listings l ON l.id=v.listing_id';
+export const trackedPublished=published+' WHERE EXISTS(SELECT 1 FROM stock_movements m WHERE m.sku=v.id)';
 const back='<p><a href="/admin/inventory">Back to SKU inventory</a></p>';
 const hidden=(name,value)=>`<input type="hidden" name="${name}" value="${h(value)}">`;
 export function stockBatchOwner(user){if(user.role!=='owner')throw fail(403,'Owner access required.');}
@@ -18,12 +19,11 @@ export function receiptPage(db,req,user,counted=false){
  const raw=new URL(req.url,'http://localhost').searchParams.get('page')??'1';
  if(!/^[1-9][0-9]{0,4}$/.test(raw))throw fail(422,'Choose a valid inventory page.');
  const page=Number(raw);
- const rows=db.prepare(`SELECT v.id,v.name,l.version ${published}
-   WHERE EXISTS(SELECT 1 FROM stock_movements m WHERE m.sku=v.id)
+ const rows=db.prepare(`SELECT v.id,v.name,l.version ${trackedPublished}
    ORDER BY v.name,v.id LIMIT ? OFFSET ?`).all(limit+1,(page-1)*limit);
  const instructions=counted?'Enter the physical count for up to 15 tracked, published SKUs. Enter zero for an empty count or leave a field blank to skip it.':
   'Enter incoming units for up to 15 published SKUs with recorded stock. Leave other quantities blank.';
- return back+`${counted?'<p><a href="/admin/inventory/batch/count/csv">Upload physical counts CSV</a></p>':`<p><a href="${csvReceiptPath}">Upload a larger receipt CSV</a></p>`}<p>${instructions}</p>
+ return back+`${counted?'<p><a href="/admin/inventory/batch/count/csv">Upload physical counts CSV</a> · <a href="/admin/inventory/batch/count/worksheet">Stocktake worksheets</a></p>':`<p><a href="${csvReceiptPath}">Upload a larger receipt CSV</a></p>`}<p>${instructions}</p>
  ${rows.length?`<form method="post">${hidden('csrf',user.csrf)}<fieldset><legend>${counted?'Physical counts':'Received quantities'}</legend>
  ${rows.slice(0,limit).map(r=>{
   const stock=physicalStock(db,r.id);

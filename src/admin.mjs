@@ -1,3 +1,4 @@
+import {worksheetPath,stocktakeWorksheet} from './stocktake-worksheet.mjs';
 import {countPath,csvCountPath,countAction} from './counted-stock.mjs';
 import {receiptHistory,receiptHistoryPath} from './receipt-history.mjs';
 import {csvReceiptPage,readReceiptUpload} from './receipt-csv.mjs';
@@ -176,6 +177,13 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       const image=photoBytes(db,photo[1],true);
       if(!image)throw fail(404,'Draft photo not found.');
       return res.writeHead(200,{...headers,'Content-Type':'image/jpeg','X-Robots-Tag':'noindex'}).end(image);
+    }
+    if(path===worksheetPath||path===worksheetPath+'/download'){
+      if(post)throw fail(405,'Open the worksheet using GET.');
+      if(path===worksheetPath)return reply(200,screen('Stocktake worksheets',stocktakeWorksheet(db,req,user,false)));
+      const file=stocktakeWorksheet(db,req,user,true);
+      return res.writeHead(200,{...headers,'Content-Type':'text/csv; charset=utf-8',
+        'Content-Disposition':'attachment; filename="'+file.filename+'"','X-Robots-Tag':'noindex, nofollow','Cache-Control':'private, no-store'}).end(file.csv);
     }
     const csvReceipt=path===csvReceiptPath,csvCount=path===csvCountPath,csvStock=csvReceipt||csvCount;
     const countSample=path===csvCountPath+'/sample';
