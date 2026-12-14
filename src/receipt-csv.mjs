@@ -39,8 +39,8 @@ export async function readReceiptUpload(req){
  catch{throw fail(422,'Save the CSV as UTF-8.');}
  return data;
 }
-export function parseReceiptCsv(form,counted=false,protectedCount=false){
- const column=counted?'counted_units':'quantity';
+export function parseStockCsv(form,column,protectedCount=false){
+ const counted=column!=='quantity';
  const raw=form.get('csv');
  if(!raw||Buffer.byteLength(raw)>maxBytes)throw fail(422,'Upload a CSV of up to 16 KiB.');
  const lines=raw.replace(/\r\n?/g,'\n').split('\n');

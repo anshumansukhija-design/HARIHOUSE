@@ -3,7 +3,7 @@ import {countPath,csvCountPath,countAction} from './counted-stock.mjs';
 import {receiptHistory,receiptHistoryPath} from './receipt-history.mjs';
 import {csvReceiptPage,readReceiptUpload} from './receipt-csv.mjs';
 import {csvReceiptPath,receiptPath,receiptPage,receiptAction} from './receipt-batch.mjs';
-import {openingBatchPath,openingBatchPage,openingBatchAction} from './opening-batch.mjs';
+import {openingCsvPage,openingCsvPath,openingBatchPath,openingBatchPage,openingBatchAction} from './opening-batch.mjs';
 import {cancellationReport} from './cancellation-report.mjs';
 import {decideItem} from './item-cancellation.mjs';
 import {packagingPresetsPath,packagingPresetPanel,packagingPresetPicker,availablePackagingPresets,changePackagingPreset} from './packaging-presets.mjs';
@@ -185,15 +185,22 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       return res.writeHead(200,{...headers,'Content-Type':'text/csv; charset=utf-8',
         'Content-Disposition':'attachment; filename="'+file.filename+'"','X-Robots-Tag':'noindex, nofollow','Cache-Control':'private, no-store'}).end(file.csv);
     }
+    const csvOpening=path===openingCsvPath,openingSample=path===openingCsvPath+'/sample';
     const protectedCount=path===csvCountPath+'/protected';
-    const csvReceipt=path===csvReceiptPath,csvCount=path===csvCountPath||protectedCount,csvStock=csvReceipt||csvCount;
+    const csvReceipt=path===csvReceiptPath,csvCount=path===csvCountPath||protectedCount,csvStock=csvReceipt||csvCount||csvOpening;
     const countSample=path===csvCountPath+'/sample';
-    if(csvStock||countSample||path===csvReceiptPath+'/sample'){
+    if(csvStock||openingSample||countSample||path===csvReceiptPath+'/sample'){
       if(user.role!=='owner')throw fail(403,'Owner access required.');
       if(path.endsWith('/sample')){
         if(post)throw fail(405,'Download the sample using GET.');
-        return res.writeHead(200,{...headers,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="'+(countSample?'physical-count-sample.csv':'receipt-sample.csv')+'"','X-Robots-Tag':'noindex'}).end(countSample?'sku,counted_units\r\nbasil,0\r\npot,2\r\n':'sku,quantity\r\nbasil,5\r\npot,2\r\n');
+        let filename='receipt-sample.csv',sample='sku,quantity\r\nbasil,5\r\npot,2\r\n';
+        if(openingSample||countSample){
+          filename=openingSample?'opening-stock-sample.csv':'physical-count-sample.csv';
+          sample=(openingSample?'sku,opening_units':'sku,counted_units')+'\r\nbasil,0\r\npot,2\r\n';
+        }
+        return res.writeHead(200,{...headers,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="'+filename+'"','X-Robots-Tag':'noindex'}).end(sample);
       }
+      if(csvOpening&&!post)return reply(200,screen('Upload opening stock CSV',openingCsvPage(user)));
       if(!post)return reply(200,screen(protectedCount?'Upload protected worksheet':csvCount?'Upload physical stock counts':'Upload stock receipt CSV',csvReceiptPage(user,csvCount,protectedCount)));
     }
     const upload=csvStock&&req.headers['content-type']?.split(';')[0]==='multipart/form-data';
@@ -223,8 +230,8 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         const result=receiptAction(db,user,form,now(),csvReceipt);
         return reply(200,screen(result.saved?'Receipt recorded':'Review batch receipt',result.html));
       }
-      if(path===openingBatchPath){
-        const result=openingBatchAction(db,user,form,now());
+      if(path===openingBatchPath||csvOpening){
+        const result=openingBatchAction(db,user,form,now(),csvOpening);
         return reply(200,screen(result.saved?'Opening counts saved':'Review opening counts',result.html));
       }
       if(copyRoute){
