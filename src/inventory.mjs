@@ -86,13 +86,19 @@ function inventoryFilters(req){
   return {view,q};
 }
 
-function inventoryRows(db,q){
-  const rows=db.prepare(`SELECT p.id,coalesce(v.name,p.name) AS name,
+const inventoryBalances=`SELECT p.id,coalesce(v.name,p.name) AS name,
     m.balance-(SELECT coalesce(sum(c.units),0) FROM demo_stock_consumptions c WHERE c.sku=m.sku AND c.stock_revision=m.revision) AS balance,
     coalesce(r.units,?) AS threshold, v.id IS NOT NULL AS published
     FROM products p LEFT JOIN stock_movements m ON m.sku=p.id AND m.revision=(
       SELECT max(latest.revision) FROM stock_movements latest WHERE latest.sku=p.id
-    ) LEFT JOIN sku_reorder_levels r ON r.sku=p.id LEFT JOIN public_variants v ON v.id=p.id
+    ) LEFT JOIN sku_reorder_levels r ON r.sku=p.id LEFT JOIN public_variants v ON v.id=p.id`;
+export function publishedStockCounts(db){
+  return db.prepare(`SELECT count(*)-count(balance) AS missing, count(balance) AS tracked,
+    count(*) FILTER (WHERE balance=0) AS zero FROM (${inventoryBalances}) WHERE published=1`).get(defaultThreshold);
+}
+
+function inventoryRows(db,q){
+  const rows=db.prepare(`${inventoryBalances}
     ORDER BY name,p.id`).all(defaultThreshold);
   const term=q.toLowerCase();
   const matches=term?rows.filter(r=>r.name.toLowerCase().includes(term)||r.id.toLowerCase().includes(term)):rows;

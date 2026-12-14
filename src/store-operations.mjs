@@ -4,7 +4,7 @@ export function storeOperations(user){
  const groups=[
   ['Catalogue and stock',owner?'Review private drafts before publishing. Record stock changes against the permanent SKU.':'Prepare product drafts and inspect stock. Publishing and stock movements require the owner.',[
    ['/admin','Edit an existing listing'],['/admin/new','Create a product draft'],['/admin/inventory',owner?'Receive or adjust stock':'Inspect SKU balances'],
-   ...(owner?[['/admin/bulk-products','Import draft products'],['/admin/publish-drafts','Review drafts for publication']]:[])
+   ...(owner?[['/admin/catalogue-setup','Catalogue setup'],['/admin/bulk-products','Import draft products'],['/admin/publish-drafts','Review drafts for publication']]:[])
   ]],
   ['Reusable templates and rules','Set up common information once. To reuse a product, open it in the catalogue and choose Copy as new draft.',[
    ['/admin/packaging-presets',owner?'Manage packaging presets':'Browse packaging presets'],

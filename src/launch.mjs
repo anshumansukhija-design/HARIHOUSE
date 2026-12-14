@@ -1,4 +1,5 @@
 import {fail} from './catalogue.mjs';
+import {publishedStockCounts} from './inventory.mjs';
 import {deliveryState} from './delivery.mjs';
 import {sitemapReadiness} from './sitemap.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
@@ -43,7 +44,7 @@ export function launchPanel(db,user,context){
  const policyLabel={delivery:'Delivery',returns:'Returns',privacy:'Privacy'};
  const local=[
   ['Catalogue',s.catalogue.variants?'Sample catalogue available':'No published products',
-    `${s.catalogue.variants} visible variant(s) and ${s.catalogue.drafts} listing(s) with private or unpublished revisions. Counts do not confirm real products or stock.`,'/admin','Open catalogue'],
+    `${s.catalogue.variants} visible variant(s) and ${s.catalogue.drafts} listing(s) with private or unpublished revisions. Counts do not confirm real products or stock.`,'/admin/catalogue-setup','Catalogue setup'],
   ['Inventory tracking',s.catalogue.untracked?'Demo stock counts missing':s.catalogue.variants?'All visible variants tracked':'No visible variants to count',
     `${s.catalogue.untracked} visible variant(s) without a recorded stock count. This is not verification of real stock.`,'/admin/inventory?view=opening','Find SKUs needing an opening count'],
   ['Store policies','Publication only',
@@ -87,4 +88,18 @@ export function pilotPanel(user,{customerOtpEnabled,smtpCapturePort}){
  <li><h2>Review a support case and return estimate</h2><p>On the delivered order in My Orders, open a damaged-item case for one unit using a synthetic description. In <a href="/admin/support">Order support</a>, start review, add a shopper-visible reply and propose a return for the eligible unit. Inspect the proposal in <a href="/admin/returns">Return reviews</a> and compare the item, quantity and saved estimate with the order. Check the public reply in My Orders. This preview moves no money.</p></li>
  <li><h2>Rehearse a private backup</h2><p>After a fresh owner sign-in, open <a href="/admin/operations-backup">Demo operations backup</a>. Download the synthetic backup, keep it offline, select that file and check it. Run the local recovery rehearsal and inspect its record summary. The rehearsal rebuilds temporary records and leaves the current store in place. It excludes accounts and photos.</p></li>
  </ol><p>The pilot can demonstrate local workflows only. Real identity, message delivery, carrier service, payments, refunds and full production recovery require separate verification. Review the outstanding items in Launch readiness.</p>`;
+}
+
+export function catalogueSetup(db,user){
+ if(user.role!=='owner')throw fail(403,'Only the owner can view catalogue setup.');
+ const {drafts}=db.prepare("SELECT count(*) AS drafts FROM listings WHERE status='draft' AND retired=0").get();
+ const {missing,tracked,zero}=publishedStockCounts(db);
+ return `<p>Set up products for the demo storefront. Import creates private drafts. Publication makes the selected SKUs visible. Recording stock sets their first balances. Completing setup does not enable live selling.</p>
+ <ol>
+ <li><h2>Import private drafts</h2><p>Create one private listing per new product row. <a href="/admin/bulk-products">Import draft products</a>.</p></li>
+ <li><h2>Review and publish</h2><p><strong>${drafts}</strong> private, non-retired listings await publication. Each listing can contain several SKUs. <a href="/admin/publish-drafts">Review draft listings</a> and confirm which variants to show in the demo storefront.</p></li>
+ <li><h2>Record opening stock</h2><p><strong>${missing}</strong> published SKUs need an opening count. <a href="/admin/inventory?view=opening">Find SKUs needing an opening count</a> or <a href="/admin/inventory/batch/opening/csv">upload opening counts</a>.</p>
+ <p><strong>${tracked}</strong> published SKUs have recorded stock, including <strong>${zero}</strong> with a current balance of zero. A counted zero is tracked. <a href="/admin/inventory">Inspect SKU balances</a>.</p></li>
+ <li><h2>Check launch readiness</h2><p><a href="/admin/launch">Open Launch readiness</a> to review local settings and outstanding requirements for real orders.</p></li>
+ </ol>`;
 }
