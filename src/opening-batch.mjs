@@ -80,5 +80,5 @@ export function openingBatchAction(db,user,form,now,csv=false){
  let resolved;
  recordStockBatch(db,user,rows,{kind:'opening',reason},()=>{resolved=resolve(db,rows,csv);});
  return {saved:true,html:`<p><strong>Saved ${rows.length} opening stock count(s).</strong> Existing balances were not changed.</p>
-  ${list(resolved)}<p><a href="${path}">Enter another batch</a></p>${back}`};
+  ${list(resolved)}<p><a href="${path}">Enter another batch</a> · <a href="/admin/catalogue-setup">Review catalogue setup</a></p>${back}`};
 }

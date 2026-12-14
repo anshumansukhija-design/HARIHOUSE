@@ -70,5 +70,5 @@ export function confirmDraftPublication(db,user,form,now){
  }));
  return `<p>Published ${rows.length} listing(s) in the demo storefront.</p>
  <ul>${rows.flatMap(r=>r.variants).map(v=>`<li><a href="/products/${h(v.id)}">${h(v.name)}</a></li>`).join('')}</ul>
- <p><a href="${base}">Review more drafts</a></p>`;
+ <p><a href="${base}">Review more drafts</a> · <a href="/admin/inventory?view=opening">Find SKUs needing an opening count</a></p>`;
 }

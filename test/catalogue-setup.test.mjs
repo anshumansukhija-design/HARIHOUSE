@@ -1,0 +1,70 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createApp,openDatabase} from '../src/server.mjs';
+import {issueTicket} from '../src/access.mjs';
+
+test('owner catalogue setup follows draft, publication and opening-stock transitions',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'hari-launch-')),dbPath=join(dir,'demo.sqlite');
+ const db=openDatabase(dbPath),server=createApp({dbPath,origin:null,integrationEnv:{HARI_SMTP_PASSWORD:'sample-secret-must-not-render'}});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(async()=>{await new Promise(resolve=>server.close(resolve));db.close();await rm(dir,{recursive:true,force:true});});
+ const base='http://127.0.0.1:'+server.address().port;
+ const get=(path,u={})=>fetch(base+path,{headers:{cookie:u.cookie??''}});
+ const read=async(path,u)=>await (await get(path,u)).text();
+ const post=(path,data,u={})=>fetch(base+path,{method:'POST',redirect:'manual',headers:{origin:base,cookie:u.cookie??''},
+   body:new URLSearchParams({csrf:u.csrf??'',...data})});
+ const login=async(name,role)=>{
+  const r=await post('/admin/login',{code:issueTicket(db,name,role)});
+  assert.equal(r.status,303);
+  const cookie=r.headers.get('set-cookie').split(';')[0];
+  return {cookie,csrf:(await read('/admin',{cookie})).match(/name="csrf" value="([^"]+)"/)[1]};
+ };
+ const owner=await login('launch-owner','owner'),staff=await login('launch-staff','staff'),path='/admin/catalogue-setup';
+ assert.equal((await get(path)).status,401);
+ assert.equal((await get(path,staff)).status,403);
+ for(const route of ['/admin','/admin/operations','/admin/launch']){
+  assert.ok((await read(route,owner)).includes('href="'+path+'"'));
+  assert.ok(!(await read(route,staff)).includes('href="'+path+'"'));
+ }
+ async function counts(drafts,missing,tracked,zero){
+  const version=()=>db.prepare('PRAGMA data_version').get().data_version;
+  const before=version(),res=await get(path,owner);
+  assert.equal(res.status,200);
+  assert.match(res.headers.get('cache-control'),/no-store/);
+  assert.match(res.headers.get('x-robots-tag'),/noindex/);
+  const html=await res.text();
+  assert.ok(html.includes('<strong>'+drafts+'</strong> private, non-retired listings'));
+  assert.ok(html.includes('<strong>'+missing+'</strong> published SKUs need'));
+  assert.ok(html.includes('<strong>'+tracked+'</strong> published SKUs have'));
+  assert.ok(html.includes('<strong>'+zero+'</strong> with a current balance of zero'));
+  assert.doesNotMatch(html,/<form/);
+  assert.equal(version(),before);
+ }
+ await counts(0,8,0,0);
+ const hidden=(html,key)=>html.match(new RegExp('name="'+key+'" value="([^"]+)"'))[1];
+ const csv='sku,type,name,pack,price,shipping,weight,note,care\nsetup-pot,pots,Pilot pot,One pot,200,standard,,,';
+ const bulk='/admin/bulk-products';
+ const preview=await (await post(bulk+'/preview',{csv},owner)).text();
+ const imported=await post(bulk+'/create',{csv,signature:hidden(preview,'signature'),expiry:hidden(preview,'expiry')},owner);
+ assert.equal(imported.status,201);
+ assert.match(await imported.text(),/href="\/admin\/publish-drafts"/);
+ await counts(1,8,0,0);
+ const publish='/admin/publish-drafts';
+ const review=await (await post(publish+'/preview',{draft:'setup-pot'},owner)).text();
+ const result=await post(publish+'/confirm',{selection:hidden(review,'selection'),expiry:hidden(review,'expiry'),signature:hidden(review,'signature'),confirm:'on'},owner);
+ assert.equal(result.status,200);
+ assert.match(await result.text(),/href="\/admin\/inventory\?view=opening"/);
+ await counts(0,9,0,0);
+ const batch='/admin/inventory/batch/opening';
+ const proposed=await (await post(batch,{action:'review','qty:setup-pot:2':'0','qty:basil:1':'4',reason:'Synthetic opening'},owner)).text();
+ const saved=await post(batch,{action:'confirm',review:hidden(proposed,'review'),reviewed:'on'},owner);
+ assert.equal(saved.status,200);
+ assert.ok((await saved.text()).includes('href="'+path+'"'));
+ await counts(0,7,2,1);
+ assert.equal((await post('/admin/setup-pot/unpublish',{version:2},owner)).status,303);
+ await counts(0,7,1,0);
+ assert.equal((await post(path,{action:'publish'},owner)).status,404);
+});
