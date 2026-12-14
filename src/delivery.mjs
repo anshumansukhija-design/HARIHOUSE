@@ -34,6 +34,28 @@ export function deliveryState(db){
   return {version:row.version,publishedVersion:row.published_version,draft:JSON.parse(row.draft),published:JSON.parse(row.published)};
 }
 
+function editedRules(s,form,action){
+  const prefix=form.get('prefix')??'';
+  if(!scope.test(prefix))throw fail(422,'Use a two- to six-digit synthetic prefix beginning with 0.');
+  const previous=s.draft.some(r=>r.prefix===prefix);
+  if(action==='delivery-delete'&&!previous)throw fail(404,'Draft delivery rule not found.');
+  const next=s.draft.filter(r=>r.prefix!==prefix);
+  if(action==='delivery-save'){
+    const label=(form.get('label')??'').trim();
+    const rawFee=form.get('fee')??'';
+    const rawMax=form.get('max')??'';
+    const rawClasses=form.getAll('class');
+    if(!label||label.length>60||/[\x00-\x1f]/.test(label)||!/^\d{1,7}$/.test(rawFee)||Number(rawFee)>1000000||
+      (rawMax!==''&&(!/^\d{1,7}$/.test(rawMax)||Number(rawMax)<1||Number(rawMax)>1000000))||
+      rawClasses.length!==new Set(rawClasses).size||rawClasses.some(c=>!shippingClasses.includes(c)))
+      throw fail(422,'Check the rule name, fee in paise, weight limit and allowed classes.');
+    next.push({prefix,label,feeMinor:Number(rawFee),classes:shippingClasses.filter(c=>rawClasses.includes(c)),maxG:rawMax===''?null:Number(rawMax)});
+  }
+  if(next.length>100)throw fail(422,'Use no more than 100 synthetic PIN rules.');
+  next.sort((a,b)=>a.prefix.localeCompare(b.prefix));
+  return next;
+}
+
 export function updateDelivery(db,user,form,action){
   if(user.role!=='owner')throw fail(403,'Only the owner can edit or publish delivery rules.');
   return transaction(db,()=>{
@@ -44,24 +66,7 @@ export function updateDelivery(db,user,form,action){
       if(JSON.stringify(s.draft)===JSON.stringify(s.published))throw fail(422,'No pending changes to publish.');
       db.prepare('UPDATE delivery_rules SET version=?,published_version=?,published=draft WHERE id=1').run(version,version);
     }else{
-      const prefix=form.get('prefix')??'';
-      if(!scope.test(prefix))throw fail(422,'Use a two- to six-digit synthetic prefix beginning with 0.');
-      const previous=s.draft.some(r=>r.prefix===prefix);
-      if(action==='delivery-delete'&&!previous)throw fail(404,'Draft delivery rule not found.');
-      const next=s.draft.filter(r=>r.prefix!==prefix);
-      if(action==='delivery-save'){
-        const label=(form.get('label')??'').trim();
-        const rawFee=form.get('fee')??'';
-        const rawMax=form.get('max')??'';
-        const rawClasses=form.getAll('class');
-        if(!label||label.length>60||/[\x00-\x1f]/.test(label)||!/^\d{1,7}$/.test(rawFee)||Number(rawFee)>1000000||
-          (rawMax!==''&&(!/^\d{1,7}$/.test(rawMax)||Number(rawMax)<1||Number(rawMax)>1000000))||
-          rawClasses.length!==new Set(rawClasses).size||rawClasses.some(c=>!shippingClasses.includes(c)))
-          throw fail(422,'Check the rule name, fee in paise, weight limit and allowed classes.');
-        next.push({prefix,label,feeMinor:Number(rawFee),classes:shippingClasses.filter(c=>rawClasses.includes(c)),maxG:rawMax===''?null:Number(rawMax)});
-      }
-      if(next.length>100)throw fail(422,'Use no more than 100 synthetic PIN rules.');
-      next.sort((a,b)=>a.prefix.localeCompare(b.prefix));
+      const next=editedRules(s,form,action);
       db.prepare('UPDATE delivery_rules SET version=?,draft=? WHERE id=1').run(version,JSON.stringify(next));
     }
     audit(db,user.name,action,'demo-delivery',version);
@@ -81,9 +86,13 @@ export function deliveryLines(db,items){
 }
 
 export function quoteDelivery(db,pin,lines,{draft=false}={}){
-  if(typeof pin!=='string'||!syntheticPin.test(pin))throw fail(422,'Enter a six-digit test PIN beginning with 0, such as 000000. Do not enter your real PIN.');
   const st=deliveryState(db);
   const rules=draft?st.draft:st.published;
+  return evaluateDelivery(pin,lines,rules,draft?'draft':'published',draft?st.version:st.publishedVersion);
+}
+
+function evaluateDelivery(pin,lines,rules,mode,rulesVersion){
+  if(typeof pin!=='string'||!syntheticPin.test(pin))throw fail(422,'Enter a six-digit test PIN beginning with 0, such as 000000. Do not enter your real PIN.');
   const rule=rules.filter(r=>pin.startsWith(r.prefix)).sort((a,b)=>b.prefix.length-a.prefix.length)[0];
   let grams=0;
   let subtotalMinor=0;
@@ -102,30 +111,36 @@ export function quoteDelivery(db,pin,lines,{draft=false}={}){
     return {id:l.id,name:l.name,quantity:l.quantity,eligible:!reason,reason};
   });
   const shippingMinor=results.some(l=>l.eligible)?rule.feeMinor:0;
-  return {demo:true,pin,mode:draft?'draft':'published',rulesVersion:draft?st.version:st.publishedVersion,
-    ...((draft&&rule)?{matchedPrefix:rule.prefix,matchedLabel:rule.label}:{}),
+  return {demo:true,pin,mode,rulesVersion,
+    ...((mode!=='published'&&rule)?{matchedPrefix:rule.prefix,matchedLabel:rule.label}:{}),
     lines:results,allEligible:results.every(l=>l.eligible),subtotalMinor,shippingMinor,totalMinor:subtotalMinor+shippingMinor};
 }
 
 const hidden=(name,v)=>`<input type="hidden" name="${name}" value="${h(v)}">`;
 const rupee=n=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(n/100);
-export function quoteSummary(q){
- return `<section aria-live="polite"><h2>${q.mode==='draft'?'Draft test result':'Published demo quote'}</h2>
+export function quoteSummary(q,title=q.mode==='draft'?'Draft test result':'Published demo quote'){
+ return `<section aria-live="polite"><h2>${h(title)}</h2>
+  <p><strong>${q.allEligible?'Deliverable in demo':'Basket unavailable for demo delivery'}</strong></p>
   <p>${q.matchedPrefix?'Matched '+h(q.matchedPrefix)+' · '+h(q.matchedLabel):'Test PIN '+h(q.pin)}</p>
   <ul>${q.lines.map(l=>`<li><strong>${h(l.name)}</strong> × ${l.quantity}: ${h(l.reason??'Eligible')}</li>`).join('')}</ul>
-  <p>Eligible subtotal ${rupee(q.subtotalMinor)} · Demo delivery fee ${rupee(q.shippingMinor)} · Estimated total ${rupee(q.totalMinor)}</p>
+  <p>Eligible subtotal ${rupee(q.subtotalMinor)} · ${q.allEligible?'Demo delivery fee':'Fee for eligible lines only'} ${rupee(q.shippingMinor)} · Estimated total ${rupee(q.totalMinor)}</p>
   ${q.allEligible?'':'<p>Restricted lines remain in the basket until the shopper chooses what to remove.</p>'}</section>`;
 }
-export function deliveryPanel(db,user,result){
- const s=deliveryState(db), owner=user.role==='owner';
- const fields=hidden('csrf',user.csrf)+hidden('version',s.version);
- const form=(r)=>`<form method="post" action="/admin/delivery-save">${fields}
- <label>Synthetic PIN or prefix<input name="prefix" inputmode="numeric" required minlength="2" maxlength="6" pattern="0[0-9]{1,5}" value="${h(r.prefix)}" ${r.prefix?'readonly':''}></label>
+function ruleForm(r,fields,extra='',lockPrefix=Boolean(r.prefix)){
+ return `<form method="post" action="${extra?'/admin/delivery-compare':'/admin/delivery-save'}">${fields}
+ <label>Synthetic PIN or prefix<input name="prefix" inputmode="numeric" required minlength="2" maxlength="6" pattern="0[0-9]{1,5}" value="${h(r.prefix)}" ${lockPrefix?'readonly':''}></label>
  <label>Rule label<input name="label" required maxlength="60" value="${h(r.label)}"></label>
  <label>Flat fee (paise)<input name="fee" type="number" required min="0" max="1000000" value="${h(r.feeMinor)}"></label>
  <label>Maximum basket parcel grams (optional)<input name="max" type="number" min="1" max="1000000" value="${h(r.maxG??'')}"></label>
  <fieldset><legend>Allowed shipping classes</legend>${shippingClasses.map(c=>`<label><input type="checkbox" name="class" value="${c}" ${r.classes.includes(c)?'checked':''}> ${c}</label>`).join('')}</fieldset>
- <button>Save draft rule</button></form>`;
+ ${extra}<button formaction="/admin/delivery-save">Save draft rule</button>
+ ${!extra?'<button formaction="/admin/delivery-preview-setup">Preview rule with a basket</button>':''}</form>`;
+}
+
+export function deliveryPanel(db,user,result){
+ const s=deliveryState(db), owner=user.role==='owner';
+ const fields=hidden('csrf',user.csrf)+hidden('version',s.version);
+ const form=r=>ruleForm(r,fields);
  const items=db.prepare('SELECT id,name FROM public_variants ORDER BY name LIMIT 100').all();
  return `<p>Synthetic delivery only. Never enter a real postal PIN. More specific prefixes take priority.</p>
  <p>Working version ${s.version} · Published version ${s.publishedVersion}</p>
@@ -140,4 +155,33 @@ export function deliveryPanel(db,user,result){
  <label>Test PIN<input name="pin" required inputmode="numeric" pattern="0[0-9]{5}" maxlength="6" value="000000"></label>
  <fieldset><legend>Published demo SKUs and quantities</legend>${items.map(p=>`<label>${h(p.name)}<input type="number" name="q-${h(p.id)}" min="0" max="99" value="0"></label>`).join('')}</fieldset>
  <button>Test draft quote</button></form>`;
+}
+
+export function deliveryPreview(db,user,form,compare){
+ if(user.role!=='owner')throw fail(403,'Only the owner can preview a proposed rule.');
+ const s=deliveryState(db);
+ if(form.get('version')!==String(s.version))throw fail(409,'Delivery rules changed. Reopen the editor before previewing.');
+ const rules=editedRules(s,form,'delivery-save');
+ const proposed=rules.find(r=>r.prefix===form.get('prefix'));
+ const pin=form.get('pin')??'';
+ let comparison='';
+ if(compare){
+  const lines=deliveryLines(db,testBasket(form));
+  comparison=quoteSummary(evaluateDelivery(pin,lines,s.published,'published',s.publishedVersion),'Current published quote')+
+   quoteSummary(evaluateDelivery(pin,lines,rules,'proposed',s.version),'Proposed draft quote');
+ }
+ const items=db.prepare('SELECT id,name FROM public_variants ORDER BY name,id LIMIT 100').all();
+ const basket=`<fieldset><legend>Compare a synthetic basket</legend>
+ <label>Test PIN<input name="pin" inputmode="numeric" maxlength="6" pattern="0[0-9]{5}" value="${h(pin)}"></label>
+ ${items.map(p=>`<label>${h(p.name)} · ${h(p.id)}<input type="number" name="q-${h(p.id)}" min="0" max="99" value="${h(form.get('q-'+p.id)??'0')}"></label>`).join('')}
+ </fieldset><button formaction="/admin/delivery-compare">Compare quotes</button>`;
+ return `<p><a href="/admin/delivery">Back to demo delivery rules</a></p>
+ <p>Compare published rules with the working draft including your edit. Enter a six-digit synthetic PIN starting with 0 and quantities for up to 12 SKUs. Saving and publishing are separate actions.</p>`+
+ comparison+ruleForm(proposed,hidden('csrf',user.csrf)+hidden('version',s.version),basket,s.draft.some(r=>r.prefix===proposed.prefix));
+}
+
+export function testBasket(form){
+  const items=[...form].filter(([k,v])=>k.startsWith('q-')&&v&&v!=='0').map(([k,v])=>({id:k.slice(2),quantity:Number(v)})).sort((a,b)=>a.id.localeCompare(b.id));
+  if(!items.length||items.length>12||new Set(items.map(i=>i.id)).size!==items.length||items.some(i=>!Number.isInteger(i.quantity)||i.quantity<1||i.quantity>99))throw fail(422,'Choose up to 12 different SKUs and quantities from 1 to 99.');
+  return items;
 }
