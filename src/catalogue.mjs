@@ -291,10 +291,10 @@ function setListingPublication(db,id,version,active){
   db.prepare('UPDATE listings SET status=?, version=?, published_version=NULL, retired=? WHERE id=?').run(active?'active':'draft',version,active?0:1,id);
 }
 
-export const maxPublishBatch=20;
+export const maxPublishBatch=100;
 export function publishDraftBatch(db,user,choices,{preview=false}={}){
   if(user.role!=='owner')throw fail(403,'Only the owner can publish draft listings.');
-  if(!Array.isArray(choices)||!choices.length||choices.length>maxPublishBatch)throw fail(422,'Select 1 to 20 draft listings.');
+  if(!Array.isArray(choices)||!choices.length||choices.length>maxPublishBatch)throw fail(422,'Select 1 to '+maxPublishBatch+' draft listings.');
   return transaction(db,()=>{
     const seen=new Set();
     const listing=db.prepare('SELECT * FROM listings WHERE id=?');

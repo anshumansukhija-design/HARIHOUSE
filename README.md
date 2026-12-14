@@ -452,8 +452,7 @@ saved together as private drafts. Publication is a separate owner action.
 
 ## Review and publish several drafts together
 
-Under **Admin → Publish draft listings**, the owner can select up to 20
-private listings on one page and review every variant and price before
+Under **Admin → Publish draft listings**, the owner can search by listing, SKU or product name, select private listings individually or review all listings shown on the current page (up to 100), and review every variant and price before
 publishing. The reviewed revisions are checked again at confirmation.
 If any listing changed or no longer passes validation, none are published.
 Retired listings and edits to already-published listings stay on the
