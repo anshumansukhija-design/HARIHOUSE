@@ -8,7 +8,7 @@ export function makeReview(user,scope,fields,now){
  return payload+'.'+sign(user,scope,payload).toString('hex');
 }
 export function readReview(user,scope,value,now){
- const max=scope==='csv-receipt'||scope==='csv-physical-count'||scope==='protected-physical-count'?49152:8192;
+ const max=scope==='csv-opening'||scope==='csv-receipt'||scope==='csv-physical-count'||scope==='protected-physical-count'?49152:8192;
  const match=typeof value==='string'&&value.length<=max+65&&/^([A-Za-z0-9_-]+)\.([a-f0-9]{64})$/.exec(value??'');
  if(!match||!timingSafeEqual(sign(user,scope,match[1]),Buffer.from(match[2],'hex')))throw fail(409,'Review this stock batch before saving.');
  const data=JSON.parse(Buffer.from(match[1],'base64url').toString('utf8'));

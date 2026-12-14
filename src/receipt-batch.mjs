@@ -1,4 +1,4 @@
-import {parseReceiptCsv} from './receipt-csv.mjs';
+import {parseStockCsv} from './receipt-csv.mjs';
 import {fail} from './catalogue.mjs';
 import {movementDetails,recordStockBatch,stockMarker} from './inventory.mjs';
 import {physicalStock} from './reservations.mjs';
@@ -75,7 +75,7 @@ export function receiptAction(db,user,form,now,csv=false){
  const scope=csv?'csv-receipt':'receipt';
  stockBatchOwner(user);
  if(form.get('action')==='review'){
-  const details=movementDetails(form,'receipt'),rows=resolveReceipt(db,csv?parseReceiptCsv(form):stockEntries(form),csv);
+  const details=movementDetails(form,'receipt'),rows=resolveReceipt(db,csv?parseStockCsv(form,'quantity'):stockEntries(form),csv);
   const signed=makeReview(user,scope,{rows:rows.map(({name,...r})=>r),...details},now);
   return {html:`<p>Review the recorded balance, incoming units and projected balance for each SKU.</p><ul>
    ${rows.map(r=>`<li><strong>${h(r.name)}</strong> · SKU ${h(r.sku)}<br>${r.balance} recorded + ${r.quantity} received = ${r.balance+r.quantity} projected</li>`).join('')}</ul>

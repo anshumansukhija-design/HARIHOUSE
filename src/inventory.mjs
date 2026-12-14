@@ -119,7 +119,7 @@ export function inventoryOverview(db,req,user){
     ${view==='restock'?'<p>Published variants at or below their threshold. Uses recorded on-hand stock after demo orders, excluding temporary cart holds.</p>':''}
     ${view==='opening'?'<p>Published variants without a recorded count. A recorded zero is tracked and does not appear here. Open a SKU to review its stock; only the owner can record a count.</p>':''}
     ${user?.role==='owner'?'<p><a href="/admin/inventory/batch/receipt">Receive a batch of stock</a> · <a href="/admin/inventory/batch/count">Review counted stock</a> · <a href="/admin/inventory/receipts/history">Incoming stock receipt history</a></p>':''}
-    ${view==='opening'&&user?.role==='owner'&&needsOpening.length?'<p><a href="/admin/inventory/batch/opening">Enter a batch of opening counts</a></p>':''}
+    ${view==='opening'&&user?.role==='owner'&&needsOpening.length?'<p><a href="/admin/inventory/batch/opening">Enter a batch of opening counts</a> · <a href="/admin/inventory/batch/opening/csv">Upload opening stock CSV</a></p>':''}
     ${view==='restock'&&user?.role==='owner'&&matching.length?matching.length>exportLimit?
       '<p>Narrow your search to download up to 5,000 rows.</p>':`<p><a href="${h(download)}">Download restock CSV</a></p>`:''}
     ${matching.length?`<ul>${matching.map(r=>`<li><a href="/admin/inventory/${encodeURIComponent(r.id)}">${h(r.name)} (${h(r.id)})</a>
