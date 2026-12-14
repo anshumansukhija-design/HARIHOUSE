@@ -396,9 +396,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       }
       if(parts.length===1&&['delivery-preview-setup','delivery-compare'].includes(action))
         return reply(200,screen('Preview delivery rule',deliveryPreview(db,user,form,action==='delivery-compare')));
+      if(action==='delivery-search'&&parts.length===1)return reply(200,screen('Demo delivery',deliveryPanel(db,user,null,form)));
       if(action==='delivery-test'&&parts.length===1){
         const items=testBasket(form);
-        return reply(200,screen('Demo delivery',deliveryPanel(db,user,quoteDelivery(db,form.get('pin'),deliveryLines(db,items),{draft:true}))));
+        return reply(200,screen('Demo delivery',deliveryPanel(db,user,quoteDelivery(db,form.get('pin'),deliveryLines(db,items),{draft:true}),form)));
       }
       if(parts.length===1&&['delivery-save','delivery-delete','delivery-publish'].includes(action)){
         updateDelivery(db,user,form,action);

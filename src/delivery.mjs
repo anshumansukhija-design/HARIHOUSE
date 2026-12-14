@@ -137,11 +137,10 @@ function ruleForm(r,fields,extra='',lockPrefix=Boolean(r.prefix)){
  ${!extra?'<button formaction="/admin/delivery-preview-setup">Preview rule with a basket</button>':''}</form>`;
 }
 
-export function deliveryPanel(db,user,result){
+export function deliveryPanel(db,user,result,basketForm=new URLSearchParams()){
  const s=deliveryState(db), owner=user.role==='owner';
  const fields=hidden('csrf',user.csrf)+hidden('version',s.version);
  const form=r=>ruleForm(r,fields);
- const items=db.prepare('SELECT id,name FROM public_variants ORDER BY name LIMIT 100').all();
  return `<p>Synthetic delivery only. Never enter a real postal PIN. More specific prefixes take priority.</p>
  <p>Working version ${s.version} · Published version ${s.publishedVersion}</p>
  <details><summary>View published rules</summary>
@@ -151,9 +150,9 @@ export function deliveryPanel(db,user,result){
  ${owner?form(r)+`<form method="post" action="/admin/delivery-delete">${fields}${hidden('prefix',r.prefix)}<button>Remove from draft</button></form>`:`<p>Classes: ${h(r.classes.join(', ')||'None')}. Weight maximum: ${r.maxG??'Not set'}</p>`}</details>`).join(''):'<p>No draft rules. Publishing an empty list disables demo delivery.</p>'}
  ${owner?`<details><summary>Add rule</summary>${form({prefix:'',label:'',feeMinor:0,classes:[],maxG:null})}</details>
  <form method="post" action="/admin/delivery-publish">${fields}<button>Publish synthetic rules</button></form>`:''}
- <h2>Try a draft quote</h2><form method="post" action="/admin/delivery-test">${fields}
- <label>Test PIN<input name="pin" required inputmode="numeric" pattern="0[0-9]{5}" maxlength="6" value="000000"></label>
- <fieldset><legend>Published demo SKUs and quantities</legend>${items.map(p=>`<label>${h(p.name)}<input type="number" name="q-${h(p.id)}" min="0" max="99" value="0"></label>`).join('')}</fieldset>
+ <h2 id="draft-basket">Try a draft quote</h2><form method="post" action="/admin/delivery-test">${fields}
+ <label>Test PIN<input name="pin" required inputmode="numeric" pattern="0[0-9]{5}" maxlength="6" value="${h(basketForm.get('pin')??'000000')}"></label>
+ ${basketPicker(db,basketForm,'/admin/delivery-search#draft-basket')}
  <button>Test draft quote</button></form>`;
 }
 
@@ -170,18 +169,45 @@ export function deliveryPreview(db,user,form,compare){
   comparison=quoteSummary(evaluateDelivery(pin,lines,s.published,'published',s.publishedVersion),'Current published quote')+
    quoteSummary(evaluateDelivery(pin,lines,rules,'proposed',s.version),'Proposed draft quote');
  }
- const items=db.prepare('SELECT id,name FROM public_variants ORDER BY name,id LIMIT 100').all();
  const basket=`<fieldset><legend>Compare a synthetic basket</legend>
  <label>Test PIN<input name="pin" inputmode="numeric" maxlength="6" pattern="0[0-9]{5}" value="${h(pin)}"></label>
- ${items.map(p=>`<label>${h(p.name)} · ${h(p.id)}<input type="number" name="q-${h(p.id)}" min="0" max="99" value="${h(form.get('q-'+p.id)??'0')}"></label>`).join('')}
+ ${basketPicker(db,form,'/admin/delivery-preview-setup')}
  </fieldset><button formaction="/admin/delivery-compare">Compare quotes</button>`;
  return `<p><a href="/admin/delivery">Back to demo delivery rules</a></p>
  <p>Compare published rules with the working draft including your edit. Enter a six-digit synthetic PIN starting with 0 and quantities for up to 12 SKUs. Saving and publishing are separate actions.</p>`+
  comparison+ruleForm(proposed,hidden('csrf',user.csrf)+hidden('version',s.version),basket,s.draft.some(r=>r.prefix===proposed.prefix));
 }
 
-export function testBasket(form){
-  const items=[...form].filter(([k,v])=>k.startsWith('q-')&&v&&v!=='0').map(([k,v])=>({id:k.slice(2),quantity:Number(v)})).sort((a,b)=>a.id.localeCompare(b.id));
-  if(!items.length||items.length>12||new Set(items.map(i=>i.id)).size!==items.length||items.some(i=>!Number.isInteger(i.quantity)||i.quantity<1||i.quantity>99))throw fail(422,'Choose up to 12 different SKUs and quantities from 1 to 99.');
-  return items;
+function basketPicker(db,form,action){
+ const term=(form.get('search')??'').trim();
+ if(term.length>100||/[\x00-\x1f\x7f]/.test(term))throw fail(422,'Search with up to 100 characters.');
+ const selected=testBasket(form,true);
+ const names=db.prepare('SELECT name FROM public_variants WHERE id=?');
+ const chosen=new Set(selected.map(p=>p.id));
+ const limit=20;
+ const matches=db.prepare(`SELECT id,name FROM public_variants WHERE instr(id,lower(?))>0 OR instr(lower(name),lower(?))>0
+  ORDER BY (id=lower(?)) DESC,name,id LIMIT ?`).all(term,term,term,limit+1+selected.length)
+  .filter(p=>!chosen.has(p.id));
+ const quantity=(id,name,n)=>`<label>${h(name)} · ${h(id)}<input type="number" name="q-${h(id)}" min="0" max="99" value="${n}"></label>`;
+ return `<fieldset><legend>Selected SKUs (${selected.length} of 12)</legend>
+ ${selected.length?selected.map(p=>quantity(p.id,names.get(p.id)?.name??'Unavailable SKU',p.quantity)).join(''):'<p>No items selected.</p>'}</fieldset>
+ <label>Search by SKU or product name<input type="search" name="search" maxlength="100" value="${h(term)}"></label>
+ <button formaction="${action}" formnovalidate>Search published SKUs</button>
+ <fieldset><legend>Matching SKUs</legend>${matches.slice(0,limit).map(p=>quantity(p.id,p.name,0)).join('')}
+ ${matches.length>limit?'<p>Showing 20 matches. Narrow the search or enter an exact SKU.</p>':''}
+ ${matches.length?'':'<p>No additional matches. Clear or change the search and search again.</p>'}</fieldset>`;
+}
+
+export function testBasket(form,allowEmpty=false){
+ const items=[],seen=new Set();
+ for(const [key,value] of form){
+  if(!key.startsWith('q-'))continue;
+  const id=key.slice(2);
+  if(seen.has(id)||!/^[a-z][a-z0-9-]{0,39}$/.test(id)||!/^([0-9]{1,2})?$/.test(value))
+   throw fail(422,'Enter each SKU once with a whole quantity from 0 to 99.');
+  seen.add(id);
+  if(Number(value)>0)items.push({id,quantity:Number(value)});
+ }
+ if((!allowEmpty&&!items.length)||items.length>12)throw fail(422,'Choose up to 12 different SKUs and quantities from 1 to 99.');
+ return items.sort((a,b)=>a.id.localeCompare(b.id));
 }

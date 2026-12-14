@@ -34,6 +34,50 @@ test('draft and published PIN rules, mixed basket, and checkout terms',async t=>
  const cart=(extra=[])=>[{id:'pot',quantity:1},{id:'basil',quantity:1},...extra];
  const req=(endpoint,items,pin='000000',key=randomUUID())=>fetch(base+endpoint,{method:'POST',
   headers:{'Content-Type':'application/json','Idempotency-Key':key},body:JSON.stringify({pin,items})});
+ await t.test('both pickers retain the basket across bounded published SKU searches',async()=>{
+  const ids=Array.from({length:115},(_,i)=>'picker-'+String(i).padStart(3,'0'));
+  for(const id of ids){
+   db.prepare("INSERT INTO listings(id,type,status,version) VALUES(?,'seeds','active',1)").run(id);
+   db.prepare(`INSERT INTO products(id,name,category,price_minor,details,art,tone,ink,listing_id,shipping)
+    SELECT ?,?,category,price_minor,details,art,tone,ink,?,shipping FROM products WHERE id='basil'`).run(id,'ZZ '+id,id);
+  }
+  const privateId=ids.at(-1),late=ids.at(-2);
+  db.prepare("UPDATE listings SET status='draft' WHERE id=?").run(privateId);
+  const version=()=>db.prepare('PRAGMA data_version').get().data_version;
+  const before=version();
+  for(const [search,quote,user] of [['search','test',staff],['preview-setup','compare',owner]]){
+   const edit={version:1,prefix:'000000',label:'Pilot unsaved',fee:7900,max:'',class:'standard'};
+   const basket={...edit,pin:'000000','q-basil':2};
+   const page=async fields=>{
+    const response=await set(search,fields,user);assert.equal(response.status,200);return response.text();
+   };
+   const initial=await page(basket);
+   assert.ok(!initial.includes('name="q-'+late+'"'));
+   const result=await page({...basket,search:late});
+   assert.ok(result.includes('name="q-'+late+'"'));
+   assert.match(result,/name="q-basil"[^>]*value="2"/);
+   const both={...basket,['q-'+late]:1};
+   const noMatch=await page({...both,search:privateId});
+   assert.match(noMatch,/No additional matches/);
+   assert.ok(!noMatch.includes('name="q-'+privateId+'"'));
+   assert.equal(noMatch.split('name="q-'+late+'"').length,2);
+   assert.match(noMatch,/name="pin"[^>]*value="000000"/);
+   if(user===owner)assert.match(noMatch,/name="fee"[^>]*value="7900"/);
+   const recovery=await page({...both,search:'ZZ picker'});
+   assert.match(recovery,/Showing 20 matches/);
+   const quoted=await set(quote,both,user);assert.equal(quoted.status,200);
+   const html=await quoted.text();
+   assert.ok(html.includes('ZZ '+late+'</strong> × 1'));assert.match(html,/Sweet Basil Seeds<\/strong> × 2/);
+   assert.match(html,user===owner?/₹346\.00/:/₹316\.00/);
+   const duplicate=new URLSearchParams({...both,csrf:user.csrf});duplicate.append('q-basil','0');
+   assert.equal((await post('/admin/delivery-'+search,duplicate,user.cookie)).status,422);
+   const overCap=Object.fromEntries(ids.slice(0,13).map(id=>['q-'+id,1]));
+   assert.equal((await set(search,{...basket,...overCap},user)).status,422);
+  }
+  assert.equal((await set('preview-setup',{version:0})).status,409);
+  assert.equal((await set('search',{csrf:'invalid'},staff)).status,403);
+  assert.equal(version(),before);
+ });
  assert.equal((await fetch(base+'/admin/delivery')).status,401);
  const fields={version:'1',prefix:'000000',label:'Sample locality',fee:'5900',max:''};
  for(const action of ['preview-setup','compare','save'])assert.equal((await set(action,fields,staff)).status,403);
