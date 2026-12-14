@@ -6,6 +6,8 @@ import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {createHistoricalFixtureApp as createApp} from '../test-support/historical-order-fixtures.mjs';
 import {openDatabase} from '../src/server.mjs';
+import {DatabaseSync} from 'node:sqlite';
+import {migrateDelivery} from '../src/delivery.mjs';
 import {issueTicket} from '../src/access.mjs';
 
 test('draft and published PIN rules, mixed basket, and checkout terms',async t=>{
@@ -39,6 +41,11 @@ test('draft and published PIN rules, mixed basket, and checkout terms',async t=>
  };
  assert.equal((await reviewPage(staff)).status,403);
  assert.equal((await review()).proof,undefined);
+ for(const route of ['/admin/delivery-history','/admin/delivery-history?revision=1']){
+  assert.equal((await fetch(base+route)).status,401);
+  assert.equal((await fetch(base+route,{headers:{cookie:staff.cookie}})).status,403);
+ }
+ assert.equal((await set('restore',{confirm:'on'},staff)).status,403);
  const cart=(extra=[])=>[{id:'pot',quantity:1},{id:'basil',quantity:1},...extra];
  const req=(endpoint,items,pin='000000',key=randomUUID())=>fetch(base+endpoint,{method:'POST',
   headers:{'Content-Type':'application/json','Idempotency-Key':key},body:JSON.stringify({pin,items})});
@@ -135,6 +142,9 @@ test('draft and published PIN rules, mixed basket, and checkout terms',async t=>
  assert.equal(receipt.shippingMinor,5900);
  assert.equal((await set('save',{...fields,version:'3',prefix:'00',fee:'2000'})).status,303);
  const added=await review();assert.match(added.html,/Added · 00</);
+ const snapshot=await fetch(base+'/admin/delivery-history?revision=1',{headers:{cookie:owner.cookie}});
+ const restoreProof=(await snapshot.text()).match(/name="review" value="([^"]+)"/)[1];
+ assert.equal((await set('restore',{confirm:'on',review:restoreProof},other)).status,409);
  assert.equal((await set('publish',{version:'4',confirm:'on',review:added.proof})).status,303);
  const retry=await req('/api/demo-orders',cart(),'000000',k);
  assert.equal(retry.status,200);
@@ -159,4 +169,17 @@ test('draft and published PIN rules, mixed basket, and checkout terms',async t=>
  assert.equal(db.prepare('PRAGMA data_version').get().data_version,before);
  assert.equal((await set('publish',{version:7,confirm:'on',review:empty.proof})).status,303);
  assert.equal((await (await req('/api/demo-delivery',cart())).json()).allEligible,false);
+});
+
+test('legacy delivery history starts at the existing published revision and preserves pending edits',()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  db.exec('CREATE TABLE delivery_rules (id INTEGER PRIMARY KEY,version INTEGER,published_version INTEGER,draft TEXT,published TEXT)');
+  const published=JSON.stringify([{prefix:'00',label:'Legacy sample',feeMinor:1234,classes:['standard'],maxG:900}]);
+  db.prepare('INSERT INTO delivery_rules VALUES(1,12,9,?,?)').run('[]',published);
+  migrateDelivery(db);migrateDelivery(db);
+  const rows=db.prepare('SELECT * FROM delivery_rule_history').all();
+  assert.equal(rows.length,1);assert.deepEqual({...rows[0]},{revision:9,rules:published,baseline:1});
+  assert.equal(db.prepare('SELECT draft FROM delivery_rules').get().draft,'[]');
+ }finally{db.close();}
 });

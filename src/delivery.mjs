@@ -28,6 +28,12 @@ export function migrateDelivery(db){
   `);
   db.prepare('INSERT OR IGNORE INTO delivery_rules VALUES(1,1,1,?,?)')
     .run(JSON.stringify([sampleRule]),JSON.stringify([sampleRule]));
+  db.exec(`CREATE TABLE IF NOT EXISTS delivery_rule_history (
+    revision INTEGER PRIMARY KEY, rules TEXT NOT NULL, baseline INTEGER NOT NULL CHECK(baseline IN (0,1))
+  ) STRICT;
+  INSERT INTO delivery_rule_history(revision,rules,baseline)
+    SELECT published_version,published,1 FROM delivery_rules WHERE id=1 AND NOT EXISTS(SELECT 1 FROM delivery_rule_history);`);
+
 }
 
 export function deliveryState(db){
@@ -69,6 +75,7 @@ export function updateDelivery(db,user,form,action,now){
       catch(error){if(error.status!==409)throw error;throw fail(409,'Open Demo delivery rules and review the changes again.');}
       if(reviewed.version!==s.version||form.get('confirm')!=='on')throw fail(409,'Review the current delivery changes and confirm publication.');
       if(JSON.stringify(s.draft)===JSON.stringify(s.published))throw fail(422,'No pending changes to publish.');
+      db.prepare('INSERT INTO delivery_rule_history(revision,rules,baseline) SELECT ?,draft,0 FROM delivery_rules WHERE id=1').run(version);
       db.prepare('UPDATE delivery_rules SET version=?,published_version=?,published=draft WHERE id=1').run(version,version);
     }else{
       const next=editedRules(s,form,action);
@@ -154,7 +161,7 @@ export function deliveryPanel(db,user,result,basketForm=new URLSearchParams()){
  <h2>Draft rules</h2>${s.draft.length?s.draft.map(r=>`<details><summary>${h(r.prefix)} · ${h(r.label)} · ${rupee(r.feeMinor)}</summary>
  ${owner?form(r)+`<form method="post" action="/admin/delivery-delete">${fields}${hidden('prefix',r.prefix)}<button>Remove from draft</button></form>`:`<p>Classes: ${h(r.classes.join(', ')||'None')}. Weight maximum: ${r.maxG??'Not set'}</p>`}</details>`).join(''):'<p>No draft rules. Publishing an empty list disables demo delivery.</p>'}
  ${owner?`<details><summary>Add rule</summary>${form({prefix:'',label:'',feeMinor:0,classes:[],maxG:null})}</details>
- <p><a href="/admin/delivery-review">Review changes</a></p>`:''}
+ <p><a href="/admin/delivery-review">Review changes</a> · <a href="/admin/delivery-history">Published rule history</a></p>`:''}
  <h2 id="draft-basket">Try a draft quote</h2><form method="post" action="/admin/delivery-test">${fields}
  <label>Test PIN<input name="pin" required inputmode="numeric" pattern="0[0-9]{5}" maxlength="6" value="${h(basketForm.get('pin')??'000000')}"></label>
  ${basketPicker(db,basketForm,'/admin/delivery-search#draft-basket')}
@@ -217,19 +224,21 @@ export function testBasket(form,allowEmpty=false){
  return items.sort((a,b)=>a.id.localeCompare(b.id));
 }
 
+const ruleTerms=r=>`${h(r.label)} · Flat fee ${rupee(r.feeMinor)} · Allowed classes: ${h(r.classes.join(', ')||'None')} · Parcel limit: ${r.maxG===null?'None':r.maxG+' g'}`;
+
 export function deliveryPublicationReview(db,user,now){
  if(user.role!=='owner')throw fail(403,'Only the owner can review delivery rule publication.');
  const state=deliveryState(db);
  const published=new Map(state.published.map(rule=>[rule.prefix,rule]));
  const draft=new Map(state.draft.map(rule=>[rule.prefix,rule]));
  const rows=[];
- const terms=r=>`${h(r.label)} · Flat fee ${rupee(r.feeMinor)} · Allowed classes: ${h(r.classes.join(', ')||'None')} · Parcel limit: ${r.maxG===null?'None':r.maxG+' g'}`;
+
  for(const prefix of [...new Set([...published.keys(),...draft.keys()])].sort()){
   const old=published.get(prefix),next=draft.get(prefix);
   if(JSON.stringify(old)===JSON.stringify(next))continue;
   rows.push(`<li><h3>${old?(next?'Edited':'Removed'):'Added'} · ${h(prefix)}</h3>
-   ${old?`<p><strong>Published</strong> · ${terms(old)}</p>`:''}
-   ${next?`<p><strong>Saved draft</strong> · ${terms(next)}</p>`:''}</li>`);
+   ${old?`<p><strong>Published</strong> · ${ruleTerms(old)}</p>`:''}
+   ${next?`<p><strong>Saved draft</strong> · ${ruleTerms(next)}</p>`:''}</li>`);
  }
  const back='<p><a href="/admin/delivery">Back to demo delivery rules</a></p>';
  if(!rows.length)return back+'<p>No changes to publish. Save a draft rule edit to review it here.</p>';
@@ -240,4 +249,50 @@ export function deliveryPublicationReview(db,user,now){
  ${hidden('review',makeReview(user,'delivery-publication',{version:state.version},now))}
  <label class="policy-confirm"><input type="checkbox" name="confirm" required> I reviewed these delivery changes.</label>
  <button>Publish reviewed demo rules</button></form>`;
+}
+
+const historyPath='/admin/delivery-history';
+function historyOwner(user){
+ if(user.role!=='owner')throw fail(403,'Only the owner can inspect or restore delivery history.');
+}
+export function deliveryHistory(db,user,req,now){
+ historyOwner(user);
+ const params=new URL(req.url,'http://localhost').searchParams;
+ const revision=params.get('revision'),before=params.get('before');
+ for(const v of [revision,before])if(v!==null&&(!/^[1-9][0-9]{0,15}$/.test(v)||!Number.isSafeInteger(Number(v))))
+  throw fail(422,'Choose a valid saved revision.');
+ if(revision===null){
+  const rows=db.prepare('SELECT revision,baseline FROM delivery_rule_history WHERE (? IS NULL OR revision<?) ORDER BY revision DESC LIMIT 21').all(before,before);
+  return `<p><a href="/admin/delivery">Back to demo delivery rules</a></p>
+  <p>History starts with the rules published when recording began. Later entries are saved at publication.</p>
+  <ul>${rows.slice(0,20).map(r=>`<li><a href="${historyPath}?revision=${r.revision}">Revision ${r.revision}</a>${r.baseline?' · Starting baseline':''}</li>`).join('')}</ul>
+  ${rows.length>20?`<a href="${historyPath}?before=${rows[19].revision}">Older revisions</a>`:''}
+  ${before?`<a href="${historyPath}">Newest revisions</a>`:''}`;
+ }
+ const row=db.prepare('SELECT rules FROM delivery_rule_history WHERE revision=?').get(Number(revision));
+ if(!row)throw fail(404,'Saved delivery revision not found.');
+ const state=deliveryState(db),rules=JSON.parse(row.rules);
+ return `<p><a href="${historyPath}">Back to published rule history</a></p><h2>Revision ${revision}</h2>
+ ${rules.length?`<ul>${rules.map(r=>`<li>Prefix ${h(r.prefix)} · ${ruleTerms(r)}</li>`).join('')}</ul>`:'<p>Empty ruleset. Publishing these rules would disable demo delivery.</p>'}
+ ${row.rules===JSON.stringify(state.draft)?'<p>The draft already matches this revision.</p>':`
+ <p>${JSON.stringify(state.draft)!==JSON.stringify(state.published)?'<strong>Copying this revision replaces your pending delivery edits.</strong>':''}
+ Checkout keeps its published rules until you separately review and publish the saved draft.</p>
+ <form method="post" action="/admin/delivery-restore">${hidden('csrf',user.csrf)}
+ ${hidden('review',makeReview(user,'delivery-history-restore',{revision:Number(revision),version:state.version},now))}
+ <label class="policy-confirm"><input type="checkbox" name="confirm" required> Replace the saved draft with revision ${revision}</label>
+ <button>Copy revision to draft</button></form>`}`;
+}
+
+export function restoreDeliveryDraft(db,user,form,now){
+ historyOwner(user);
+ if(form.get('confirm')!=='on')throw fail(422,'Confirm replacement of the saved delivery draft.');
+ let proof;
+ try{proof=readReview(user,'delivery-history-restore',form.get('review'),now);}
+ catch(error){if(error.status!==409)throw error;throw fail(409,'Reopen the saved revision and review the current draft before copying.');}
+ return transaction(db,()=>{
+  const row=db.prepare('SELECT rules FROM delivery_rule_history WHERE revision=?').get(proof.revision);
+  if(!row||!db.prepare('UPDATE delivery_rules SET draft=?,version=version+1 WHERE id=1 AND version=? AND draft<>?')
+    .run(row.rules,proof.version,row.rules).changes)throw fail(409,'The draft changed. Reopen the saved revision before copying.');
+  audit(db,user.name,'delivery-restore','delivery revision '+proof.revision,proof.version+1);
+ });
 }

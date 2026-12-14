@@ -40,7 +40,7 @@ import {changeStorefront,renderHome,storefrontPanel} from './storefront.mjs';
 import {returnDecision,returnPanel,returnsQueue} from './returns.mjs';
 import {supportDetail,supportQueue,updateSupport} from './support.mjs';
 import {advanceOrder,cancelOrder,declineRequest,orderDetails,ordersPanel,reviewPackedBatch,markBatchPacked} from './orders.mjs';
-import {deliveryPublicationReview,deliveryPreview,testBasket,deliveryPanel,deliveryLines,quoteDelivery,updateDelivery} from './delivery.mjs';
+import {deliveryHistory,restoreDeliveryDraft,deliveryPublicationReview,deliveryPreview,testBasket,deliveryPanel,deliveryLines,quoteDelivery,updateDelivery} from './delivery.mjs';
 import {recordMovement,inventoryOverview,stockDetail,saveReorderLevel,restockDownload} from './inventory.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 import {careTemplates,careTemplate,editCareTemplate,draftCopySource,copyProductDraft,digest,transaction,fail,save,careProfile,productSeo,variantPhotoInfo,saveVariantPhoto,listingState,types,shippingClasses} from './catalogue.mjs';
@@ -401,6 +401,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         const items=testBasket(form);
         return reply(200,screen('Demo delivery',deliveryPanel(db,user,quoteDelivery(db,form.get('pin'),deliveryLines(db,items),{draft:true}),form)));
       }
+      if(path==='/admin/delivery-restore'){
+        restoreDeliveryDraft(db,user,form,now());
+        return redirect('/admin/delivery-review');
+      }
       if(parts.length===1&&['delivery-save','delivery-delete','delivery-publish'].includes(action)){
         updateDelivery(db,user,form,action,now());
         return redirect('/admin/delivery');
@@ -473,6 +477,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(['/item-decision','/approve-request','/decline-request','/cancel'].includes(orderRoute?.[2]))throw fail(405,'Use the cancellation form on the order page.');
     if(orderRoute?.[2]==='/summary')return reply(200,adminOrderSummary(db,orderRoute[1]));
     if(orderRoute)return reply(200,screen(orderRoute[2]?'Packing slip':'Order '+orderRoute[1].slice(0,8).toUpperCase(),orderDetails(db,user,orderRoute[1],!!orderRoute[2])));
+    if(path==='/admin/delivery-history')return reply(200,screen('Published rule history',deliveryHistory(db,user,req,now())));
     if(path==='/admin/delivery-review')return reply(200,screen('Review delivery changes',deliveryPublicationReview(db,user,now())));
     if(path==='/admin/delivery')return reply(200,screen('Demo delivery',deliveryPanel(db,user)));
     if(path==='/admin/inventory/restock.csv'){
@@ -547,7 +552,8 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       ${user.role==='owner'?actions.map(action=>`<form method="post" action="/admin/${h(l.id)}/${action}">${hidden('csrf',user.csrf)}${hidden('version',l.version)}<button>${actionLabel[action]}</button></form>`).join(''):''}`));
   }catch(error){
     if(!error.status)throw error;
-    const recovery=path==='/admin/delivery-publish'&&error.status===409?
+    const recovery=path==='/admin/delivery-restore'&&error.status===409?
+      '<a href="/admin/delivery-history">Reopen published rule history</a>':path==='/admin/delivery-publish'&&error.status===409?
       '<a href="/admin/delivery-review">Review the current delivery changes</a>':'<a href="/admin">Reopen catalogue</a>';
     return reply(error.status,screen('Request could not be completed',`<p>${h(error.message)}</p>${recovery}`));
   }
