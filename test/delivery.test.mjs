@@ -31,6 +31,14 @@ test('draft and published PIN rules, mixed basket, and checkout terms',async t=>
   if(kind==='save'){body.append('class','standard');body.append('class','fragile');}
   return post('/admin/delivery-'+kind,body,u.cookie);
  };
+ const reviewPage=async(user=owner)=>fetch(base+'/admin/delivery-review',{headers:{cookie:user.cookie}});
+ const review=async()=>{
+  const response=await reviewPage();assert.equal(response.status,200);
+  const html=await response.text();
+  return {html,proof:html.match(/name="review" value="([^"]+)"/)?.[1]};
+ };
+ assert.equal((await reviewPage(staff)).status,403);
+ assert.equal((await review()).proof,undefined);
  const cart=(extra=[])=>[{id:'pot',quantity:1},{id:'basil',quantity:1},...extra];
  const req=(endpoint,items,pin='000000',key=randomUUID())=>fetch(base+endpoint,{method:'POST',
   headers:{'Content-Type':'application/json','Idempotency-Key':key},body:JSON.stringify({pin,items})});
@@ -108,7 +116,13 @@ test('draft and published PIN rules, mixed basket, and checkout terms',async t=>
  assert.equal((await confirm()).status,409);
  assert.equal((await hold()).status,201);
  assert.equal((await set('publish',{version:'2'},staff)).status,403);
- assert.equal((await set('publish',{version:'2'})).status,303);
+ const current=await review();
+ assert.match(current.html,/Edited · 000000/);assert.match(current.html,/₹49.00/);assert.match(current.html,/₹59.00/);
+ assert.equal((await set('publish',{version:'2',confirm:'on'})).status,409);
+ assert.equal((await set('publish',{version:'2',review:current.proof})).status,409);
+ const other=await login('owner-demo','owner');
+ assert.equal((await set('publish',{version:'2',confirm:'on',review:current.proof},other)).status,409);
+ assert.equal((await set('publish',{version:'2',confirm:'on',review:current.proof})).status,303);
  assert.equal((await confirm()).status,409);
  const k=randomUUID();
  const a=await req('/api/demo-holds',cart(),'000000',k);
@@ -120,7 +134,8 @@ test('draft and published PIN rules, mixed basket, and checkout terms',async t=>
  const receipt=await complete.json();
  assert.equal(receipt.shippingMinor,5900);
  assert.equal((await set('save',{...fields,version:'3',prefix:'00',fee:'2000'})).status,303);
- assert.equal((await set('publish',{version:'4'})).status,303);
+ const added=await review();assert.match(added.html,/Added · 00</);
+ assert.equal((await set('publish',{version:'4',confirm:'on',review:added.proof})).status,303);
  const retry=await req('/api/demo-orders',cart(),'000000',k);
  assert.equal(retry.status,200);
  assert.deepEqual(await retry.json(),receipt);
@@ -133,4 +148,15 @@ test('draft and published PIN rules, mixed basket, and checkout terms',async t=>
  assert.equal((await post('/admin/tree-demo/publish',{version:3,csrf:owner.csrf},owner.cookie)).status,303);
  assert.equal((await (await req('/api/demo-delivery',mixed)).json()).allEligible,true);
  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+ assert.equal((await set('delete',{version:5,prefix:'00'})).status,303);
+ const removed=await review();assert.match(removed.html,/Removed · 00</);
+ assert.equal((await set('delete',{version:6,prefix:'000000'})).status,303);
+ const stale=await set('publish',{version:7,confirm:'on',review:removed.proof});
+ assert.equal(stale.status,409);assert.match(await stale.text(),/Review the current delivery changes/);
+ const before=db.prepare('PRAGMA data_version').get().data_version;
+ const empty=await review();
+ assert.match(empty.html,/empty ruleset disables demo delivery for every test PIN/);
+ assert.equal(db.prepare('PRAGMA data_version').get().data_version,before);
+ assert.equal((await set('publish',{version:7,confirm:'on',review:empty.proof})).status,303);
+ assert.equal((await (await req('/api/demo-delivery',cart())).json()).allEligible,false);
 });

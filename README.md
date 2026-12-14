@@ -75,6 +75,8 @@ In **Store operations → Reusable templates and rules → Manage packaging pres
 
 ## Synthetic PIN delivery rules
 
+After saving draft edits, open **Review changes** to compare added, edited and removed prefixes with the published rules. Check the INR fee, allowed classes and parcel limit, then confirm the reviewed revision. Publishing an empty draft disables all demo delivery.
+
 From local admin, open **Demo delivery rules**. An owner can set a flat rate,
 allowed shipping classes, and an optional basket parcel-weight limit per
 synthetic prefix. The most specific match wins. Staff can test a draft without

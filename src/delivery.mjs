@@ -1,3 +1,4 @@
+import {makeReview,readReview} from './stock-review.mjs';
 import {audit,fail,shippingClasses,transaction} from './catalogue.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 
@@ -56,13 +57,17 @@ function editedRules(s,form,action){
   return next;
 }
 
-export function updateDelivery(db,user,form,action){
+export function updateDelivery(db,user,form,action,now){
   if(user.role!=='owner')throw fail(403,'Only the owner can edit or publish delivery rules.');
   return transaction(db,()=>{
     const s=deliveryState(db);
-    if(form.get('version')!==String(s.version))throw fail(409,'Delivery rules changed. Reopen the editor before saving.');
+    if(form.get('version')!==String(s.version))throw fail(409,'Delivery rules changed. Reopen Demo delivery rules and review the current draft.');
     const version=s.version+1;
     if(action==='delivery-publish'){
+      let reviewed;
+      try{reviewed=readReview(user,'delivery-publication',form.get('review'),now);}
+      catch(error){if(error.status!==409)throw error;throw fail(409,'Open Demo delivery rules and review the changes again.');}
+      if(reviewed.version!==s.version||form.get('confirm')!=='on')throw fail(409,'Review the current delivery changes and confirm publication.');
       if(JSON.stringify(s.draft)===JSON.stringify(s.published))throw fail(422,'No pending changes to publish.');
       db.prepare('UPDATE delivery_rules SET version=?,published_version=?,published=draft WHERE id=1').run(version,version);
     }else{
@@ -149,7 +154,7 @@ export function deliveryPanel(db,user,result,basketForm=new URLSearchParams()){
  <h2>Draft rules</h2>${s.draft.length?s.draft.map(r=>`<details><summary>${h(r.prefix)} · ${h(r.label)} · ${rupee(r.feeMinor)}</summary>
  ${owner?form(r)+`<form method="post" action="/admin/delivery-delete">${fields}${hidden('prefix',r.prefix)}<button>Remove from draft</button></form>`:`<p>Classes: ${h(r.classes.join(', ')||'None')}. Weight maximum: ${r.maxG??'Not set'}</p>`}</details>`).join(''):'<p>No draft rules. Publishing an empty list disables demo delivery.</p>'}
  ${owner?`<details><summary>Add rule</summary>${form({prefix:'',label:'',feeMinor:0,classes:[],maxG:null})}</details>
- <form method="post" action="/admin/delivery-publish">${fields}<button>Publish synthetic rules</button></form>`:''}
+ <p><a href="/admin/delivery-review">Review changes</a></p>`:''}
  <h2 id="draft-basket">Try a draft quote</h2><form method="post" action="/admin/delivery-test">${fields}
  <label>Test PIN<input name="pin" required inputmode="numeric" pattern="0[0-9]{5}" maxlength="6" value="${h(basketForm.get('pin')??'000000')}"></label>
  ${basketPicker(db,basketForm,'/admin/delivery-search#draft-basket')}
@@ -210,4 +215,29 @@ export function testBasket(form,allowEmpty=false){
  }
  if((!allowEmpty&&!items.length)||items.length>12)throw fail(422,'Choose up to 12 different SKUs and quantities from 1 to 99.');
  return items.sort((a,b)=>a.id.localeCompare(b.id));
+}
+
+export function deliveryPublicationReview(db,user,now){
+ if(user.role!=='owner')throw fail(403,'Only the owner can review delivery rule publication.');
+ const state=deliveryState(db);
+ const published=new Map(state.published.map(rule=>[rule.prefix,rule]));
+ const draft=new Map(state.draft.map(rule=>[rule.prefix,rule]));
+ const rows=[];
+ const terms=r=>`${h(r.label)} · Flat fee ${rupee(r.feeMinor)} · Allowed classes: ${h(r.classes.join(', ')||'None')} · Parcel limit: ${r.maxG===null?'None':r.maxG+' g'}`;
+ for(const prefix of [...new Set([...published.keys(),...draft.keys()])].sort()){
+  const old=published.get(prefix),next=draft.get(prefix);
+  if(JSON.stringify(old)===JSON.stringify(next))continue;
+  rows.push(`<li><h3>${old?(next?'Edited':'Removed'):'Added'} · ${h(prefix)}</h3>
+   ${old?`<p><strong>Published</strong> · ${terms(old)}</p>`:''}
+   ${next?`<p><strong>Saved draft</strong> · ${terms(next)}</p>`:''}</li>`);
+ }
+ const back='<p><a href="/admin/delivery">Back to demo delivery rules</a></p>';
+ if(!rows.length)return back+'<p>No changes to publish. Save a draft rule edit to review it here.</p>';
+ return back+`<p>Published revision ${state.publishedVersion} compared with saved draft revision ${state.version}. Prefixes with more digits take priority.</p>
+ ${draft.size?'':'<p><strong>Publishing this empty ruleset disables demo delivery for every test PIN.</strong></p>'}
+ <ul>${rows.join('')}</ul>
+ <form method="post" action="/admin/delivery-publish">${hidden('csrf',user.csrf)}${hidden('version',state.version)}
+ ${hidden('review',makeReview(user,'delivery-publication',{version:state.version},now))}
+ <label class="policy-confirm"><input type="checkbox" name="confirm" required> I reviewed these delivery changes.</label>
+ <button>Publish reviewed demo rules</button></form>`;
 }
