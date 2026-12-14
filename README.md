@@ -443,8 +443,8 @@ include stock movement notes, staff details or purchase orders.
 
 ## Create private drafts from a CSV
 
-Use **Admin → Bulk draft products** to choose or paste a CSV (up to 25 rows
-and 4 KB), preview it, then create the drafts. Each row creates a new
+Use **Admin → Bulk draft products** to choose or paste a CSV (up to 100 product rows
+and 256 KiB of UTF-8 text), preview it, then create the drafts. Each row creates a new
 listing and one SKU. Existing IDs, duplicate rows and invalid fields reject
 the batch before anything is saved. Use the example headings in Admin;
 prices are in paise and optional weights are in grams. The entire batch is

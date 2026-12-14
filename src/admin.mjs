@@ -20,7 +20,7 @@ import {packingList,pickListPanel} from './pick-list.mjs';
 import {demoPaymentPanel,saveDemoPaymentSettings} from './demo-payment.mjs';
 import {changePolicy,policyPage,policyPanel} from './policies.mjs';
 import {confirmDraftPublication,draftPublicationPanel,previewDraftPublication} from './publish-drafts.mjs';
-import {bulkCreate,bulkPreview,importPanel} from './bulk-products.mjs';
+import {bulkFormBytes,bulkCreate,bulkPreview,importPanel} from './bulk-products.mjs';
 import {adminRehearsal} from './admin-rehearsal.mjs';
 import {exportProductPhotos} from './photo-backup.mjs';
 import {backupPanel,currentCatalogueSkus,exportCatalogue} from './catalogue-backup.mjs';
@@ -204,7 +204,9 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       if(!post)return reply(200,screen(protectedCount?'Upload protected worksheet':csvCount?'Upload physical stock counts':'Upload stock receipt CSV',csvReceiptPage(user,csvCount,protectedCount)));
     }
     const upload=csvStock&&req.headers['content-type']?.split(';')[0]==='multipart/form-data';
-    const form=post?(upload?await readReceiptUpload(req):await readForm(req,csvStock?65536:16384)):null;
+    const bulkImport=path==='/admin/bulk-products/preview'||path==='/admin/bulk-products/create';
+    if(bulkImport&&user.role!=='owner')throw fail(403,'Only the owner can import draft products.');
+    const form=post?(upload?await readReceiptUpload(req):await readForm(req,bulkImport?bulkFormBytes:csvStock?65536:16384)):null;
     if(csvStock&&!upload&&form.get('action')!=='confirm')throw fail(415,'Upload a CSV file before confirmation.');
     const parts=path.split('/').slice(2);
     const orderRoute=/^\/admin\/orders\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(\/(?:packing-slip|summary|cancel|item-decision|approve-request|decline-request))?$/.exec(path);
