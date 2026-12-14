@@ -75,6 +75,8 @@ In **Store operations → Reusable templates and rules → Manage packaging pres
 
 ## Synthetic PIN delivery rules
 
+In **Admin → Demo delivery rules → Published rule history**, inspect a saved revision and confirm **Copy revision to draft** to replace the working rules. Review and publish the draft separately to change demo quotes. History begins with the published revision present at migration. The local database retains subsequent published revisions, 20 per history page. The operations JSON backup covers the current rule settings only.
+
 After saving draft edits, open **Review changes** to compare added, edited and removed prefixes with the published rules. Check the INR fee, allowed classes and parcel limit, then confirm the reviewed revision. Publishing an empty draft disables all demo delivery.
 
 From local admin, open **Demo delivery rules**. An owner can set a flat rate,
