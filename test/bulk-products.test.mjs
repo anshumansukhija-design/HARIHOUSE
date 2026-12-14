@@ -74,7 +74,7 @@ test('bulk product CSV previews exact input and creates new private drafts atomi
  assert.deepEqual(db.prepare("SELECT target FROM audit WHERE action='bulk-create' ORDER BY id").all().map(x=>x.target),['seed-demo','another-demo']);
  assert.equal((await post('/admin/seed-demo/publish',{version:1},owner)).status,303);
  assert.equal((await get('/products/seed-demo')).status,200);
- await t.test('100-row multibyte file survives review and confirmation as private drafts',async()=>{
+ await t.test('100-row multibyte file survives review and confirmation as private drafts',async t=>{
   const ids=Array.from({length:100},(_,i)=>'sample-pack-'+String(i+1).padStart(3,'0'));
   const name='苗'.repeat(95),pack='包'.repeat(100),note='土'.repeat(200),care='水'.repeat(400);
   const rows=ids.map((sku,i)=>[sku,'seeds',name+(i+1),pack,8900,'standard',250,note,care].join(','));
@@ -105,5 +105,45 @@ test('bulk product CSV previews exact input and creates new private drafts atomi
   assert.equal((await get('/products/'+ids[99])).status,404);
   const saved=db.prepare('SELECT name,details,price_minor FROM products WHERE id=?').get(ids[99]);
   assert.equal(saved.name,name+'100');assert.equal(saved.details,pack+' · '+note);assert.equal(saved.price_minor,8900);
+  await t.test('review one page of 100 imported listings and recover the next draft',async()=>{
+   const queue='/admin/publish-drafts',extra='sample-pack-extra';
+   const extraDraft={sku:extra,type:'seeds',name:'Later sample',pack:'Packet',price:500,shipping:'standard'};
+   assert.equal((await post('/admin/create',extraDraft,owner)).status,303);
+   const filtered=queue+'?q=sample-pack';
+   const page=await read(filtered,owner);
+   const visible=Array.from(page.matchAll(/type="hidden" name="draft" value="([^"]+)"/g),m=>m[1]);
+   assert.deepEqual(visible,ids);
+   const next=page.match(/href="([^"]+)">Next page/)[1].replaceAll('&amp;','&');
+   assert.match(await read(next,owner),/Review all 1 listings on this page/);
+   assert.ok((await read(next,owner)).includes(extra));
+   const postChoices=(route,params,user=owner)=>fetch(base+queue+route,{method:'POST',headers:{origin:base,cookie:user.cookie},
+    body:new URLSearchParams([...params,['csrf',user.csrf]])});
+   const select=values=>values.map(id=>['draft',id]);
+   assert.equal((await postChoices('/preview',select([...ids,extra]))).status,422);
+   const review=async()=>{
+    const res=await postChoices('/preview',select(visible));
+    assert.equal(res.status,200);
+    const html=await res.text();
+    const fields=Array.from(html.matchAll(/name="(selection|expiry|signature)" value="([^"]+)"/g),m=>[m[1],m[2]]);
+    assert.equal(fields.filter(([name])=>name==='selection').length,100);
+    return [...fields,['confirm','on']];
+   };
+   const stale=await review();
+   const last=ids.at(-1);
+   assert.equal((await post('/admin/'+last+'/edit',{...extraDraft,sku:last,version:1},owner)).status,303);
+   assert.equal((await postChoices('/confirm',stale)).status,409);
+   assert.equal(draftCount(),101);
+   const fresh=await review();
+   const other=await login('bulk-owner','owner');
+   assert.equal((await postChoices('/confirm',fresh,other)).status,409);
+   const result=await postChoices('/confirm',fresh);
+   assert.equal(result.status,200);assert.match(await result.text(),/Published 100 listing/);
+   const publicIds=(await (await get('/api/products')).json()).map(p=>p.id);
+   assert.ok(ids.every(id=>publicIds.includes(id)));
+   assert.equal(draftCount(),1);
+   assert.equal((await get('/products/'+extra)).status,404);
+   assert.ok((await read(filtered,owner)).includes('value="'+extra+'"'));
+   assert.equal(db.prepare('SELECT count(*) AS n FROM stock_movements').get().n,0);
+  });
  });
 });
