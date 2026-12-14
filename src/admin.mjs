@@ -40,7 +40,7 @@ import {changeStorefront,renderHome,storefrontPanel} from './storefront.mjs';
 import {returnDecision,returnPanel,returnsQueue} from './returns.mjs';
 import {supportDetail,supportQueue,updateSupport} from './support.mjs';
 import {advanceOrder,cancelOrder,declineRequest,orderDetails,ordersPanel,reviewPackedBatch,markBatchPacked} from './orders.mjs';
-import {deliveryPanel,deliveryLines,quoteDelivery,updateDelivery} from './delivery.mjs';
+import {deliveryPreview,testBasket,deliveryPanel,deliveryLines,quoteDelivery,updateDelivery} from './delivery.mjs';
 import {recordMovement,inventoryOverview,stockDetail,saveReorderLevel,restockDownload} from './inventory.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 import {careTemplates,careTemplate,editCareTemplate,draftCopySource,copyProductDraft,digest,transaction,fail,save,careProfile,productSeo,variantPhotoInfo,saveVariantPhoto,listingState,types,shippingClasses} from './catalogue.mjs';
@@ -394,9 +394,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         changeStorefront(db,user,form,action);
         return redirect('/admin/storefront');
       }
+      if(parts.length===1&&['delivery-preview-setup','delivery-compare'].includes(action))
+        return reply(200,screen('Preview delivery rule',deliveryPreview(db,user,form,action==='delivery-compare')));
       if(action==='delivery-test'&&parts.length===1){
-        const items=[...form].filter(([k,v])=>k.startsWith('q-')&&v&&v!=='0').map(([k,v])=>({id:k.slice(2),quantity:Number(v)})).sort((a,b)=>a.id.localeCompare(b.id));
-        if(!items.length||items.length>12||new Set(items.map(i=>i.id)).size!==items.length||items.some(i=>!Number.isInteger(i.quantity)||i.quantity<1||i.quantity>99))throw fail(422,'Choose up to 12 different SKUs and quantities from 1 to 99.');
+        const items=testBasket(form);
         return reply(200,screen('Demo delivery',deliveryPanel(db,user,quoteDelivery(db,form.get('pin'),deliveryLines(db,items),{draft:true}))));
       }
       if(parts.length===1&&['delivery-save','delivery-delete','delivery-publish'].includes(action)){

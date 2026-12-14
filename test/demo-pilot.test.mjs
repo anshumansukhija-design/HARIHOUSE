@@ -160,3 +160,28 @@ test('new product keeps its ordered terms and receipt after one unit is cancelle
  assert.match(receipt,/SKU pilot-moon-pot · 2 × ₹123.45/);
  assert.match(receipt,/₹295.90/);
 });
+
+test('unsaved delivery edit compares the same synthetic basket and leaves checkout on published terms',async t=>{
+ const {get,owner,admin,buy,db}=await pilot(t);
+ const setup='/admin/delivery-preview-setup',compare='/admin/delivery-compare';
+ const edit={version:1,prefix:'000000',label:'Pilot fee',fee:7900,max:'',class:'standard'};
+ assert.match(await (await get('/admin/delivery',owner)).text(),/Preview rule with a basket/);
+ const version=()=>db.prepare('PRAGMA data_version').get().data_version;
+ const before=version();
+ const editor=await (await admin(setup,edit,200)).text();
+ assert.match(editor,/name="fee"[^>]*value="7900"/);
+ const basket={...edit,pin:'000000','q-basil':2};
+ const result=await (await admin(compare,basket,200)).text();
+ assert.match(result,/Current published quote[\s\S]+Demo delivery fee ₹49\.00[\s\S]+Proposed draft quote[\s\S]+Demo delivery fee ₹79\.00/);
+ assert.match(result,/name="q-basil"[^>]*value="2"/);
+ const blocked=await (await admin(compare,{...basket,class:'bulky'},200)).text();
+ assert.match(blocked,/Proposed draft quote[\s\S]+Basket unavailable[\s\S]+shipping class is not offered/);
+ const missing=await (await admin(compare,{...basket,pin:'099999'},200)).text();
+ assert.equal((missing.match(/No synthetic delivery rule matches this PIN/g)??[]).length,2);
+ for(const invalid of [{pin:'123456'},{fee:-1},{'q-basil':100}])await admin(compare,{...basket,...invalid},422);
+ await admin(compare,{...basket,version:0},409);
+ await admin(compare,{...basket,csrf:'invalid'},403);
+ assert.equal(version(),before);
+ const id=await buy('basil',2,22700);
+ assert.equal(db.prepare('SELECT shipping_minor FROM demo_order_delivery WHERE order_id=?').get(id).shipping_minor,4900);
+});
