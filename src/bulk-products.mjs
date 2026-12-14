@@ -6,15 +6,19 @@ import {escapeHtml as h} from '../public/html.mjs';
 const columns=['sku','type','name','pack','price','shipping','weight','note','care'];
 const header=columns.join(',');
 const sample='sample-seeds,seeds,Sample seed packet,1 packet,8900,standard,,,';
-const maxRows=25,maxBytes=4096,lifetime=10*60*1000,secret=randomBytes(32);
+const maxRows=100,maxBytes=256*1024,lifetime=10*60*1000,secret=randomBytes(32);
+
+// URL encoding can require three bytes per UTF-8 byte. Leave room for form fields.
+export const bulkFormBytes=3*maxBytes+4096;
 
 function owner(user){if(user.role!=='owner')throw fail(403,'Only the owner can import draft products.');}
 function source(input){
- if(typeof input!=='string'||Buffer.byteLength(input)>maxBytes)throw fail(422,'Use a CSV of up to 4 KB.');
- return input.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').replace(/^(?:[ \t]*\n)+/,'');
+ const normalized=typeof input==='string'?input.replace(/\r\n/g,'\n'):null;
+ if(normalized===null||Buffer.byteLength(normalized)>maxBytes)throw fail(422,'Use a CSV of up to 256 KiB.');
+ return normalized.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').replace(/^(?:[ \t]*\n)+/,'');
 }
 function parse(raw){
- const rows=csvRows(raw);
+ const rows=csvRows(raw,false,true);
  const headings=rows.shift();
  if(!headings||headings.length!==columns.length||headings.some((item,i)=>item.trim()!==columns[i]))
   throw fail(422,'Use the exact column headings shown in the bulk import screen.');
@@ -40,12 +44,13 @@ const csrf=user=>`<input type="hidden" name="csrf" value="${h(user.csrf)}">`;
 export function importPanel(user){
  owner(user);
  return `<p>Create private drafts for new products. This tool never overwrites or publishes a listing.</p>
- <p>Use up to ${maxRows} rows and 4 KB per batch. The first row must contain these column headings in order. Keep the optional columns even when blank.</p>
+ <p>Use up to ${maxRows} product rows and 256 KiB per batch. The first row must contain these column headings in order. Keep the optional columns even when blank.</p>
  <pre>${header}\n${sample}</pre>
+ <p><a download="sample-draft-products.csv" href="data:text/csv;charset=utf-8,${encodeURIComponent(header+'\r\n'+sample+'\r\n')}">Download sample CSV</a></p>
  <p><strong>Type:</strong> ${h(Object.keys(types).join(', '))}. <strong>Shipping:</strong> ${h(shippingClasses.join(', '))}.</p>
  <p><strong>Price:</strong> whole paise, so 8900 means ₹89. <strong>Weight:</strong> whole grams, optional. Note and care are optional. Do not paste private customer or supplier details.</p>
  <form method="post" action="/admin/bulk-products/preview">${csrf(user)}
- <label id="draft-csv-file-label" hidden>Choose a small CSV file<input id="draft-csv-file" type="file" accept=".csv,text/csv"></label>
+ <label id="draft-csv-file-label" hidden>Choose a CSV file<input data-max-bytes="${maxBytes}" id="draft-csv-file" type="file" accept=".csv,text/csv"></label>
  <p id="draft-csv-status" role="status"></p>
  <label>Product CSV<textarea id="draft-csv-text" name="csv" rows="8" maxlength="${maxBytes}" required></textarea></label>
  <button>Preview draft products</button></form><script type="module" src="/bulk-products.js"></script>`;
@@ -56,7 +61,10 @@ export function bulkPreview(db,user,form,now){
  const rows=createCatalogueDrafts(db,user,parse(raw),{preview:true});
  const expiry=now+lifetime;
  return `<p>${rows.length} private draft(s) will be created. Nothing has been saved or published.</p>
- <ul>${rows.map(r=>`<li><strong>${h(r.name)}</strong> · ${h(r.sku)} · ${h(r.pack)} · ${r.price} paise</li>`).join('')}</ul>
+ <p>Review the numbered products. Expand a row to check shipping and optional fields.</p>
+ <ol>${rows.map(r=>`<li><details><summary><strong>${h(r.name)}</strong> · ${h(r.sku)} · ${r.price} paise</summary>
+ <p>${h(r.type)} · ${h(r.pack)} · Shipping: ${h(r.shipping)}${r.weight===null?'':' · '+r.weight+' g'}</p>
+ ${r.note?`<p>Note: ${h(r.note)}</p>`:''}${r.care?`<p>Care: ${h(r.care)}</p>`:''}</details></li>`).join('')}</ol>
  <form method="post" action="/admin/bulk-products/create">${csrf(user)}
  <textarea class="bulk-confirm-csv" name="csv" hidden>${h(raw)}</textarea>
  <input type="hidden" name="signature" value="${sign(user,raw,expiry)}">
