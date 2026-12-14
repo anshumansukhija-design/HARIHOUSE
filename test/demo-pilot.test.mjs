@@ -182,6 +182,14 @@ test('unsaved delivery edit compares the same synthetic basket and leaves checko
  await admin(compare,{...basket,version:0},409);
  await admin(compare,{...basket,csrf:'invalid'},403);
  assert.equal(version(),before);
+ await admin('/admin/delivery-save',edit);
+ const page=await (await get('/admin/delivery-review',owner)).text();
+ const proof=page.match(/name="review" value="([^"]+)"/)[1];
  const id=await buy('basil',2,22700);
  assert.equal(db.prepare('SELECT shipping_minor FROM demo_order_delivery WHERE order_id=?').get(id).shipping_minor,4900);
+ await admin('/admin/delivery-publish',{version:2,review:proof,confirm:'on'});
+ const later=await buy('basil',2,25700);
+ const charge=db.prepare('SELECT shipping_minor FROM demo_order_delivery WHERE order_id=?');
+ assert.equal(charge.get(later).shipping_minor,7900);
+ assert.equal(charge.get(id).shipping_minor,4900);
 });
