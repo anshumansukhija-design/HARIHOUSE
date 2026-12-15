@@ -320,6 +320,13 @@ test('owner corrects a demo parcel with private history and stale-form protectio
  const order=()=>db.prepare('SELECT * FROM orders WHERE id=?').get(id);
  const progress=()=>db.prepare('SELECT * FROM order_progress WHERE order_id=?').get(id);
  const data=order(),step=progress(),stock=physicalStock(db,'basil');
+ const queue='/admin/orders';
+ const search=reference=>queue+'?parcel='+encodeURIComponent(reference);
+ const matches=async(url,cookie=owner)=>(await (await get(url,cookie)).text()).includes('href="'+path+'"');
+ assert.equal(await matches(search('test-421'),staffCookie),true);
+ assert.equal(await matches(search('TEST-42')),false);
+ await request(search('https://example.invalid'),{headers:{cookie:owner}},422);
+ await request(search('TEST-421'),{},401);
  const applied=await admin(change,fields);
  assert.equal(applied.headers.get('location'),path);
  await admin(change,{...fields,demo_parcel_reference:'STALE-1'},409);
@@ -327,6 +334,11 @@ test('owner corrects a demo parcel with private history and stale-form protectio
  assert.match(privatePage,/Transposed digits/);
  assert.match(privatePage,/TEST-421/);
  assert.match(privatePage,/TEST-412/);
+ assert.equal(await matches(search('TEST-421')),false);
+ assert.equal(await matches(search('test-412')+'&state=dispatched'),true);
+ assert.equal(await matches(search('test-412')+'&state=packed'),false);
+ const results=await (await get(search('test-412'),owner)).text();
+ assert.match(results,/href="[^"]*parcel=test-412[^"]*">Dispatched · 1/);
  const own=await (await get(buyer,shopper)).text();
  assert.match(own,/TEST-412/);
  assert.doesNotMatch(own,/TEST-421|Transposed digits|pilot-owner/);
