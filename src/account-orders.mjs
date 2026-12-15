@@ -17,6 +17,8 @@ const detailPath=new RegExp('^'+ordersPath+'/('+idPattern+')(/print)?$');
 const supportPath=new RegExp('^'+ordersPath+'/('+idPattern+')/support$');
 const cancelPath=new RegExp('^'+ordersPath+'/('+idPattern+')/(request-cancellation|item-cancellation)$');
 const limit=20;
+const orderFilters={active:'In progress',delivered:'Delivered',cancelled:'Cancelled'};
+const filterStates={active:['placed','packing','packed','dispatched'],delivered:['delivered'],cancelled:['cancelled']};
 const date=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'});
 const inr=new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'});
 const notFound='<h1>Order not found</h1><p>This order is not available in your account.</p><a href="/account/orders">Back to My Orders</a>';
@@ -29,7 +31,8 @@ function progressPanel(db,id,placedAt){
  <ol>${events.map(({label,at})=>`<li><strong>${h(label)}</strong> · <time datetime="${h(at.replace(' ','T')+'Z')}">${h(formatDate(at))}</time></li>`).join('')}</ol></section>`;
 }
 
-function list(db,profile,after){
+function list(db,profile,after,filter){
+ const states=filter?filterStates[filter]:[];
  let cursor;
  if(after!==null){
   if(!idOnly.test(after))return null;
@@ -40,8 +43,8 @@ function list(db,profile,after){
   o.subtotal_minor+d.shipping_minor-coalesce(c.discount_minor,0) AS total_minor
   FROM demo_account_orders a JOIN orders o ON o.id=a.order_id JOIN demo_order_states p ON p.order_id=o.id
   LEFT JOIN demo_order_delivery d ON d.order_id=o.id LEFT JOIN demo_coupon_uses c ON c.order_id=o.id
-  WHERE a.profile_id=? ${cursor?'AND (o.created_at,o.id)<(?,?)':''}
-  ORDER BY o.created_at DESC,o.id DESC LIMIT ?`).all(profile,...(cursor?[cursor.created_at,cursor.id]:[]),limit+1);
+  WHERE a.profile_id=? ${states.length?'AND p.state IN ('+states.map(()=>'?').join(',')+')':''} ${cursor?'AND (o.created_at,o.id)<(?,?)':''}
+  ORDER BY o.created_at DESC,o.id DESC LIMIT ?`).all(profile,...states,...(cursor?[cursor.created_at,cursor.id]:[]),limit+1);
 }
 
 const cancellationMessages={
@@ -127,18 +130,30 @@ export async function accountOrders(db,req,res,path,headers,now,enabled){
    return res.writeHead(303,{...headers,'Cache-Control':'private, no-store','X-Robots-Tag':'noindex, nofollow',Location:ordersPath+'/'+id}).end();
   }
   if(path===ordersPath){
-   const after=new URL(req.url,'http://localhost').searchParams.get('after');
-   const rows=list(db,shopper.id,after);
+   const params=new URL(req.url,'http://localhost').searchParams;
+   const after=params.get('after'),filter=params.get('status')??'';
+   if(filter&&!Object.hasOwn(orderFilters,filter))return reply(422,'My Orders',
+    '<h1>My Orders</h1><p>Choose a valid order status.</p><a href="/account/orders">Back to My Orders</a>');
+   const url=(cursor=null)=>{
+    const query=new URLSearchParams();
+    if(filter)query.set('status',filter);
+    if(cursor)query.set('after',cursor);
+    return ordersPath+(query.size?'?'+query:'');
+   };
+   const rows=list(db,shopper.id,after,filter);
    if(!rows)return reply(404,'My Orders',notFound);
    const visible=rows.slice(0,limit);
    return reply(200,'My Orders',`<a href="/account">Back to account</a><h1>My Orders</h1>
    <p>Only demo orders placed while signed in to this account appear here. No payment is taken and nothing ships.</p>
+   <form method="get" action="${ordersPath}"><label>Order status <select name="status"><option value="">All orders</option>
+   ${Object.entries(orderFilters).map(([value,label])=>`<option value="${value}"${filter===value?' selected':''}>${label}</option>`).join('')}</select></label> <button>Filter orders</button>
+   ${filter?` <a href="${ordersPath}">Clear filter</a>`:''}</form>
    ${visible.length?`<ul class="summary-lines">${visible.map(row=>`<li><div><strong><a href="${ordersPath}/${h(row.id)}">Demo order ${h(row.id.slice(0,8).toUpperCase())}</a></strong>
     <span>${h(formatDate(row.created_at))} · ${h(labels[row.state])}</span></div>
     <strong>${row.total_minor===null?'Total unavailable':inr.format(row.total_minor/100)}</strong></li>`).join('')}</ul>`:
-    after!==null?'<p>No more orders.</p>':'<p>You have no demo orders yet. <a href="/#cart">Open your account cart</a>.</p>'}
-   <nav class="order-summary-controls" aria-label="Order history pages">${after!==null?'<a href="/account/orders">Newest orders</a>':''}
-   ${rows.length>limit?`<a href="${ordersPath}?after=${h(visible.at(-1).id)}">Older orders</a>`:''}</nav>`);
+    after!==null?'<p>No more orders.</p>':filter?'<p>No demo orders match this status.</p>':'<p>You have no demo orders yet. <a href="/#cart">Open your account cart</a>.</p>'}
+   <nav class="order-summary-controls" aria-label="Order history pages">${after!==null?`<a href="${h(url())}">Newest orders</a>`: ''}
+   ${rows.length>limit?`<a href="${h(url(visible.at(-1).id))}">Older orders</a>`:''}</nav>`);
   }
   const match=detailPath.exec(path);
   if(!match)return reply(404,'Order not found',notFound);
