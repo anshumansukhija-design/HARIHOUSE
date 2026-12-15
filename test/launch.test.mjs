@@ -38,7 +38,12 @@ test('launch readiness is private, read-only, current, and never reports demo se
   assert.match(guide,/Skip the order-dependent steps/);
   assert.doesNotMatch(guide,/<form|href="\/account/);
   assert.equal((guide.match(/<li><h2>/g)??[]).length,8);
-  for(const [,url] of guide.matchAll(/href="([^"]+)"/g)){
+  assert.match(guide,/Place three separate demo orders/);
+  assert.match(guide,/Start packing in batches/);
+  assert.match(guide,/Review marking this batch packed/);
+  assert.match(guide,/sort=packed-oldest/);
+  for(const [,href] of guide.matchAll(/href="([^"]+)"/g)){
+   const url=href.replaceAll('&amp;','&');
    const destination=await get(url,owner);
    assert.equal(destination.status,200,url);await destination.text();
   }
