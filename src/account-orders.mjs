@@ -6,7 +6,7 @@ import {currentCancellationConditions,requestCancellationConditions,cancellation
 import {fail} from './catalogue.mjs';
 import {requireShopper,requireShopperWrite} from './shopper-data.mjs';
 import {accountOrderSummary} from './order-summary.mjs';
-import {labels,requestStatus,requestAccountCancellation} from './orders.mjs';
+import {demoParcelDetails,labels,requestStatus,requestAccountCancellation} from './orders.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 import {summaryMarkup} from '../public/order-summary.mjs';
 
@@ -140,7 +140,7 @@ export async function accountOrders(db,req,res,path,headers,now,enabled){
   const controls=print?`<a href="${ordersPath}/${id}">Back to order</a><button id="summary-print" type="button" class="pill" hidden>Print or save as PDF</button>`:
    `<a href="${ordersPath}">Back to My Orders</a><a href="${ordersPath}/${id}/print">Open printable summary</a><a href="${ordersPath}/${id}/support">Get help with this order</a>`;
   return reply(200,'Demo order summary',`<nav class="order-summary-controls" aria-label="Order controls">${controls}</nav>
-  <article>${summaryMarkup(order)}<p><strong>Order status:</strong> ${h(labels[order.state])}</p></article>${print?'':cancellationPanel(db,order,id,shopper.csrf,requestStatus(db,id),now())}${print?'':itemPanel(db,id,shopper.csrf,now())}`,Boolean(print));
+  <article>${summaryMarkup(order)}<p><strong>Order status:</strong> ${h(labels[order.state])}</p>${print?'':demoParcelDetails(db,id)}</article>${print?'':cancellationPanel(db,order,id,shopper.csrf,requestStatus(db,id),now())}${print?'':itemPanel(db,id,shopper.csrf,now())}`,Boolean(print));
  }catch(error){
   if(error.status===401)return reply(401,'Sign in to My Orders','<h1>Sign in to view your orders</h1><p>Orders are linked to your account, not this device.</p><a href="/account">Go to account sign-in</a>');
   if(error.status===404)return reply(404,'Order not found',notFound);

@@ -12,7 +12,8 @@ async function pilot(t){
  const dir=await mkdtemp(join(tmpdir(),'hari-pilot-'));
  const dbPath=join(dir,'pilot.sqlite'),db=openDatabase(dbPath);
  const inbox=await openCapture();
- const app=createApp({dbPath,customerOtpEnabled:true,smtpTestPort:inbox.port,integrationEnv:{}});
+ let now=Date.now();
+ const app=createApp({dbPath,now:()=>now,customerOtpEnabled:true,smtpTestPort:inbox.port,integrationEnv:{}});
  await new Promise(resolve=>app.listen(0,'127.0.0.1',resolve));
  t.after(async()=>{
   await new Promise(resolve=>app.close(resolve));
@@ -33,11 +34,14 @@ async function pilot(t){
  const owner=cookie(await form('/admin/login',{code:issueTicket(db,'pilot-owner','owner')}),'__Host-hari');
  const adminCsrf=(await (await get('/admin',owner)).text()).match(/name="csrf" value="([^"]+)"/)[1];
  const admin=(path,data,status)=>form(path,{csrf:adminCsrf,...data},owner,status);
- const challenge=cookie(await form('/account/request',{profile:'sample-gardener'}),'__Host-hari-otp');
- assert.equal(inbox.samples.length,1);
- const message=Buffer.from(inbox.samples[0].split('\r\n\r\n')[1],'base64').toString();
- const code=message.match(/Demo sign-in code: (\d{6})/)[1];
- const shopper=cookie(await form('/account/verify',{code},challenge),'__Host-hari-shopper');
+ async function signIn(profile){
+  now+=31_000;
+  const challenge=cookie(await form('/account/request',{profile}),'__Host-hari-otp');
+  const message=Buffer.from(inbox.samples.at(-1).split('\r\n\r\n')[1],'base64').toString();
+  const code=message.match(/Demo sign-in code: (\d{6})/)[1];
+  return cookie(await form('/account/verify',{code},challenge),'__Host-hari-shopper');
+ }
+ const shopper=await signIn('sample-gardener');
  const cart='/api/account/cart',checkout='/api/account/checkout';
  const {csrf}=await (await get(cart,shopper)).json();
  async function buy(sku,quantity,expectedTotal){
@@ -49,7 +53,7 @@ async function pilot(t){
   assert.deepEqual(cleared.items,[]);
   return order.id;
  }
- return {request,get,form,json,owner,admin,adminCsrf,shopper,csrf,cart,buy,db};
+ return {request,get,form,json,owner,admin,adminCsrf,shopper,csrf,cart,buy,db,signIn};
 }
 
 test('owner and shopper rehearse two orders, cancellation, return preview and private recovery',async t=>{
@@ -250,4 +254,43 @@ test('deleting a narrow saved prefix previews fallback while checkout uses the p
  assert.equal(db.prepare('PRAGMA data_version').get().data_version,before);
  const updated=await (await json(cart,{id:'basil',quantity:2,revision:0},shopper,csrf,200)).json();
  await json('/api/account/checkout',{action:'review',cartRevision:updated.revision,pin:basket.pin},shopper,csrf,409);
+});
+
+test('optional parcel details are written only at demo dispatch and shown only on private order details',async t=>{
+ const {request,get,form,owner,admin,shopper,buy,db,signIn}=await pilot(t);
+ const id=await buy('basil',1,13800),path='/admin/orders/'+id,buyer='/account/orders/'+id;
+ const carrier='Sample <Carrier>',reference='DEMO_QA-42';
+ const info={demo_carrier:carrier,demo_parcel_reference:reference};
+ const stored=()=>db.prepare('SELECT carrier,reference FROM demo_parcel_details WHERE order_id=?').get(id);
+ const order=()=>db.prepare('SELECT * FROM orders WHERE id=?').get(id);
+ const snapshot=order(),stock=physicalStock(db,'basil');
+ await admin(path,{version:1,state:'packing',...info},422);
+ assert.equal(stored(),undefined);
+ await admin(path,{version:1,state:'packing'});
+ await admin(path,{version:2,state:'packed'});
+ const staff=await form('/admin/login',{code:issueTicket(db,'pilot-dispatch-staff','staff')});
+ const staffCookie=staff.headers.get('set-cookie').split(';')[0];
+ const editor=await (await get(path,staffCookie)).text();
+ assert.match(editor,/Demo parcel details/);
+ const staffCsrf=editor.match(/name="csrf" value="([^"]+)"/)[1];
+ await admin(path,{version:3,state:'dispatched',demo_carrier:carrier},422);
+ assert.equal(stored(),undefined);
+ await form(path,{csrf:staffCsrf,version:3,state:'dispatched',...info},staffCookie);
+ assert.deepEqual({...stored()},{carrier,reference});
+ await admin(path,{version:3,state:'dispatched',...info,demo_parcel_reference:'OTHER'},409);
+ assert.equal(stored().reference,reference);
+ for(const [url,cookie] of [[path,owner],[buyer,shopper]]){
+  const html=await (await get(url,cookie)).text();
+  assert.ok(html.includes(reference));
+  assert.match(html,/Sample &lt;Carrier&gt;/);
+ }
+ for(const [url,cookie] of [[buyer+'/print',shopper],[path+'/packing-slip',owner],[path+'/summary',owner]])
+  assert.ok(!(await (await get(url,cookie)).text()).includes(reference));
+ const other=await signIn('sample-balcony');
+ assert.ok(!(await (await request(buyer,{headers:{cookie:other}},404)).text()).includes(reference));
+ await request(buyer,{},401);
+ await admin(path,{version:4,state:'delivered'});
+ assert.equal(stored().reference,reference);
+ assert.deepEqual(order(),snapshot);
+ assert.deepEqual(physicalStock(db,'basil'),stock);
 });
