@@ -1,6 +1,6 @@
 import {fail} from './catalogue.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
-import {maxPackedBatch,pendingCancellationOrdersSql} from './orders.mjs';
+import {maxPackedBatch,pendingCancellationOrdersSql,dispatchQueuePath} from './orders.mjs';
 
 export const batchPackedPath='/admin/orders/batch-packed';
 export const batchStartPath='/admin/orders/batch-start';
@@ -42,6 +42,7 @@ export function batchPackedResult(rows,start=false,user){
  ${start?`<form action="${batchStartPath}" method="post">${csrf(user)}
  ${rows.map(r=>`<input type="hidden" name="order" value="${h(r.id)}">`).join('')}
  <button name="action" value="sheet">Open packing sheet for this batch</button></form>`:''}
+ ${start?'':`<p><a href="${h(dispatchQueuePath)}">Open dispatch queue</a></p>`}
  <p><a href="${start?batchStartPath:batchPackedPath}">Update another batch</a></p>${back}`;
 }
 

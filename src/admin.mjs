@@ -39,7 +39,7 @@ import {adminSitemapDownload,generateAdminSitemap,saveSitemapSettings,sitemapPan
 import {changeStorefront,renderHome,storefrontPanel} from './storefront.mjs';
 import {returnDecision,returnPanel,returnsQueue} from './returns.mjs';
 import {supportDetail,supportQueue,updateSupport} from './support.mjs';
-import {advanceOrder,addDemoParcel,correctDemoParcel,cancelOrder,declineRequest,orderDetails,ordersPanel,reviewPackedBatch,markBatchPacked} from './orders.mjs';
+import {advanceOrder,addDemoParcel,correctDemoParcel,cancelOrder,declineRequest,dispatchQueueQuery,orderDetails,ordersPanel,reviewPackedBatch,markBatchPacked} from './orders.mjs';
 import {deliveryHistory,restoreDeliveryDraft,deliveryPublicationReview,deliveryPreview,testBasket,deliveryPanel,deliveryLines,quoteDelivery,updateDelivery} from './delivery.mjs';
 import {recordMovement,inventoryOverview,stockDetail,saveReorderLevel,restockDownload} from './inventory.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
@@ -341,8 +341,14 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         return redirect('/admin/orders/'+orderRoute[1]);
       }
       if(orderRoute&&!orderRoute[2]){
-        advanceOrder(db,user,orderRoute[1],form);
-        return redirect(path);
+        const queue=dispatchQueueQuery(req);
+        try{advanceOrder(db,user,orderRoute[1],form);}
+        catch(error){
+          if(!queue||![409,422].includes(error.status))throw error;
+          return reply(error.status,screen('Order not updated',`<p role="alert">${h(error.message)}</p>
+           <a href="${path}${h(queue)}">Reopen order</a> · <a href="/admin/orders${h(queue)}">Back to dispatch queue</a>`));
+        }
+        return redirect(path+queue);
       }
       const action=parts.at(-1);
       if(path==='/admin/demo-payment/save'){
@@ -499,7 +505,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(['/parcel-add','/parcel-correction'].includes(orderRoute?.[2]))throw fail(405,'Use the parcel form on the order page.');
     if(['/item-decision','/approve-request','/decline-request','/cancel'].includes(orderRoute?.[2]))throw fail(405,'Use the cancellation form on the order page.');
     if(orderRoute?.[2]==='/summary')return reply(200,adminOrderSummary(db,orderRoute[1]));
-    if(orderRoute)return reply(200,screen(orderRoute[2]?'Packing slip':'Order '+orderRoute[1].slice(0,8).toUpperCase(),orderDetails(db,user,orderRoute[1],!!orderRoute[2])));
+    if(orderRoute)return reply(200,screen(orderRoute[2]?'Packing slip':'Order '+orderRoute[1].slice(0,8).toUpperCase(),orderDetails(db,user,orderRoute[1],!!orderRoute[2],dispatchQueueQuery(req))));
     if(path==='/admin/delivery-history')return reply(200,screen('Published rule history',deliveryHistory(db,user,req,now())));
     if(path==='/admin/delivery-review')return reply(200,screen('Review delivery changes',deliveryPublicationReview(db,user,now())));
     if(path==='/admin/delivery')return reply(200,screen('Demo delivery',deliveryPanel(db,user)));
