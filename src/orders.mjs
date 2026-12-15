@@ -275,8 +275,9 @@ function queryFor(req){
  const state=parsed.get('state')||'';
  const term=(parsed.get('q')||'').trim().toLowerCase();
  const page=Number(parsed.get('page')??1);
- const sort=parsed.get('sort')??'newest';
- if(!['newest','oldest'].includes(sort))throw fail(422,'Choose newest or oldest orders first.');
+ const order=parsed.get('sort')??'newest';
+ if(!['newest','oldest','packed-oldest'].includes(order))throw fail(422,'Choose a valid order sort.');
+ const sort=order==='packed-oldest'&&state!=='packed'?'newest':order;
  const parcel=(parsed.get('parcel')??'').trim();
  if(parcel&&!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(parcel))throw fail(422,'Search using the complete test parcel reference.');
  if(state&&!stages.includes(state))throw fail(422,'Choose a valid order status.');
@@ -295,11 +296,11 @@ function queryFor(req){
   payment:readOrderPaymentFilter(parsed)};
 }
 function orderQueueQuery({state,term,payment,sort,from,to,parcel,missingParcel,pending,page}){
- return '?'+new URLSearchParams({state,q:term,payment,...(sort==='oldest'?{sort}:{}),...(from?{from}:{}),...(to?{to}:{}),
+ return '?'+new URLSearchParams({state,q:term,payment,...(sort==='oldest'||(state==='packed'&&sort==='packed-oldest')?{sort}:{}),...(from?{from}:{}),...(to?{to}:{}),
   ...(parcel?{parcel}:{}),...(missingParcel?{missing_parcel:missingParcel}:{}),...(pending?{pending}:{}),page:String(page)});
 }
 
-export const dispatchQueuePath='/admin/orders?state=packed&sort=oldest';
+export const dispatchQueuePath='/admin/orders?state=packed&sort=packed-oldest';
 export function dispatchQueueQuery(req){
  const params=new URL(req.url,'http://localhost').searchParams;
  if(params.get('state')!=='packed')return '';
@@ -311,7 +312,9 @@ export function ordersPanel(db,req,user){
  requireOrderStaff(user);
  const filters=queryFor(req);
  const {state,term,parcel,page,payment,pending,missingParcel,from,to,sort,startUtc,endUtc}=filters;
- const direction=sort==='oldest'?'ASC':'DESC';
+ const direction=sort==='oldest'||sort==='packed-oldest'?'ASC':'DESC';
+ const packedAt=state==='packed'?`(SELECT datetime(e.at,'+330 minutes') FROM order_progress_events e
+  WHERE e.order_id=o.id AND e.version=p.version AND e.state='packed')`:'NULL';
  const missingClause="p.state='dispatched' AND parcel_details.order_id IS NULL";
  const clauses=`FROM orders o JOIN demo_order_states p ON p.order_id=o.id
    LEFT JOIN demo_order_cod pay ON pay.order_id=o.id
@@ -323,9 +326,9 @@ export function ordersPanel(db,req,user){
    AND (?='' OR cr.order_id IS NOT NULL) AND (?='' OR substr(o.id,1,length(?))=?) AND (?='' OR (${orderPaymentModeSql})=?)`;
  const params=[...(parcel?[parcel]:[]),...(from?[startUtc]:[]),...(to?[endUtc]:[]),pending,term,term,term,payment,payment];
  const rows=db.prepare(`SELECT o.id,datetime(o.created_at,'+330 minutes') AS placed_ist,o.subtotal_minor,p.state AS state,cr.order_id IS NOT NULL AS pending,
-   (${missingClause}) AS parcel_missing,
+   (${missingClause}) AS parcel_missing, ${packedAt} AS packed_ist,
    (${orderPaymentModeSql}) AS payment ${clauses} AND (?='' OR p.state=?)
-   ORDER BY o.created_at ${direction},o.id ${direction} LIMIT 21 OFFSET ?`).all(...params,state,state,(page-1)*20);
+   ORDER BY ${sort==='packed-oldest'?'packed_ist ASC NULLS LAST,':''} o.created_at ${direction},o.id ${direction} LIMIT 21 OFFSET ?`).all(...params,state,state,(page-1)*20);
  const stats=db.prepare(`SELECT p.state AS state,count(*) AS count
    ${clauses} GROUP BY p.state`).all(...params);
  const pendingTotal=db.prepare(`SELECT count(*) AS count FROM (${pendingCancellationOrdersSql})`).get().count;
@@ -344,7 +347,8 @@ export function ordersPanel(db,req,user){
  <form method="get" action="/admin/orders">
   <label>Order status<select name="state"><option value="">All statuses</option>${stages.map(s=>`<option value="${s}" ${s===state?'selected':''}>${labels[s]}</option>`).join('')}</select></label>
   ${orderPaymentFilter(payment)}
-  <label>Sort by placement date<select name="sort"><option value="newest"${sort==='newest'?' selected':''}>Newest first</option><option value="oldest"${sort==='oldest'?' selected':''}>Oldest first</option></select></label>
+  <label>Sort orders<select name="sort"><option value="newest"${sort==='newest'?' selected':''}>Newest placed first</option><option value="oldest"${sort==='oldest'?' selected':''}>Oldest placed first</option>
+  ${state==='packed'?`<option value="packed-oldest"${sort==='packed-oldest'?' selected':''}>Longest waiting since packed</option>`:''}</select></label>
   <label>Placed from (IST)<input name="from" type="date" min="2000-01-01" max="2099-12-31" value="${h(from)}"></label>
   <label>Placed through (IST)<input name="to" type="date" min="2000-01-01" max="2099-12-31" value="${h(to)}"></label>
   <label><input type="checkbox" name="pending" value="1" ${pending?'checked':''}> Pending cancellation requests only</label>
@@ -353,7 +357,7 @@ export function ordersPanel(db,req,user){
   <label><input type="checkbox" name="missing_parcel" value="1" ${missingParcel?'checked':''}> Dispatched without test parcel details only</label>
   <button>Filter orders</button>
  </form>
- ${rows.length?`<ul>${rows.slice(0,20).map(r=>`<li><a href="/admin/orders/${h(r.id)}${queue}">Demo ${short(r.id)}</a>${r.pending?' <strong class="cancel-badge">Cancellation pending</strong>':''}${r.parcel_missing?' · No test parcel details':''} · ${h(r.placed_ist)} IST · ${labels[r.state]} · ${orderPaymentLabel(r.payment)} · Items ${money(r.subtotal_minor)}</li>`).join('')}</ul>`:pending?'<p>No pending cancellation requests match these filters.</p>':'<p>No orders match.</p>'}
+ ${rows.length?`<ul>${rows.slice(0,20).map(r=>`<li><a href="/admin/orders/${h(r.id)}${queue}">Demo ${short(r.id)}</a>${r.pending?' <strong class="cancel-badge">Cancellation pending</strong>':''}${r.parcel_missing?' · No test parcel details':''} · Placed ${h(r.placed_ist)} IST · ${labels[r.state]}${state==='packed'?r.packed_ist?' at '+h(r.packed_ist)+' IST':' · Packed time not recorded':''} · ${orderPaymentLabel(r.payment)} · Items ${money(r.subtotal_minor)}</li>`).join('')}</ul>`:pending?'<p>No pending cancellation requests match these filters.</p>':'<p>No orders match.</p>'}
  <nav aria-label="Order pages">${page>1?`<a href="${h(url(page-1))}">Previous page</a> · `:''}Page ${page}${rows.length>20?` · <a href="${h(url(page+1))}">Next page</a>`:''}</nav>`;
 }
 
