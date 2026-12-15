@@ -426,7 +426,7 @@ test('owner can fill a missing test parcel on an already dispatched order withou
 });
 
 test('My Orders status filters preserve pagination and only show the signed-in shopper’s orders',async t=>{
- const {request,get,admin,shopper,buy,db,signIn}=await pilot(t);
+ const {request,get,form,admin,shopper,csrf,buy,db,signIn}=await pilot(t);
  const list='/account/orders',own=[];
  for(let i=0;i<23;i++)own.push(await buy('basil',1,13800));
  const [cancelled,delivered,dispatched]=own;
@@ -435,7 +435,7 @@ test('My Orders status filters preserve pagination and only show the signed-in s
   await admin('/admin/orders/'+delivered,{version:i+1,state});
   if(state!=='delivered')await admin('/admin/orders/'+dispatched,{version:i+1,state});
  }
- const rows=html=>Array.from(html.matchAll(/href="\/account\/orders\/([0-9a-f-]+)">Demo order/g),m=>m[1]);
+ const rows=html=>Array.from(html.matchAll(/href="\/account\/orders\/([0-9a-f-]+)(?:\?[^"]*)?">Demo order/g),m=>m[1]);
  const read=async(url,cookie=shopper)=>await (await get(url,cookie)).text();
  const version=()=>db.prepare('PRAGMA data_version').get().data_version;
  const before=version();
@@ -447,6 +447,17 @@ test('My Orders status filters preserve pagination and only show the signed-in s
  const second=await read(next);
  assert.deepEqual(new Set([...visible,...rows(second)]),new Set(own.slice(2)));
  assert.match(second,/href="\/account\/orders\?status=active">Newest orders/);
+ const follow=(html,label)=>html.match(new RegExp('href="([^"]+)">'+label+'</a>'))[1].replaceAll('&amp;','&');
+ const detail=follow(second,'Demo order '+rows(second)[0].slice(0,8).toUpperCase());
+ const order=await read(detail);
+ assert.equal(follow(order,'Back to My Orders'),next);
+ const print=await read(follow(order,'Open printable summary'));
+ assert.equal(follow(print,'Back to order'),detail);
+ const support=await read(follow(order,'Get help with this order'));
+ assert.equal(follow(support,'Back to order'),detail);
+ assert.equal(follow(support,'My Orders'),next);
+ const invalid=await read(list+'/'+delivered+'?status=prototype&after=https%3A%2F%2Fexample.test');
+ assert.equal(follow(invalid,'Back to My Orders'),list);
  assert.deepEqual(rows(await read(list+'?status=delivered')),[delivered]);
  assert.deepEqual(rows(await read(list+'?status=cancelled')),[cancelled]);
  assert.equal(version(),before);
@@ -454,5 +465,12 @@ test('My Orders status filters preserve pagination and only show the signed-in s
  const other=await signIn('sample-balcony');
  assert.match(await read(list+'?status=active',other),/No demo orders match this status/);
  await request(next,{headers:{cookie:other}},404);
+ await request(detail,{headers:{cookie:other}},404);
+ const supportAction=support.match(/<form method="post" action="([^"]+)"/)[1].replaceAll('&amp;','&');
+ const requestKey=support.match(/name="requestKey" value="([^"]+)"/)[1];
+ const opened=await form(supportAction,{csrf,requestKey,sku:'basil',quantity:1,reason:'delivery',message:'Synthetic support navigation check'},shopper);
+ const location=opened.headers.get('location');
+ assert.equal(location.split('#')[0],supportAction);
+ assert.equal(follow(await read(location.split('#')[0]),'My Orders'),next);
  await request(list+'?status=active',{},401);
 });

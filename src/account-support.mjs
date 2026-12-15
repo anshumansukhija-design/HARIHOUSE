@@ -5,11 +5,11 @@ const inr=new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'});
 const dates=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'});
 const time=value=>dates.format(new Date(value.replace(' ','T')+'Z'))+' IST';
 const safeRequest=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-export function orderSupportPage(id,csrf,{items,reasons,cases},{problem='',draft={}}={}){
+export function orderSupportPage(id,csrf,{items,reasons,cases},{problem='',draft={},query=''}={}){
  const url='/account/orders/'+encodeURIComponent(id);
  const names=new Map(items.map(x=>[x.sku,x.name]));
  const key=safeRequest.test(draft.requestKey??'')?draft.requestKey:randomUUID();
- return `<nav class="order-summary-controls" aria-label="Order support navigation"><a href="${url}">Back to order</a><a href="/account/orders">My Orders</a></nav>
+ return `<nav class="order-summary-controls" aria-label="Order support navigation"><a href="${url}${h(query)}">Back to order</a><a href="/account/orders${h(query)}">My Orders</a></nav>
  <h1>Order support</h1><p>Demo order ${h(id.slice(0,8).toUpperCase())}. Use sample details only. Do not include contact or payment information.</p>
  ${problem?`<p role="alert">${h(problem)}</p>`:''}
  <section aria-labelledby="support-history"><h2 id="support-history">Your support cases</h2>
@@ -24,7 +24,7 @@ export function orderSupportPage(id,csrf,{items,reasons,cases},{problem='',draft
  ${c.returnReview.decision?`<p class="support-message">${h(c.returnReview.decision)}</p>`:''}`:''}
  </article>`).join(''):'<p>No support cases on this order yet.</p>'}</section>
  ${items.length&&cases.length<24?`<section aria-labelledby="support-new"><h2 id="support-new">Ask about an item</h2>
- <form method="post" action="${url}/support">
+ <form method="post" action="${url}/support${h(query)}">
  <input type="hidden" name="csrf" value="${h(csrf)}"><input type="hidden" name="requestKey" value="${h(key)}">
  <label for="support-item">Item</label><select id="support-item" name="sku" required><option value="">Choose an item</option>
  ${items.map(x=>`<option value="${h(x.sku)}"${x.sku===draft.sku?' selected':''}>${h(x.name)} · ${x.quantity} ordered${x.remaining<x.quantity?' · '+x.remaining+' for delivery':''}</option>`).join('')}</select>
