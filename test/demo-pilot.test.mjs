@@ -537,3 +537,28 @@ test('Admin can start with the oldest placed demo orders and keep the sort acros
  assert.deepEqual(rows(await read(queue+'?state=packing&sort=oldest&from=2026-12-15')),[ids[22]]);
  await request(queue+'?sort=invalid',{headers:{cookie:owner}},422);
 });
+
+test('packing lists flag both kinds of pending cancellation without changing quantities or orders',async t=>{
+ const {get,request,form,admin,adminCsrf,owner,shopper,csrf,buy,db}=await pilot(t);
+ const route='/admin/orders/pick-list';
+ const whole=await buy('basil',1,13800),item=await buy('basil',2,22700);
+ const detail='/account/orders/'+whole;
+ const current=await (await get(detail,shopper)).text();
+ await form(detail+'/request-cancellation',{csrf,conditions_revision:current.match(/name="conditions_revision" value="(\d+)"/)[1],order_version:1},shopper);
+ await form('/account/orders/'+item+'/item-cancellation',{csrf,version:1,sku:'basil',units:1},shopper);
+ const snapshot=()=>db.prepare('PRAGMA data_version').get().data_version;
+ const before=snapshot();
+ const picker=async()=>await (await get(route,owner)).text();
+ const generate=async()=>await (await form(route,[['csrf',adminCsrf],['order',whole],['order',item]],owner,200)).text();
+ const reviews=html=>Array.from(html.matchAll(/href="\/admin\/orders\/([a-f0-9-]+)">Review cancellation for Demo /g),m=>m[1]).sort();
+ assert.deepEqual(reviews(await picker()),[whole,item].sort());
+ const sheet=await generate();
+ assert.match(sheet,/2 selected order\(s\) had a pending cancellation/);
+ assert.match(sheet,/2 order\(s\) · 1 SKU\(s\) · 3 unit\(s\)/);
+ assert.equal((sheet.match(/Cancellation pending\. Review before picking\./g)??[]).length,2);
+ assert.equal(snapshot(),before);
+ await request(route,{headers:{cookie:shopper}},401);
+ await admin('/admin/orders/'+whole+'/decline-request',{version:1});
+ assert.deepEqual(reviews(await picker()),[item]);
+ assert.match(await generate(),/1 selected order\(s\) had a pending cancellation/);
+});

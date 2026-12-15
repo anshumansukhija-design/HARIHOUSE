@@ -20,6 +20,7 @@ const hash=value=>createHash('sha256').update(value).digest('hex');
 const money=n=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(n/100);
 const short=id=>id.slice(0,8).toUpperCase();
 const trackingRef=id=>'DEMO-'+short(id);
+export const pendingCancellationOrdersSql="SELECT order_id FROM buyer_cancel_requests WHERE status='pending' UNION SELECT order_id FROM demo_item_requests WHERE status='pending'";
 
 export function migrateOrders(db){
  db.exec(`
@@ -296,7 +297,7 @@ export function ordersPanel(db,req,user){
  const clauses=`FROM orders o JOIN demo_order_states p ON p.order_id=o.id
    LEFT JOIN demo_order_cod pay ON pay.order_id=o.id
    LEFT JOIN demo_parcel_details parcel_details ON parcel_details.order_id=o.id
-   LEFT JOIN (SELECT order_id FROM buyer_cancel_requests WHERE status='pending' UNION SELECT order_id FROM demo_item_requests WHERE status='pending') cr ON cr.order_id=o.id
+   LEFT JOIN (${pendingCancellationOrdersSql}) cr ON cr.order_id=o.id
    WHERE 1=1 ${parcel?'AND o.id IN (SELECT order_id FROM demo_parcel_details WHERE reference COLLATE NOCASE=?)':''}
    ${missingParcel?'AND '+missingClause:''}
    ${from?'AND o.created_at>=?':''} ${to?'AND o.created_at<?':''}
@@ -308,7 +309,7 @@ export function ordersPanel(db,req,user){
    ORDER BY o.created_at ${direction},o.id ${direction} LIMIT 21 OFFSET ?`).all(...params,state,state,(page-1)*20);
  const stats=db.prepare(`SELECT p.state AS state,count(*) AS count
    ${clauses} GROUP BY p.state`).all(...params);
- const pendingTotal=db.prepare("SELECT count(*) AS count FROM (SELECT order_id FROM buyer_cancel_requests WHERE status='pending' UNION SELECT order_id FROM demo_item_requests WHERE status='pending')").get().count;
+ const pendingTotal=db.prepare(`SELECT count(*) AS count FROM (${pendingCancellationOrdersSql})`).get().count;
  const missingTotal=db.prepare(`SELECT count(*) AS count FROM demo_order_states p
    LEFT JOIN demo_parcel_details parcel_details ON parcel_details.order_id=p.order_id WHERE ${missingClause}`).get().count;
  const url=(n,current=state,onlyPending=pending)=>'/admin/orders?'+new URLSearchParams({state:current,q:term,payment,...(sort==='oldest'?{sort}:{}),...(from?{from}:{}),...(to?{to}:{}),...(parcel?{parcel}:{}),...(missingParcel?{missing_parcel:missingParcel}:{}),...(onlyPending?{pending:onlyPending}:{}),page:String(n)});
