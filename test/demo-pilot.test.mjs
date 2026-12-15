@@ -347,3 +347,35 @@ test('owner corrects a demo parcel with private history and stale-form protectio
  assert.deepEqual(progress(),step);
  assert.deepEqual(physicalStock(db,'basil'),stock);
 });
+
+test('Admin can find dispatched demo orders without optional parcel details',async t=>{
+ const {request,get,owner,admin,buy,db}=await pilot(t);
+ const ids=[]; // Orders are placed sequentially from one shopper cart.
+ for(let i=0;i<3;i++)ids.push(await buy('basil',1,13800));
+ const paths=ids.map(id=>'/admin/orders/'+id);
+ for(const path of paths){
+  await admin(path,{state:'packing',version:1});
+  await admin(path,{state:'packed',version:2});
+ }
+ await admin(paths[0],{state:'dispatched',version:3});
+ await admin(paths[1],{state:'dispatched',version:3,demo_carrier:'Sample carrier',demo_parcel_reference:'TEST-18'});
+ const yard='/admin/orders',filter=yard+'?missing_parcel=1';
+ const version=()=>db.prepare('PRAGMA data_version').get().data_version;
+ const before=version();
+ const html=await (await get(filter,owner)).text();
+ assert.match(html,/Dispatched without test parcel details \(1 overall\)/);
+ assert.match(html,/No test parcel details/);
+ assert.ok(html.includes('href="'+paths[0]+'"'));
+ for(const path of paths.slice(1))assert.ok(!html.includes('href="'+path+'"'));
+ assert.match(html,/name="missing_parcel" value="1" checked/);
+ assert.match(html,/href="[^"]*missing_parcel=1[^"]*">Dispatched · 1/);
+ assert.match(await (await get(filter+'&state=packed',owner)).text(),/No orders match/);
+ assert.match(await (await get(filter+'&parcel=TEST-18',owner)).text(),/No orders match/);
+ await request(yard+'?missing_parcel=yes',{headers:{cookie:owner}},422);
+ await request(filter,{},401);
+ assert.equal(version(),before);
+ await admin(paths[0],{state:'delivered',version:4});
+ const after=await (await get(filter,owner)).text();
+ assert.match(after,/Dispatched without test parcel details \(0 overall\)/);
+ assert.match(after,/No orders match/);
+});
