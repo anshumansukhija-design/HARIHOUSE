@@ -299,13 +299,15 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         return redirect(path);
       }
       if(path===batchPackedPath||path===batchStartPath){
-        const start=path===batchStartPath;
+        const start=path===batchStartPath,action=form.get('action');
         try{
-          if(form.get('action')==='review')return reply(200,screen('Review packing update',batchPackedReview(user,reviewPackedBatch(db,user,form,start),start)));
-          if(form.get('action')==='confirm')return reply(200,screen('Packing updated',batchPackedResult(markBatchPacked(db,user,form,start),start)));
+          if(start&&action==='sheet')return reply(200,packingList(db,user,form,{packingOnly:true}));
+          if(action==='review')return reply(200,screen('Review packing update',batchPackedReview(user,reviewPackedBatch(db,user,form,start),start)));
+          if(action==='confirm')return reply(200,screen('Packing updated',batchPackedResult(markBatchPacked(db,user,form,start),start,user)));
           throw fail(422,'Choose review or confirm.');
         }catch(error){
           if(!error.status)throw error;
+          if(start&&action==='sheet')return reply(error.status,screen('Packing list not generated',`<p role="alert">${h(error.message)}</p><a href="/admin/orders/pick-list?skip_pending=1">Open packing list</a>`));
           return reply(error.status,screen('Packing was not updated',`<p role="alert">${h(error.message)}</p><a href="${path}">Choose orders again</a>`));
         }
       }

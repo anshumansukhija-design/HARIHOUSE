@@ -37,8 +37,11 @@ export function batchPackedReview(user,rows,start=false){
  <button name="action" value="confirm">${start?'Start packing selected orders':'Mark selected orders packed'}</button></form>`;
 }
 
-export function batchPackedResult(rows,start=false){
+export function batchPackedResult(rows,start=false,user){
  return `<p><strong>${rows.length} order(s) ${start?'moved to Packing.':'marked Packed.'}</strong> No orders were dispatched.</p>${list(rows)}
+ ${start?`<form action="${batchStartPath}" method="post">${csrf(user)}
+ ${rows.map(r=>`<input type="hidden" name="order" value="${h(r.id)}">`).join('')}
+ <button name="action" value="sheet">Open packing sheet for this batch</button></form>`:''}
  <p><a href="${start?batchStartPath:batchPackedPath}">Update another batch</a></p>${back}`;
 }
 
