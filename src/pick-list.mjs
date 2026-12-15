@@ -1,5 +1,6 @@
 import {fail} from './catalogue.mjs';
 import {labels,pendingCancellationOrdersSql} from './orders.mjs';
+import {batchPackedPath} from './batch-packed.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 
 const path='/admin/orders/pick-list',maxOrders=15,pageSize=25;
@@ -56,7 +57,7 @@ export function pickListPanel(db,req,user){
 }
 
 function collect(db,ids,packingOnly){
- const selected=db.prepare(`SELECT o.id,${state} AS state,${pending},
+ const selected=db.prepare(`SELECT o.id,${state} AS state,p.version,${pending},
    i.product_id AS sku,i.name,i.remaining AS quantity ${from}
    LEFT JOIN demo_order_line_units i ON i.order_id=o.id AND i.remaining>0 WHERE o.id IN (${ids.map(()=>'?').join(',')})
    ORDER BY o.created_at,o.id,i.product_id`).all(...ids);
@@ -64,7 +65,7 @@ function collect(db,ids,packingOnly){
  const stale=()=>fail(409,packingOnly?'A selected order is no longer in Packing. No sheet was generated.':'An order is no longer eligible. Choose the orders again.');
  for(const r of selected){
   if(!(packingOnly?r.state==='packing':openStates.has(r.state))||r.sku===null)throw stale();
-  if(!orders.has(r.id))orders.set(r.id,{id:r.id,state:r.state,cancellationPending:Boolean(r.cancellation_pending),lines:[]});
+  if(!orders.has(r.id))orders.set(r.id,{id:r.id,state:r.state,version:r.version,cancellationPending:Boolean(r.cancellation_pending),lines:[]});
   orders.get(r.id).lines.push({sku:r.sku,name:r.name,quantity:r.quantity});
   if(!counts.has(r.sku))counts.set(r.sku,{sku:r.sku,names:new Set(),units:0});
   const totals=counts.get(r.sku);
@@ -103,5 +104,12 @@ export function packingList(db,user,form,{packingOnly=false}={}){
  ${orders.map(o=>`<section class="pick-split"><h3>${h(demoRef(o.id))} · ${labels[o.state]}</h3>
  ${o.cancellationPending?`<p>${badge}</p>`:''}
  <ul>${o.lines.map(line=>`<li>${h(line.sku)} · ${h(line.name)} × ${line.quantity}</li>`).join('')}</ul></section>`).join('')}
+ ${packingOnly?`<section class="order-summary-controls" aria-label="Finish packing">
+ <form method="post" action="${batchPackedPath}">
+ <p>Once every order on this sheet is packed, review the batch before marking it Packed.</p>
+ <input type="hidden" name="csrf" value="${h(user.csrf)}">
+ ${orders.map(o=>`<input type="hidden" name="order" value="${h(o.id)}:${o.version}">`).join('')}
+ <button name="action" value="review">Review marking this batch packed</button>
+ </form></section>`:''}
  </main></body></html>`;
 }
