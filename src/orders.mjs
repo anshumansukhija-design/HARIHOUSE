@@ -36,6 +36,11 @@ export function migrateOrders(db){
     at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY(order_id,version)
   ) STRICT;
+  CREATE TABLE IF NOT EXISTS demo_parcel_details (
+    order_id TEXT PRIMARY KEY REFERENCES orders(id),
+    carrier TEXT NOT NULL CHECK(length(trim(carrier)) BETWEEN 1 AND 80),
+    reference TEXT NOT NULL CHECK(length(reference) BETWEEN 1 AND 64)
+  ) STRICT;
   CREATE TABLE IF NOT EXISTS demo_order_cancellations (
     order_id TEXT PRIMARY KEY REFERENCES orders(id),
     version INTEGER NOT NULL CHECK(version>=2),
@@ -165,7 +170,14 @@ export function advanceOrder(db,user,id,form){
    if(!state||state!==nextFor(current.state))throw fail(422,'That status is not the next packing or delivery step.');
    const note=(form.get('note')??'').trim();
    if(note.length>240||/[\x00-\x1f]/.test(note))throw fail(422,'Enter a short packing note with no control characters.');
+   const carriers=form.getAll('demo_carrier'),references=form.getAll('demo_parcel_reference');
+   const carrier=(carriers[0]??'').trim(),reference=(references[0]??'').trim();
+   if(carriers.length>1||references.length>1||Boolean(carrier)!==Boolean(reference)||
+      ((carrier||reference)&&state!=='dispatched')||carrier.length>80||/[\p{Cc}\p{Cf}]/u.test(carrier)||
+      (reference&&!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(reference)))
+    throw fail(422,'Enter both a test carrier name and a parcel reference, or leave both blank. References use letters, numbers, hyphens or underscores.');
    recordProgress(db,user,current,state,note);
+   if(carrier)db.prepare('INSERT INTO demo_parcel_details(order_id,carrier,reference) VALUES(?,?,?)').run(id,carrier,reference);
  });
 }
 
@@ -291,6 +303,13 @@ function requestPanel(db,user,order,manual){
  ${manual}</section></div>`;
 }
 
+// Only render from authenticated order detail views, after access has been checked.
+export function demoParcelDetails(db,id){
+ const parcel=db.prepare('SELECT carrier,reference FROM demo_parcel_details WHERE order_id=?').get(id);
+ return parcel?`<section><h2>Demo parcel details</h2><p>Test carrier: ${h(parcel.carrier)}</p>
+ <p>Test parcel reference: ${h(parcel.reference)}</p><p>This is not a real shipment.</p></section>`:'';
+}
+
 export function orderDetails(db,user,id,slip=false){
  const order=adminOrder(db,id);
  const coupon=savedCouponUse(db,id);
@@ -313,6 +332,7 @@ export function orderDetails(db,user,id,slip=false){
  ${itemPanel(db,id,user.csrf,null,user.role)}${cancellationEstimatePanel(db,id,order.state)}${requestPanel(db,user,order,manual)}
  ${orderPaymentChoice(db,id)==='cod-demo'?'<p>Cash-on-delivery simulation recorded. Do not collect cash.</p>':''}
  <p>Placed ${h(order.created_at)} UTC</p><p>Synthetic PIN: ${h(order.synthetic_pin??'not supplied')}${dispatched(order.state)?' · Test dispatch reference '+trackingRef(id):''}</p>
+ ${demoParcelDetails(db,id)}
  <h2>Original order items</h2><ul>${cards}</ul>
  <p>Items ${money(order.subtotal_minor)}${order.shipping_minor===null?' · No delivery quote saved':' · Delivery '+money(order.shipping_minor)+' · Total '+money(order.subtotal_minor+order.shipping_minor-(coupon?.discountMinor??0))}</p>
  ${coupon?`<p>Coupon ${h(coupon.code)} · Discount ${money(coupon.discountMinor)}</p>`:''}
@@ -322,6 +342,11 @@ export function orderDetails(db,user,id,slip=false){
  <input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="state" value="${next}">
  <input type="hidden" name="version" value="${order.version}">
  <label>Internal packing note (optional)<input name="note" maxlength="240"></label>
+ ${next==='dispatched'?`<fieldset><legend>Demo parcel details (optional)</legend>
+ <p>Enter both or leave both blank. Use test details only; this does not book a shipment or notify the shopper.</p>
+ <label>Test carrier name<input name="demo_carrier" maxlength="80"></label>
+ <label>Test parcel reference<input name="demo_parcel_reference" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_\\-]{0,63}"></label>
+ </fieldset>`:''}
  <button>Mark ${labels[next].toLowerCase()}</button>
  </form>`:order.state==='cancelled'?'<p>Do not pack or dispatch this order. Any tracked units have been returned to demo stock. No refund or message was sent.</p>':'<p>This demo workflow is complete.</p>'}
 
