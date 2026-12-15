@@ -510,3 +510,30 @@ test('Admin demo order queue filters by inclusive India placement dates',async t
  const shopperView=await request(queue+'?'+range,{headers:{cookie:shopper}},401);
  assert.doesNotMatch(await shopperView.text(),new RegExp(placed[1]));
 });
+
+test('Admin can start with the oldest placed demo orders and keep the sort across pages',async t=>{
+ const {request,get,admin,buy,owner,db}=await pilot(t);
+ const queue='/admin/orders',ids=[];
+ for(let i=0;i<23;i++)ids.push(await buy('basil',1,13800));
+ const set=db.prepare('UPDATE orders SET created_at=? WHERE id=?');
+ ids.forEach((id,i)=>set.run('2026-12-15 10:00:'+String(Math.max(i-1,0)).padStart(2,'0'),id));
+ await admin(queue+'/'+ids[22],{state:'packing',version:1});
+ const placed=[...ids.slice(0,2).sort(),...ids.slice(2,22)];
+ const read=async path=>(await (await get(path,owner)).text());
+ const rows=html=>Array.from(html.matchAll(/href="\/admin\/orders\/([a-f0-9-]+)">Demo /g),m=>m[1]);
+ const follow=(html,label)=>html.match(new RegExp('href="([^"]+)">'+label+'</a>'))[1].replaceAll('&amp;','&');
+ const defaultPage=await read(queue);
+ assert.deepEqual(rows(defaultPage),[ids[22],...placed.toReversed().slice(0,19)]);
+ const oldest=await read(follow(defaultPage,'Oldest placed orders'));
+ assert.match(oldest,/value="oldest" selected/);
+ assert.deepEqual(rows(oldest),placed.slice(0,20));
+ const next=follow(oldest,'Next page');
+ const params=new URL(next,'http://localhost').searchParams;
+ assert.equal(params.get('sort'),'oldest');
+ assert.equal(params.get('state'),'placed');
+ const second=await read(next);
+ assert.deepEqual(rows(second),placed.slice(20));
+ assert.deepEqual(rows(await read(follow(second,'Previous page'))),placed.slice(0,20));
+ assert.deepEqual(rows(await read(queue+'?state=packing&sort=oldest&from=2026-12-15')),[ids[22]]);
+ await request(queue+'?sort=invalid',{headers:{cookie:owner}},422);
+});

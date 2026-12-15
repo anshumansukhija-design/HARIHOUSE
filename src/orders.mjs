@@ -269,6 +269,8 @@ function queryFor(req){
  const state=parsed.get('state')||'';
  const term=(parsed.get('q')||'').trim().toLowerCase();
  const page=Number(parsed.get('page')??1);
+ const sort=parsed.get('sort')??'newest';
+ if(!['newest','oldest'].includes(sort))throw fail(422,'Choose newest or oldest orders first.');
  const parcel=(parsed.get('parcel')??'').trim();
  if(parcel&&!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(parcel))throw fail(422,'Search using the complete test parcel reference.');
  if(state&&!stages.includes(state))throw fail(422,'Choose a valid order status.');
@@ -282,13 +284,14 @@ function queryFor(req){
  const from=parsed.get('from')??'',to=parsed.get('to')??'';
  const first=from?dayStart(from):null,last=to?dayStart(to):null;
  if(first!==null&&last!==null&&last<first)throw fail(422,'Choose a through date on or after the from date.');
- return {state,term,parcel,page,pending,missingParcel,from,to,
+ return {state,term,parcel,page,pending,missingParcel,from,to,sort,
   startUtc:first===null?null:dbTime(first-india),endUtc:last===null?null:dbTime(last+day-india),
   payment:readOrderPaymentFilter(parsed)};
 }
 export function ordersPanel(db,req,user){
  requireOrderStaff(user);
- const {state,term,parcel,page,payment,pending,missingParcel,from,to,startUtc,endUtc}=queryFor(req);
+ const {state,term,parcel,page,payment,pending,missingParcel,from,to,sort,startUtc,endUtc}=queryFor(req);
+ const direction=sort==='oldest'?'ASC':'DESC';
  const missingClause="p.state='dispatched' AND parcel_details.order_id IS NULL";
  const clauses=`FROM orders o JOIN demo_order_states p ON p.order_id=o.id
    LEFT JOIN demo_order_cod pay ON pay.order_id=o.id
@@ -302,23 +305,25 @@ export function ordersPanel(db,req,user){
  const rows=db.prepare(`SELECT o.id,datetime(o.created_at,'+330 minutes') AS placed_ist,o.subtotal_minor,p.state AS state,cr.order_id IS NOT NULL AS pending,
    (${missingClause}) AS parcel_missing,
    (${orderPaymentModeSql}) AS payment ${clauses} AND (?='' OR p.state=?)
-   ORDER BY o.created_at DESC,o.id DESC LIMIT 21 OFFSET ?`).all(...params,state,state,(page-1)*20);
+   ORDER BY o.created_at ${direction},o.id ${direction} LIMIT 21 OFFSET ?`).all(...params,state,state,(page-1)*20);
  const stats=db.prepare(`SELECT p.state AS state,count(*) AS count
    ${clauses} GROUP BY p.state`).all(...params);
  const pendingTotal=db.prepare("SELECT count(*) AS count FROM (SELECT order_id FROM buyer_cancel_requests WHERE status='pending' UNION SELECT order_id FROM demo_item_requests WHERE status='pending')").get().count;
  const missingTotal=db.prepare(`SELECT count(*) AS count FROM demo_order_states p
    LEFT JOIN demo_parcel_details parcel_details ON parcel_details.order_id=p.order_id WHERE ${missingClause}`).get().count;
- const url=(n,current=state,onlyPending=pending)=>'/admin/orders?'+new URLSearchParams({state:current,q:term,payment,...(from?{from}:{}),...(to?{to}:{}),...(parcel?{parcel}:{}),...(missingParcel?{missing_parcel:missingParcel}:{}),...(onlyPending?{pending:onlyPending}:{}),page:String(n)});
+ const url=(n,current=state,onlyPending=pending)=>'/admin/orders?'+new URLSearchParams({state:current,q:term,payment,...(sort==='oldest'?{sort}:{}),...(from?{from}:{}),...(to?{to}:{}),...(parcel?{parcel}:{}),...(missingParcel?{missing_parcel:missingParcel}:{}),...(onlyPending?{pending:onlyPending}:{}),page:String(n)});
  return `<p>Local demo orders only. No payment is taken and nothing ships.</p>
  ${user.role==='owner'?'<p><a href="/admin/reports/cancellations">Cancellation report</a></p>':''}
  <nav aria-label="Cancellation review"><a href="${h(url(1,state,'1'))}">Pending cancellation requests (${pendingTotal} overall)</a> · <a href="/admin/orders">View all orders</a></nav>
  <p><a href="/admin/orders?missing_parcel=1">Dispatched without test parcel details (${missingTotal} overall)</a>. Test parcel details are optional.</p>
  <p><a href="/admin/orders/pick-list">Build a batch packing list</a> · <a href="/admin/orders/batch-packed">Mark orders packed in batches</a></p>
+ <p><a href="/admin/orders?state=placed&amp;sort=oldest">Oldest placed orders</a></p>
  <ul>${stages.map(s=>`<li><a href="${h(url(1,s))}">${labels[s]} · ${stats.find(r=>r.state===s)?.count??0}</a></li>`).join('')}</ul>
  <p><a href="${cancellationSettingsPath}">Cancellation conditions settings (owner)</a></p>
  <form method="get" action="/admin/orders">
   <label>Order status<select name="state"><option value="">All statuses</option>${stages.map(s=>`<option value="${s}" ${s===state?'selected':''}>${labels[s]}</option>`).join('')}</select></label>
   ${orderPaymentFilter(payment)}
+  <label>Sort by placement date<select name="sort"><option value="newest"${sort==='newest'?' selected':''}>Newest first</option><option value="oldest"${sort==='oldest'?' selected':''}>Oldest first</option></select></label>
   <label>Placed from (IST)<input name="from" type="date" min="2000-01-01" max="2099-12-31" value="${h(from)}"></label>
   <label>Placed through (IST)<input name="to" type="date" min="2000-01-01" max="2099-12-31" value="${h(to)}"></label>
   <label><input type="checkbox" name="pending" value="1" ${pending?'checked':''}> Pending cancellation requests only</label>
