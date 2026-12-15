@@ -31,14 +31,22 @@ function progressPanel(db,id,placedAt){
  <ol>${events.map(({label,at})=>`<li><strong>${h(label)}</strong> · <time datetime="${h(at.replace(' ','T')+'Z')}">${h(formatDate(at))}</time></li>`).join('')}</ol></section>`;
 }
 
+function orderCursor(db,profile,after){
+ if(!after||!idOnly.test(after))return null;
+ return db.prepare('SELECT o.id,o.created_at FROM demo_account_orders a JOIN orders o ON o.id=a.order_id WHERE a.profile_id=? AND o.id=?').get(profile,after);
+}
+
+function historyQuery(filter,after){
+ const query=new URLSearchParams();
+ if(filter)query.set('status',filter);
+ if(after)query.set('after',after);
+ return query.size?'?'+query:'';
+}
+
 function list(db,profile,after,filter){
  const states=filter?filterStates[filter]:[];
- let cursor;
- if(after!==null){
-  if(!idOnly.test(after))return null;
-  cursor=db.prepare('SELECT o.id,o.created_at FROM demo_account_orders a JOIN orders o ON o.id=a.order_id WHERE a.profile_id=? AND o.id=?').get(profile,after);
-  if(!cursor)return null;
- }
+ const cursor=orderCursor(db,profile,after);
+ if(after!==null&&!cursor)return null;
  return db.prepare(`SELECT o.id,o.created_at,p.state,
   o.subtotal_minor+d.shipping_minor-coalesce(c.discount_minor,0) AS total_minor
   FROM demo_account_orders a JOIN orders o ON o.id=a.order_id JOIN demo_order_states p ON p.order_id=o.id
@@ -102,9 +110,13 @@ export async function accountOrders(db,req,res,path,headers,now,enabled){
  }
  try{
   const shopper=requireShopper(db,req,now,enabled);
+  const params=new URL(req.url,'http://localhost').searchParams;
+  const after=params.get('after'),filter=params.get('status')??'';
+  // Only known filters and cursors owned by this shopper can enter a return link.
+  const context=()=>historyQuery(Object.hasOwn(orderFilters,filter)?filter:'',orderCursor(db,shopper.id,after)?after:null);
   if(support){
-   const [,id]=support,view=(status=200,problem='',draft)=>reply(status,'Order support',
-    orderSupportPage(id,shopper.csrf,accountSupport(db,shopper.id,id),{problem,draft}));
+   const [,id]=support,query=context(),view=(status=200,problem='',draft)=>reply(status,'Order support',
+    orderSupportPage(id,shopper.csrf,accountSupport(db,shopper.id,id),{problem,draft,query}));
    if(req.method==='GET')return view();
    const form=await orderForm(req,8192),tokens=form.getAll('csrf'),fresh=requireShopper(db,req,now,enabled);
    requireShopperWrite(req,fresh,tokens.length===1?tokens[0]:null);
@@ -114,7 +126,7 @@ export async function accountOrders(db,req,res,path,headers,now,enabled){
    try{
     const {data}=openAccountSupportCase(db,fresh.id,id,draft);
     return res.writeHead(303,{...headers,'Cache-Control':'private, no-store','X-Robots-Tag':'noindex, nofollow',
-     Location:ordersPath+'/'+id+'/support#case-'+data.id}).end();
+     Location:ordersPath+'/'+id+'/support'+query+'#case-'+data.id}).end();
    }catch(error){
     if([409,422,429].includes(error.status))return view(error.status,error.message,draft);
     throw error;
@@ -130,16 +142,9 @@ export async function accountOrders(db,req,res,path,headers,now,enabled){
    return res.writeHead(303,{...headers,'Cache-Control':'private, no-store','X-Robots-Tag':'noindex, nofollow',Location:ordersPath+'/'+id}).end();
   }
   if(path===ordersPath){
-   const params=new URL(req.url,'http://localhost').searchParams;
-   const after=params.get('after'),filter=params.get('status')??'';
    if(filter&&!Object.hasOwn(orderFilters,filter))return reply(422,'My Orders',
     '<h1>My Orders</h1><p>Choose a valid order status.</p><a href="/account/orders">Back to My Orders</a>');
-   const url=(cursor=null)=>{
-    const query=new URLSearchParams();
-    if(filter)query.set('status',filter);
-    if(cursor)query.set('after',cursor);
-    return ordersPath+(query.size?'?'+query:'');
-   };
+   const url=(cursor=null)=>ordersPath+historyQuery(filter,cursor);
    const rows=list(db,shopper.id,after,filter);
    if(!rows)return reply(404,'My Orders',notFound);
    const visible=rows.slice(0,limit);
@@ -148,7 +153,7 @@ export async function accountOrders(db,req,res,path,headers,now,enabled){
    <form method="get" action="${ordersPath}"><label>Order status <select name="status"><option value="">All orders</option>
    ${Object.entries(orderFilters).map(([value,label])=>`<option value="${value}"${filter===value?' selected':''}>${label}</option>`).join('')}</select></label> <button>Filter orders</button>
    ${filter?` <a href="${ordersPath}">Clear filter</a>`:''}</form>
-   ${visible.length?`<ul class="summary-lines">${visible.map(row=>`<li><div><strong><a href="${ordersPath}/${h(row.id)}">Demo order ${h(row.id.slice(0,8).toUpperCase())}</a></strong>
+   ${visible.length?`<ul class="summary-lines">${visible.map(row=>`<li><div><strong><a href="${ordersPath}/${h(row.id)}${h(historyQuery(filter,after))}">Demo order ${h(row.id.slice(0,8).toUpperCase())}</a></strong>
     <span>${h(formatDate(row.created_at))} · ${h(labels[row.state])}</span></div>
     <strong>${row.total_minor===null?'Total unavailable':inr.format(row.total_minor/100)}</strong></li>`).join('')}</ul>`:
     after!==null?'<p>No more orders.</p>':filter?'<p>No demo orders match this status.</p>':'<p>You have no demo orders yet. <a href="/#cart">Open your account cart</a>.</p>'}
@@ -159,8 +164,9 @@ export async function accountOrders(db,req,res,path,headers,now,enabled){
   if(!match)return reply(404,'Order not found',notFound);
   const [,id,print]=match;
   const order=accountOrderSummary(db,id,shopper.id);
-  const controls=print?`<a href="${ordersPath}/${id}">Back to order</a><button id="summary-print" type="button" class="pill" hidden>Print or save as PDF</button>`:
-   `<a href="${ordersPath}">Back to My Orders</a><a href="${ordersPath}/${id}/print">Open printable summary</a><a href="${ordersPath}/${id}/support">Get help with this order</a>`;
+  const query=h(context());
+  const controls=print?`<a href="${ordersPath}/${id}${query}">Back to order</a><button id="summary-print" type="button" class="pill" hidden>Print or save as PDF</button>`:
+   `<a href="${ordersPath}${query}">Back to My Orders</a><a href="${ordersPath}/${id}/print${query}">Open printable summary</a><a href="${ordersPath}/${id}/support${query}">Get help with this order</a>`;
   return reply(200,'Demo order summary',`<nav class="order-summary-controls" aria-label="Order controls">${controls}</nav>
   <article>${summaryMarkup(order)}<p><strong>Order status:</strong> ${h(labels[order.state])}</p>${print?'':progressPanel(db,id,order.placedAt)+demoParcelDetails(db,id)}</article>${print?'':cancellationPanel(db,order,id,shopper.csrf,requestStatus(db,id),now())}${print?'':itemPanel(db,id,shopper.csrf,now())}`,Boolean(print));
  }catch(error){
