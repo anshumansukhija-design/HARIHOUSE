@@ -17,6 +17,7 @@ const detailPath=new RegExp('^'+ordersPath+'/('+idPattern+')(/print)?$');
 const supportPath=new RegExp('^'+ordersPath+'/('+idPattern+')/support$');
 const cancelPath=new RegExp('^'+ordersPath+'/('+idPattern+')/(request-cancellation|item-cancellation)$');
 const limit=20;
+const shortReference=/^[0-9A-F]{8}$/;
 const orderFilters={active:'In progress',delivered:'Delivered',cancelled:'Cancelled'};
 const filterStates={active:['placed','packing','packed','dispatched'],delivered:['delivered'],cancelled:['cancelled']};
 const date=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'});
@@ -36,14 +37,15 @@ function orderCursor(db,profile,after){
  return db.prepare('SELECT o.id,o.created_at FROM demo_account_orders a JOIN orders o ON o.id=a.order_id WHERE a.profile_id=? AND o.id=?').get(profile,after);
 }
 
-function historyQuery(filter,after){
+function historyQuery(filter,after,reference){
  const query=new URLSearchParams();
  if(filter)query.set('status',filter);
+ if(reference)query.set('reference',reference);
  if(after)query.set('after',after);
  return query.size?'?'+query:'';
 }
 
-function list(db,profile,after,filter){
+function list(db,profile,after,filter,reference){
  const states=filter?filterStates[filter]:[];
  const cursor=orderCursor(db,profile,after);
  if(after!==null&&!cursor)return null;
@@ -52,7 +54,8 @@ function list(db,profile,after,filter){
   FROM demo_account_orders a JOIN orders o ON o.id=a.order_id JOIN demo_order_states p ON p.order_id=o.id
   LEFT JOIN demo_order_delivery d ON d.order_id=o.id LEFT JOIN demo_coupon_uses c ON c.order_id=o.id
   WHERE a.profile_id=? ${states.length?'AND p.state IN ('+states.map(()=>'?').join(',')+')':''} ${cursor?'AND (o.created_at,o.id)<(?,?)':''}
-  ORDER BY o.created_at DESC,o.id DESC LIMIT ?`).all(profile,...states,...(cursor?[cursor.created_at,cursor.id]:[]),limit+1);
+  ${reference?'AND substr(o.id,1,8)=?':''}
+  ORDER BY o.created_at DESC,o.id DESC LIMIT ?`).all(profile,...states,...(cursor?[cursor.created_at,cursor.id]:[]),...(reference?[reference.toLowerCase()]:[]),limit+1);
 }
 
 const cancellationMessages={
@@ -112,8 +115,9 @@ export async function accountOrders(db,req,res,path,headers,now,enabled){
   const shopper=requireShopper(db,req,now,enabled);
   const params=new URL(req.url,'http://localhost').searchParams;
   const after=params.get('after'),filter=params.get('status')??'';
+  const reference=(params.get('reference')??'').trim().toUpperCase();
   // Only known filters and cursors owned by this shopper can enter a return link.
-  const context=()=>historyQuery(Object.hasOwn(orderFilters,filter)?filter:'',orderCursor(db,shopper.id,after)?after:null);
+  const context=()=>historyQuery(Object.hasOwn(orderFilters,filter)?filter:'',orderCursor(db,shopper.id,after)?after:null,shortReference.test(reference)?reference:'');
   if(support){
    const [,id]=support,query=context(),view=(status=200,problem='',draft)=>reply(status,'Order support',
     orderSupportPage(id,shopper.csrf,accountSupport(db,shopper.id,id),{problem,draft,query}));
@@ -144,19 +148,24 @@ export async function accountOrders(db,req,res,path,headers,now,enabled){
   if(path===ordersPath){
    if(filter&&!Object.hasOwn(orderFilters,filter))return reply(422,'My Orders',
     '<h1>My Orders</h1><p>Choose a valid order status.</p><a href="/account/orders">Back to My Orders</a>');
-   const url=(cursor=null)=>ordersPath+historyQuery(filter,cursor);
-   const rows=list(db,shopper.id,after,filter);
+   if(reference&&!shortReference.test(reference))return reply(422,'My Orders',
+    '<h1>My Orders</h1><p>Enter the eight-character reference shown on your order, such as A1B2C3D4.</p><a href="/account/orders">Back to My Orders</a>');
+   const url=(cursor=null)=>ordersPath+historyQuery(filter,cursor,reference);
+   const rows=list(db,shopper.id,after,filter,reference);
    if(!rows)return reply(404,'My Orders',notFound);
    const visible=rows.slice(0,limit);
    return reply(200,'My Orders',`<a href="/account">Back to account</a><h1>My Orders</h1>
    <p>Only demo orders placed while signed in to this account appear here. No payment is taken and nothing ships.</p>
-   <form method="get" action="${ordersPath}"><label>Order status <select name="status"><option value="">All orders</option>
-   ${Object.entries(orderFilters).map(([value,label])=>`<option value="${value}"${filter===value?' selected':''}>${label}</option>`).join('')}</select></label> <button>Filter orders</button>
-   ${filter?` <a href="${ordersPath}">Clear filter</a>`:''}</form>
-   ${visible.length?`<ul class="summary-lines">${visible.map(row=>`<li><div><strong><a href="${ordersPath}/${h(row.id)}${h(historyQuery(filter,after))}">Demo order ${h(row.id.slice(0,8).toUpperCase())}</a></strong>
+   <form method="get" action="${ordersPath}">
+   <label>Order reference <input name="reference" type="search" value="${h(reference)}" maxlength="32" autocomplete="off" spellcheck="false" aria-describedby="order-reference-hint"></label>
+   <small id="order-reference-hint">Use the eight characters shown on your order.</small>
+   <label>Order status <select name="status"><option value="">All orders</option>
+   ${Object.entries(orderFilters).map(([value,label])=>`<option value="${value}"${filter===value?' selected':''}>${label}</option>`).join('')}</select></label> <button>Find orders</button>
+   ${filter||reference?` <a href="${ordersPath}">Clear filters</a>`:''}</form>
+   ${visible.length?`<ul class="summary-lines">${visible.map(row=>`<li><div><strong><a href="${ordersPath}/${h(row.id)}${h(historyQuery(filter,after,reference))}">Demo order ${h(row.id.slice(0,8).toUpperCase())}</a></strong>
     <span>${h(formatDate(row.created_at))} · ${h(labels[row.state])}</span></div>
     <strong>${row.total_minor===null?'Total unavailable':inr.format(row.total_minor/100)}</strong></li>`).join('')}</ul>`:
-    after!==null?'<p>No more orders.</p>':filter?'<p>No demo orders match this status.</p>':'<p>You have no demo orders yet. <a href="/#cart">Open your account cart</a>.</p>'}
+    after!==null?'<p>No more orders.</p>':reference?'<p>No demo orders match this search.</p>':filter?'<p>No demo orders match this status.</p>':'<p>You have no demo orders yet. <a href="/#cart">Open your account cart</a>.</p>'}
    <nav class="order-summary-controls" aria-label="Order history pages">${after!==null?`<a href="${h(url())}">Newest orders</a>`: ''}
    ${rows.length>limit?`<a href="${h(url(visible.at(-1).id))}">Older orders</a>`:''}</nav>`);
   }
