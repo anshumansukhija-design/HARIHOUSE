@@ -602,7 +602,9 @@ test('packing staff can exclude pending cancellations and stale selections gener
 
 test('starting packing in a batch protects pending cancellations and reviewed quantities',async t=>{
  const {request,get,form,admin,owner,shopper,csrf,buy,db}=await pilot(t);
- const route='/admin/orders/batch-start',state=id=>db.prepare('SELECT state,version FROM demo_order_states WHERE order_id=?').get(id);
+ const guide=await (await get('/admin/launch/pilot',owner)).text();
+ const guideLink=label=>guide.match(new RegExp('href="([^"]+)">'+label+'</a>'))[1].replaceAll('&amp;','&');
+ const route=guideLink('Start packing in batches'),state=id=>db.prepare('SELECT state,version FROM demo_order_states WHERE order_id=?').get(id);
  const a=await buy('basil',1,13800),b=await buy('basil',1,13800),c=await buy('basil',2,22700);
  const staff=await form('/admin/login',{code:issueTicket(db,'batch-start-staff','staff')});
  const cookie=staff.headers.get('set-cookie').split(';')[0];
@@ -678,7 +680,18 @@ test('starting packing in a batch protects pending cancellations and reviewed qu
  assert.match(await (await packedPost('confirm',selections(fresh),200,'on')).text(),/1 order\(s\) marked Packed/);
  assert.equal(state(c).state,'packed');
  assert.equal(state(b).state,'placed');
+ const dispatch=await (await get(guideLink('Dispatch queue'),cookie)).text();
+ assert.match(dispatch,/Packed at .* IST/);
+ const cLink=dispatch.match(new RegExp('href="([^"]+)"[^>]*>Demo '+c.slice(0,8).toUpperCase()+'</a>'))[1].replaceAll('&amp;','&');
+ const shipped=await admin(cLink,{state:'dispatched',version:state(c).version,demo_carrier:'Pilot carrier',demo_parcel_reference:'PILOT-BATCH'});
+ assert.equal(shipped.headers.get('location'),cLink);
+ await admin(cLink,{state:'delivered',version:state(c).version});
+ const delivered=await (await get(buyer(c),shopper)).text();
+ assert.match(delivered,/Order status:<\/strong> Delivered/);
+ assert.match(delivered,/PILOT-BATCH/);
  assert.deepEqual(ledger(),before);
+ await admin(adminOrder(b)+'/approve-request',{version:state(b).version});
+ assert.equal(state(b).state,'cancelled');
 });
 
 test('dispatch keeps the packed queue filters and page before and after an order update',async t=>{

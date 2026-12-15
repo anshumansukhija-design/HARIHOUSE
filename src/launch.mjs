@@ -2,6 +2,8 @@ import {fail} from './catalogue.mjs';
 import {publishedStockCounts} from './inventory.mjs';
 import {deliveryState} from './delivery.mjs';
 import {sitemapReadiness} from './sitemap.mjs';
+import {batchStartPath} from './batch-packed.mjs';
+import {dispatchQueuePath} from './orders.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 
 const launchGaps=[
@@ -66,7 +68,7 @@ export function launchPanel(db,user,context){
  ];
  return `<p class="launch-banner"><strong>Not ready for real orders.</strong> This build can take demo orders only. This page cannot enable live selling.</p>
  <p>A read-only snapshot of local settings. It does not contact providers, check the public internet or record approval.</p>
- <p><a href="/admin/launch/pilot">Demo pilot walkthrough</a> · Rehearse a sample order from checkout through owner review.</p>
+ <p><a href="/admin/launch/pilot">Demo pilot walkthrough</a> · Rehearse checkout, batch packing, dispatch and cancellation with sample orders.</p>
  <h2>What you can review now</h2>${cards(local)}
  <h2>Required before launch</h2>${cards(launchGaps.map(([title,desc,path,link])=>[title,'Outstanding',desc,path,link]))}`;
 }
@@ -77,15 +79,20 @@ export function pilotPanel(user,{customerOtpEnabled,smtpCapturePort}){
  return `<p><a href="/admin/launch">Back to Launch readiness</a></p>
  <p>Use a local store containing only synthetic records. Follow each check manually. Opening this guide creates no orders and records no pass or approval.</p>
  <ol>
- <li><h2>Choose the sample item</h2><p>Open the <a href="/admin">catalogue</a> and choose a published variant. Find that SKU in <a href="/admin/inventory">SKU inventory</a>. For two one-unit orders, choose a tracked SKU with at least two available units and conditions that allow cancellation before packing. Check its name and price in the <a href="/">storefront</a>.</p></li>
+ <li><h2>Choose the sample item</h2><p>Open the <a href="/admin">catalogue</a> and choose a published variant. Find that SKU in <a href="/admin/inventory">SKU inventory</a>. For three one-unit orders, choose a tracked SKU with at least three available units and conditions that allow cancellation before packing. Check its name and price in the <a href="/">storefront</a>.</p></li>
  <li><h2>Check synthetic delivery</h2><p>In <a href="/admin/delivery">Demo delivery rules</a>, inspect the published rule for test PIN 000000. Check that it allows the sample item's shipping class and parcel weight. In the storefront basket, compare the quoted fee with the published rule. A blocked quote stops the ordering steps.</p></li>
  <li><h2>Sign in as a sample shopper</h2><p>${shopperReady?
  'Local sample sign-in and a capture port are configured. Open <a href="/account">Demo account</a>, choose a sample profile and request a code. Read it in the local test inbox and verify that the account shows the selected profile. If the inbox is unavailable, pause the order steps.':
  'Sample sign-in or the local capture inbox is off. Skip the order-dependent steps until both are configured and the inbox is accessible.'} Checkout requires a shopper account. An Admin session cannot place a shopper order, and guest checkout is unavailable.</p></li>
- <li><h2>Place two separate demo orders</h2><p>While signed in, check out one unit with the test PIN and demo payment option. If prompted for a checkout code, use the local inbox. Repeat with a new basket. In ${shopperReady?'<a href="/account/orders">My Orders</a>':'My Orders'}, check for two distinct references, each Placed, with the selected SKU, price and delivery fee. Keep the second order Placed.</p></li>
- <li><h2>Pack and dispatch the first order</h2><p>Find the first reference in <a href="/admin/orders">Demo orders</a>. Start packing, check the packing slip, then mark it Packed, Dispatched and Delivered in order. Reopen the first order in My Orders and compare its status. Nothing ships.</p></li>
- <li><h2>Cancel the second order before packing</h2><p>From My Orders, open the second reference and request whole-order cancellation. Find it under <a href="/admin/orders?pending=1">Pending cancellation requests</a>. Verify it is still Placed before approving. Check that it leaves the pending list, My Orders shows Cancelled, and only the cancelled tracked unit is credited in SKU inventory.</p></li>
- <li><h2>Review a support case and return estimate</h2><p>On the delivered order in My Orders, open a damaged-item case for one unit using a synthetic description. In <a href="/admin/support">Order support</a>, start review, add a shopper-visible reply and propose a return for the eligible unit. Inspect the proposal in <a href="/admin/returns">Return reviews</a> and compare the item, quantity and saved estimate with the order. Check the public reply in My Orders. This preview moves no money.</p></li>
+ <li><h2>Place three separate demo orders</h2><p>While signed in, check out one unit with the test PIN and demo payment option. If prompted for a checkout code, use the local inbox. Repeat twice with a new basket each time. In ${shopperReady?'<a href="/account/orders">My Orders</a>':'My Orders'}, write down the three references and check the item, price, delivery fee and Placed status. Request whole-order cancellation for the third order, but leave it pending for now.</p></li>
+ <li><h2>Rehearse batch packing and dispatch</h2>
+ <ol>
+ <li>Open <a href="${batchStartPath}">Start packing in batches</a>. Check that the order with a pending cancellation cannot be selected. Select only your first two references, review the list and confirm that packing has started.</li>
+ <li>Choose <strong>Open packing sheet for this batch</strong>. Check two orders and two units, with one unit per order. When both sample orders are packed, use <strong>Review marking this batch packed</strong> on the sheet and confirm. Neither review nor printing changes an order.</li>
+ <li>Open the <a href="${h(dispatchQueuePath)}">Dispatch queue</a>. Check the packed times in IST. Open each of your two packed orders and mark it Dispatched, then Delivered. Optionally enter a fake carrier and a test parcel reference on one order. Reopen both from My Orders to confirm progress. Nothing ships and no notification is sent.</li>
+ </ol></li>
+ <li><h2>Review the third order’s cancellation</h2><p>Find the third reference under <a href="/admin/orders?pending=1">Pending cancellation requests</a>. Verify it is still Placed before approving. Check that it leaves the pending list, My Orders shows Cancelled, and only the cancelled tracked unit is credited in SKU inventory.</p></li>
+ <li><h2>Review a support case and return estimate</h2><p>On one delivered order in My Orders, open a damaged-item case for one unit using a synthetic description. In <a href="/admin/support">Order support</a>, start review, add a shopper-visible reply and propose a return for the eligible unit. Inspect the proposal in <a href="/admin/returns">Return reviews</a> and compare the item, quantity and saved estimate with the order. Check the public reply in My Orders. This preview moves no money.</p></li>
  <li><h2>Rehearse a private backup</h2><p>After a fresh owner sign-in, open <a href="/admin/operations-backup">Demo operations backup</a>. Download the synthetic backup, keep it offline, select that file and check it. Run the local recovery rehearsal and inspect its record summary. The rehearsal rebuilds temporary records and leaves the current store in place. It excludes accounts and photos.</p></li>
  </ol><p>The pilot can demonstrate local workflows only. Real identity, message delivery, carrier service, payments, refunds and full production recovery require separate verification. Review the outstanding items in Launch readiness.</p>`;
 }
