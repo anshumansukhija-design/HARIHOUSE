@@ -294,9 +294,23 @@ function queryFor(req){
   startUtc:first===null?null:dbTime(first-india),endUtc:last===null?null:dbTime(last+day-india),
   payment:readOrderPaymentFilter(parsed)};
 }
+function orderQueueQuery({state,term,payment,sort,from,to,parcel,missingParcel,pending,page}){
+ return '?'+new URLSearchParams({state,q:term,payment,...(sort==='oldest'?{sort}:{}),...(from?{from}:{}),...(to?{to}:{}),
+  ...(parcel?{parcel}:{}),...(missingParcel?{missing_parcel:missingParcel}:{}),...(pending?{pending}:{}),page:String(page)});
+}
+
+export const dispatchQueuePath='/admin/orders?state=packed&sort=oldest';
+export function dispatchQueueQuery(req){
+ const params=new URL(req.url,'http://localhost').searchParams;
+ if(params.get('state')!=='packed')return '';
+ try{return orderQueueQuery(queryFor(req));}
+ catch(error){if(error.status!==422)throw error;return '';}
+}
+
 export function ordersPanel(db,req,user){
  requireOrderStaff(user);
- const {state,term,parcel,page,payment,pending,missingParcel,from,to,sort,startUtc,endUtc}=queryFor(req);
+ const filters=queryFor(req);
+ const {state,term,parcel,page,payment,pending,missingParcel,from,to,sort,startUtc,endUtc}=filters;
  const direction=sort==='oldest'?'ASC':'DESC';
  const missingClause="p.state='dispatched' AND parcel_details.order_id IS NULL";
  const clauses=`FROM orders o JOIN demo_order_states p ON p.order_id=o.id
@@ -317,13 +331,14 @@ export function ordersPanel(db,req,user){
  const pendingTotal=db.prepare(`SELECT count(*) AS count FROM (${pendingCancellationOrdersSql})`).get().count;
  const missingTotal=db.prepare(`SELECT count(*) AS count FROM demo_order_states p
    LEFT JOIN demo_parcel_details parcel_details ON parcel_details.order_id=p.order_id WHERE ${missingClause}`).get().count;
- const url=(n,current=state,onlyPending=pending)=>'/admin/orders?'+new URLSearchParams({state:current,q:term,payment,...(sort==='oldest'?{sort}:{}),...(from?{from}:{}),...(to?{to}:{}),...(parcel?{parcel}:{}),...(missingParcel?{missing_parcel:missingParcel}:{}),...(onlyPending?{pending:onlyPending}:{}),page:String(n)});
+ const url=(n,current=state,onlyPending=pending)=>'/admin/orders'+orderQueueQuery({...filters,state:current,pending:onlyPending,page:n});
+ const queue=state==='packed'?h(orderQueueQuery(filters)):'';
  return `<p>Local demo orders only. No payment is taken and nothing ships.</p>
  ${user.role==='owner'?'<p><a href="/admin/reports/cancellations">Cancellation report</a></p>':''}
  <nav aria-label="Cancellation review"><a href="${h(url(1,state,'1'))}">Pending cancellation requests (${pendingTotal} overall)</a> · <a href="/admin/orders">View all orders</a></nav>
  <p><a href="/admin/orders?missing_parcel=1">Dispatched without test parcel details (${missingTotal} overall)</a>. Test parcel details are optional.</p>
  <p><a href="/admin/orders/pick-list">Build a batch packing list</a> · <a href="/admin/orders/batch-start">Start packing in batches</a> · <a href="/admin/orders/batch-packed">Mark orders packed in batches</a></p>
- <p><a href="/admin/orders?state=placed&amp;sort=oldest">Oldest placed orders</a></p>
+ <p><a href="/admin/orders?state=placed&amp;sort=oldest">Oldest placed orders</a> · <a href="${h(dispatchQueuePath)}">Dispatch queue: packed orders</a></p>
  <ul>${stages.map(s=>`<li><a href="${h(url(1,s))}">${labels[s]} · ${stats.find(r=>r.state===s)?.count??0}</a></li>`).join('')}</ul>
  <p><a href="${cancellationSettingsPath}">Cancellation conditions settings (owner)</a></p>
  <form method="get" action="/admin/orders">
@@ -338,7 +353,7 @@ export function ordersPanel(db,req,user){
   <label><input type="checkbox" name="missing_parcel" value="1" ${missingParcel?'checked':''}> Dispatched without test parcel details only</label>
   <button>Filter orders</button>
  </form>
- ${rows.length?`<ul>${rows.slice(0,20).map(r=>`<li><a href="/admin/orders/${h(r.id)}">Demo ${short(r.id)}</a>${r.pending?' <strong class="cancel-badge">Cancellation pending</strong>':''}${r.parcel_missing?' · No test parcel details':''} · ${h(r.placed_ist)} IST · ${labels[r.state]} · ${orderPaymentLabel(r.payment)} · Items ${money(r.subtotal_minor)}</li>`).join('')}</ul>`:pending?'<p>No pending cancellation requests match these filters.</p>':'<p>No orders match.</p>'}
+ ${rows.length?`<ul>${rows.slice(0,20).map(r=>`<li><a href="/admin/orders/${h(r.id)}${queue}">Demo ${short(r.id)}</a>${r.pending?' <strong class="cancel-badge">Cancellation pending</strong>':''}${r.parcel_missing?' · No test parcel details':''} · ${h(r.placed_ist)} IST · ${labels[r.state]} · ${orderPaymentLabel(r.payment)} · Items ${money(r.subtotal_minor)}</li>`).join('')}</ul>`:pending?'<p>No pending cancellation requests match these filters.</p>':'<p>No orders match.</p>'}
  <nav aria-label="Order pages">${page>1?`<a href="${h(url(page-1))}">Previous page</a> · `:''}Page ${page}${rows.length>20?` · <a href="${h(url(page+1))}">Next page</a>`:''}</nav>`;
 }
 
@@ -439,13 +454,13 @@ function parcelCorrectionPanel(db,user,order){
  ${h(r.old_carrier)} / ${h(r.old_reference)} → ${h(r.new_carrier)} / ${h(r.new_reference)}</li>`).join('')}</ol>`:''}</details>`;
 }
 
-export function orderDetails(db,user,id,slip=false){
+export function orderDetails(db,user,id,slip=false,queue=''){
  const order=adminOrder(db,id);
  const coupon=savedCouponUse(db,id);
  const items=db.prepare('SELECT product_id,name,ordered,remaining,unit_minor FROM demo_order_line_units WHERE order_id=? ORDER BY product_id').all(id);
  const cards=items.filter(i=>!slip||i.remaining>0).map(i=>`<li><strong>${h(i.name)}</strong> · SKU ${h(i.product_id)} · Quantity ${slip?i.remaining:i.ordered}${slip?'':' · '+money(i.unit_minor)+' each'}</li>`).join('');
  if(slip&&order.state==='cancelled')throw fail(409,'This order was cancelled. Do not pack it.');
- if(slip)return `<a href="/admin/orders/${h(id)}">Back to order</a><p>DEMO ONLY · NOT A SHIPPING LABEL</p>
+ if(slip)return `<a href="/admin/orders/${h(id)}${h(queue)}">Back to order</a><p>DEMO ONLY · NOT A SHIPPING LABEL</p>
  <p>Order ${short(id)} · ${labels[order.state]}</p><h2>Packing checklist</h2><ul>${cards}</ul><p>Use your browser’s print command if needed. No addresses or payment information are included.</p>`;
  const events=db.prepare(`SELECT state,actor,note,at,version FROM order_progress_events WHERE order_id=?
    UNION ALL SELECT 'cancelled',actor,reason,at,version FROM demo_order_cancellations WHERE order_id=? ORDER BY version DESC`).all(id,id);
@@ -457,7 +472,7 @@ export function orderDetails(db,user,id,slip=false){
  <input type="hidden" name="version" value="${order.version}">
  <label>Internal cancellation reason<input name="reason" required maxlength="240"></label>
  <button>Confirm demo cancellation</button></form></details>`:'';
- return `<a href="/admin/orders">Back to orders</a><p>Status: <strong>${labels[order.state]}</strong> · No payment taken</p>
+ return `<a href="/admin/orders${h(queue)}">${queue?'Back to dispatch queue':'Back to orders'}</a><p>Status: <strong>${labels[order.state]}</strong> · No payment taken</p>
  ${itemPanel(db,id,user.csrf,null,user.role)}${cancellationEstimatePanel(db,id,order.state)}${requestPanel(db,user,order,manual)}
  ${orderPaymentChoice(db,id)==='cod-demo'?'<p>Cash-on-delivery simulation recorded. Do not collect cash.</p>':''}
  <p>Placed ${h(order.created_at)} UTC</p><p>Synthetic PIN: ${h(order.synthetic_pin??'not supplied')}${dispatched(order.state)?' · Test dispatch reference '+trackingRef(id):''}</p>
@@ -465,7 +480,7 @@ export function orderDetails(db,user,id,slip=false){
  <h2>Original order items</h2><ul>${cards}</ul>
  <p>Items ${money(order.subtotal_minor)}${order.shipping_minor===null?' · No delivery quote saved':' · Delivery '+money(order.shipping_minor)+' · Total '+money(order.subtotal_minor+order.shipping_minor-(coupon?.discountMinor??0))}</p>
  ${coupon?`<p>Coupon ${h(coupon.code)} · Discount ${money(coupon.discountMinor)}</p>`:''}
- <p>${order.state==='cancelled'?'':`<a href="/admin/orders/${h(id)}/packing-slip">Open demo packing slip</a> · `}<a href="/admin/orders/${h(id)}/summary">Printable order summary</a> · <a href="/admin/support?order=${h(id)}">Cases for this order</a></p>
+ <p>${order.state==='cancelled'?'':`<a href="/admin/orders/${h(id)}/packing-slip${h(queue)}">Open demo packing slip</a> · `}<a href="/admin/orders/${h(id)}/summary">Printable order summary</a> · <a href="/admin/support?order=${h(id)}">Cases for this order</a></p>
  <h2>Packing and delivery updates</h2>
  ${next?`<form method="post">
  <input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="state" value="${next}">

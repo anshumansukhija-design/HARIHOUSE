@@ -680,3 +680,41 @@ test('starting packing in a batch protects pending cancellations and reviewed qu
  assert.equal(state(b).state,'placed');
  assert.deepEqual(ledger(),before);
 });
+
+test('dispatch keeps the packed queue filters and page before and after an order update',async t=>{
+ const {request,get,admin,owner,buy,db,shopper}=await pilot(t);
+ const queue='/admin/orders',set=db.prepare('UPDATE orders SET created_at=? WHERE id=?'),ids=[];
+ for(let i=0;i<22;i++){
+  const id=await buy('basil',1,13800);
+  ids.push(id);
+  set.run('2026-12-15 10:00:'+String(i).padStart(2,'0'),id);
+  await admin(queue+'/'+id,{state:'packing',version:1});
+  await admin(queue+'/'+id,{state:'packed',version:2});
+ }
+ const follow=(html,label)=>html.match(new RegExp('href="([^"]+)">'+label+'</a>'))[1].replaceAll('&amp;','&');
+ const read=async url=>await (await get(url,owner)).text();
+ const relative=follow(await read(queue),'Dispatch queue: packed orders');
+ assert.equal(relative,queue+'?state=packed&sort=oldest');
+ const next=follow(await read(relative+'&from=2026-12-15&to=2026-12-15'),'Next page');
+ const nextParams=new URL(next,'http://localhost').searchParams;
+ for(const [k,v] of Object.entries({state:'packed',sort:'oldest',from:'2026-12-15',to:'2026-12-15',page:'2'}))
+  assert.equal(nextParams.get(k),v);
+ const open=id=>'Demo '+id.slice(0,8).toUpperCase();
+ const row=follow(await read(next),open(ids[20]));
+ const order=await read(row);
+ assert.equal(follow(order,'Back to dispatch queue'),next);
+ assert.equal(follow(await read(follow(order,'Open demo packing slip')),'Back to order'),row);
+ const invalid=await admin(row,{state:'dispatched',version:3,demo_carrier:'missing-ref'},422);
+ assert.equal(follow(await invalid.text(),'Back to dispatch queue'),next);
+ const changed=await admin(row,{state:'dispatched',version:3,demo_carrier:'Example carrier',demo_parcel_reference:'QUEUE-20'});
+ assert.equal(changed.headers.get('location'),row);
+ const after=await read(row);
+ assert.match(after,/Status: <strong>Dispatched<\/strong>/);
+ assert.equal(follow(after,'Back to dispatch queue'),next);
+ const remaining=await read(next);
+ assert.doesNotMatch(remaining,new RegExp(ids[20]));
+ assert.match(remaining,new RegExp(ids[21]));
+ const unsafe=await read(queue+'/'+ids[21]+'?state=packed&page=https%3A%2F%2Fexample.test');
+ assert.equal(follow(unsafe,'Back to orders'),queue);
+ await request(row,{headers:{cookie:shopper}},401);
+});
