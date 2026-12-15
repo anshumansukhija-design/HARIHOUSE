@@ -39,7 +39,7 @@ import {adminSitemapDownload,generateAdminSitemap,saveSitemapSettings,sitemapPan
 import {changeStorefront,renderHome,storefrontPanel} from './storefront.mjs';
 import {returnDecision,returnPanel,returnsQueue} from './returns.mjs';
 import {supportDetail,supportQueue,updateSupport} from './support.mjs';
-import {advanceOrder,cancelOrder,declineRequest,orderDetails,ordersPanel,reviewPackedBatch,markBatchPacked} from './orders.mjs';
+import {advanceOrder,correctDemoParcel,cancelOrder,declineRequest,orderDetails,ordersPanel,reviewPackedBatch,markBatchPacked} from './orders.mjs';
 import {deliveryHistory,restoreDeliveryDraft,deliveryPublicationReview,deliveryPreview,testBasket,deliveryPanel,deliveryLines,quoteDelivery,updateDelivery} from './delivery.mjs';
 import {recordMovement,inventoryOverview,stockDetail,saveReorderLevel,restockDownload} from './inventory.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
@@ -209,7 +209,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const form=post?(upload?await readReceiptUpload(req):await readForm(req,bulkImport?bulkFormBytes:csvStock?65536:16384)):null;
     if(csvStock&&!upload&&form.get('action')!=='confirm')throw fail(415,'Upload a CSV file before confirmation.');
     const parts=path.split('/').slice(2);
-    const orderRoute=/^\/admin\/orders\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(\/(?:packing-slip|summary|cancel|item-decision|approve-request|decline-request))?$/.exec(path);
+    const orderRoute=/^\/admin\/orders\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(\/(?:packing-slip|summary|parcel-correction|cancel|item-decision|approve-request|decline-request))?$/.exec(path);
     const cancellationRuleRoute=/^\/admin\/cancellation-conditions\/rules(?:\/([1-9][0-9]{0,8})(?:\/(save|publish))?)?$/.exec(path);
     const packagingPresetRoute=/^\/admin\/packaging-presets\/([1-9][0-9]{0,8})(?:\/(save|archive|restore))?$/.exec(path);
     const careTemplateRoute=/^\/admin\/care-templates\/([1-9][0-9]{0,8})(?:\/(save|archive|restore))?$/.exec(path);
@@ -309,6 +309,15 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         }
       }
       if(path==='/admin/orders/pick-list')return reply(200,packingList(db,user,form));
+      if(orderRoute?.[2]==='/parcel-correction'){
+        const location='/admin/orders/'+orderRoute[1];
+        try{correctDemoParcel(db,user,orderRoute[1],form);}
+        catch(error){
+          if(!error.status)throw error;
+          return reply(error.status,screen('Parcel details not changed',`<p role="alert">${h(error.message)}</p><a href="${location}">Reopen order</a>`));
+        }
+        return redirect(location);
+      }
       if(orderRoute?.[2]==='/item-decision'){
         decideItem(db,user,orderRoute[1],form);
         return redirect('/admin/orders/'+orderRoute[1]);
@@ -476,6 +485,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(cancellationRuleRoute&&!cancellationRuleRoute[2])return reply(200,screen('Product cancellation rules',cancellationRulePanel(db,user,cancellationRuleRoute[1]??null)));
     if(path===cancellationSettingsPath)return reply(200,screen('Cancellation conditions',cancellationConditionsPanel(db,user)));
     if(path==='/admin/orders')return reply(200,screen('Demo orders',ordersPanel(db,req,user)));
+    if(orderRoute?.[2]==='/parcel-correction')throw fail(405,'Use the parcel correction form on the order page.');
     if(['/item-decision','/approve-request','/decline-request','/cancel'].includes(orderRoute?.[2]))throw fail(405,'Use the cancellation form on the order page.');
     if(orderRoute?.[2]==='/summary')return reply(200,adminOrderSummary(db,orderRoute[1]));
     if(orderRoute)return reply(200,screen(orderRoute[2]?'Packing slip':'Order '+orderRoute[1].slice(0,8).toUpperCase(),orderDetails(db,user,orderRoute[1],!!orderRoute[2])));

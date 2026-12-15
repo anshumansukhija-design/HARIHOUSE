@@ -41,6 +41,18 @@ export function migrateOrders(db){
     carrier TEXT NOT NULL CHECK(length(trim(carrier)) BETWEEN 1 AND 80),
     reference TEXT NOT NULL CHECK(length(reference) BETWEEN 1 AND 64)
   ) STRICT;
+  CREATE TABLE IF NOT EXISTS demo_parcel_corrections (
+    order_id TEXT NOT NULL REFERENCES demo_parcel_details(order_id),
+    revision INTEGER NOT NULL CHECK(revision>=1),
+    old_carrier TEXT NOT NULL,
+    old_reference TEXT NOT NULL,
+    new_carrier TEXT NOT NULL,
+    new_reference TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    actor TEXT NOT NULL REFERENCES operators(name),
+    at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY(order_id,revision)
+  ) STRICT;
   CREATE TABLE IF NOT EXISTS demo_order_cancellations (
     order_id TEXT PRIMARY KEY REFERENCES orders(id),
     version INTEGER NOT NULL CHECK(version>=2),
@@ -161,6 +173,16 @@ function requireOrderStaff(user){
  if(!['owner','staff'].includes(user.role))throw fail(403,'Staff access required.');
 }
 
+function parcelFields(form){
+   const carriers=form.getAll('demo_carrier'),references=form.getAll('demo_parcel_reference');
+   const carrier=(carriers[0]??'').trim(),reference=(references[0]??'').trim();
+   if(carriers.length>1||references.length>1||Boolean(carrier)!==Boolean(reference)||
+      carrier.length>80||/[\p{Cc}\p{Cf}]/u.test(carrier)||
+      (reference&&!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(reference)))
+    throw fail(422,'Enter both a test carrier name and a parcel reference, or leave both blank. References use letters, numbers, hyphens or underscores.');
+   return {carrier,reference};
+}
+
 export function advanceOrder(db,user,id,form){
  requireOrderStaff(user);
  return transaction(db,()=>{
@@ -170,12 +192,8 @@ export function advanceOrder(db,user,id,form){
    if(!state||state!==nextFor(current.state))throw fail(422,'That status is not the next packing or delivery step.');
    const note=(form.get('note')??'').trim();
    if(note.length>240||/[\x00-\x1f]/.test(note))throw fail(422,'Enter a short packing note with no control characters.');
-   const carriers=form.getAll('demo_carrier'),references=form.getAll('demo_parcel_reference');
-   const carrier=(carriers[0]??'').trim(),reference=(references[0]??'').trim();
-   if(carriers.length>1||references.length>1||Boolean(carrier)!==Boolean(reference)||
-      ((carrier||reference)&&state!=='dispatched')||carrier.length>80||/[\p{Cc}\p{Cf}]/u.test(carrier)||
-      (reference&&!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(reference)))
-    throw fail(422,'Enter both a test carrier name and a parcel reference, or leave both blank. References use letters, numbers, hyphens or underscores.');
+   const {carrier,reference}=parcelFields(form);
+   if(carrier&&state!=='dispatched')throw fail(422,'Record parcel details only when dispatching.');
    recordProgress(db,user,current,state,note);
    if(carrier)db.prepare('INSERT INTO demo_parcel_details(order_id,carrier,reference) VALUES(?,?,?)').run(id,carrier,reference);
  });
@@ -310,6 +328,50 @@ export function demoParcelDetails(db,id){
  <p>Test parcel reference: ${h(parcel.reference)}</p><p>This is not a real shipment.</p></section>`:'';
 }
 
+function editableParcel(db,id){
+ return db.prepare(`SELECT p.carrier,p.reference,coalesce((SELECT max(c.revision)
+  FROM demo_parcel_corrections c WHERE c.order_id=p.order_id),0) AS revision
+  FROM demo_parcel_details p WHERE p.order_id=?`).get(id);
+}
+
+export function correctDemoParcel(db,user,id,form){
+ if(user.role!=='owner')throw fail(403,'Only the owner can correct demo parcel details.');
+ return transaction(db,()=>{
+  const order=adminOrder(db,id), parcel=editableParcel(db,id);
+  if(!dispatched(order.state)||!parcel)throw fail(409,'This order has no dispatched parcel details to correct.');
+  if(form.get('version')!==String(order.version)||form.get('parcel_revision')!==String(parcel.revision))
+   throw fail(409,'The order or parcel details changed. Reopen the order and review the current details.');
+  const {carrier,reference}=parcelFields(form);
+  const reason=(form.get('reason')??'').trim();
+  if(!carrier||!reason||reason.length>240||/[\p{Cc}\p{Cf}]/u.test(reason))
+   throw fail(422,'Enter both parcel fields and a short reason for the correction.');
+  if(carrier===parcel.carrier&&reference===parcel.reference)throw fail(422,'Change the carrier or parcel reference first.');
+  db.prepare(`INSERT INTO demo_parcel_corrections
+   (order_id,revision,old_carrier,old_reference,new_carrier,new_reference,reason,actor)
+   VALUES(?,?,?,?,?,?,?,?)`).run(id,parcel.revision+1,parcel.carrier,parcel.reference,carrier,reference,reason,user.name);
+  db.prepare('UPDATE demo_parcel_details SET carrier=?,reference=? WHERE order_id=?').run(carrier,reference,id);
+ });
+}
+
+function parcelCorrectionPanel(db,user,order){
+ if(user.role!=='owner'||!dispatched(order.state))return '';
+ const parcel=editableParcel(db,order.id);
+ if(!parcel)return '';
+ const rows=db.prepare(`SELECT revision,old_carrier,old_reference,new_carrier,new_reference,reason,actor,at
+  FROM demo_parcel_corrections WHERE order_id=? ORDER BY revision DESC LIMIT 20`).all(order.id);
+ return `<details><summary>Correct demo parcel details</summary>
+ <p>These are test details. Saving shows the correction to the signed-in shopper without changing the order status or sending a message.</p>
+ <form method="post" action="/admin/orders/${h(order.id)}/parcel-correction">
+ <input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="version" value="${order.version}">
+ <input type="hidden" name="parcel_revision" value="${parcel.revision}">
+ <label>Test carrier name<input name="demo_carrier" required maxlength="80" value="${h(parcel.carrier)}"></label>
+ <label>Test parcel reference<input name="demo_parcel_reference" required maxlength="64" value="${h(parcel.reference)}"></label>
+ <label>Internal reason<input name="reason" required maxlength="240"></label>
+ <button>Save parcel correction</button></form>
+ ${rows.length?`<h3>Recent corrections</h3><ol>${rows.map(r=>`<li>${h(r.at)} UTC · ${h(r.actor)} · ${h(r.reason)}<br>
+ ${h(r.old_carrier)} / ${h(r.old_reference)} → ${h(r.new_carrier)} / ${h(r.new_reference)}</li>`).join('')}</ol>`:''}</details>`;
+}
+
 export function orderDetails(db,user,id,slip=false){
  const order=adminOrder(db,id);
  const coupon=savedCouponUse(db,id);
@@ -332,7 +394,7 @@ export function orderDetails(db,user,id,slip=false){
  ${itemPanel(db,id,user.csrf,null,user.role)}${cancellationEstimatePanel(db,id,order.state)}${requestPanel(db,user,order,manual)}
  ${orderPaymentChoice(db,id)==='cod-demo'?'<p>Cash-on-delivery simulation recorded. Do not collect cash.</p>':''}
  <p>Placed ${h(order.created_at)} UTC</p><p>Synthetic PIN: ${h(order.synthetic_pin??'not supplied')}${dispatched(order.state)?' · Test dispatch reference '+trackingRef(id):''}</p>
- ${demoParcelDetails(db,id)}
+ ${demoParcelDetails(db,id)}${parcelCorrectionPanel(db,user,order)}
  <h2>Original order items</h2><ul>${cards}</ul>
  <p>Items ${money(order.subtotal_minor)}${order.shipping_minor===null?' · No delivery quote saved':' · Delivery '+money(order.shipping_minor)+' · Total '+money(order.subtotal_minor+order.shipping_minor-(coupon?.discountMinor??0))}</p>
  ${coupon?`<p>Coupon ${h(coupon.code)} · Discount ${money(coupon.discountMinor)}</p>`:''}
