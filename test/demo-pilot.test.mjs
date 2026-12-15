@@ -694,10 +694,10 @@ test('dispatch keeps the packed queue filters and page before and after an order
  const follow=(html,label)=>html.match(new RegExp('href="([^"]+)">'+label+'</a>'))[1].replaceAll('&amp;','&');
  const read=async url=>await (await get(url,owner)).text();
  const relative=follow(await read(queue),'Dispatch queue: packed orders');
- assert.equal(relative,queue+'?state=packed&sort=oldest');
+ assert.equal(relative,queue+'?state=packed&sort=packed-oldest');
  const next=follow(await read(relative+'&from=2026-12-15&to=2026-12-15'),'Next page');
  const nextParams=new URL(next,'http://localhost').searchParams;
- for(const [k,v] of Object.entries({state:'packed',sort:'oldest',from:'2026-12-15',to:'2026-12-15',page:'2'}))
+ for(const [k,v] of Object.entries({state:'packed',sort:'packed-oldest',from:'2026-12-15',to:'2026-12-15',page:'2'}))
   assert.equal(nextParams.get(k),v);
  const open=id=>'Demo '+id.slice(0,8).toUpperCase();
  const row=follow(await read(next),open(ids[20]));
@@ -717,4 +717,30 @@ test('dispatch keeps the packed queue filters and page before and after an order
  const unsafe=await read(queue+'/'+ids[21]+'?state=packed&page=https%3A%2F%2Fexample.test');
  assert.equal(follow(unsafe,'Back to orders'),queue);
  await request(row,{headers:{cookie:shopper}},401);
+});
+
+test('the dispatch queue prioritizes when orders were packed, not when they were placed',async t=>{
+ const {get,admin,owner,buy,db}=await pilot(t);
+ const root='/admin/orders',ids=[];
+ for(let i=0;i<4;i++){
+  const id=await buy('basil',1,13800);
+  ids.push(id);
+  db.prepare('UPDATE orders SET created_at=? WHERE id=?').run('2026-12-15 08:00:0'+i,id);
+  await admin(root+'/'+id,{state:'packing',version:1});
+  await admin(root+'/'+id,{state:'packed',version:2});
+ }
+ const packed=db.prepare("UPDATE order_progress_events SET at=? WHERE order_id=? AND state='packed'");
+ packed.run('2026-12-16 00:00:00',ids[0]);
+ packed.run('2026-12-15 18:30:00',ids[2]);
+ packed.run('2026-12-15 18:30:00',ids[3]);
+ db.prepare("DELETE FROM order_progress_events WHERE order_id=? AND state='packed'").run(ids[1]);
+ const read=async path=>await (await get(root+path,owner)).text();
+ const rows=page=>Array.from(page.matchAll(/href="\/admin\/orders\/([a-f0-9-]+)\?[^"]*">Demo /g),m=>m[1]);
+ const queue=await read('?state=packed&sort=packed-oldest');
+ assert.deepEqual(rows(queue),[ids[2],ids[3],ids[0],ids[1]]);
+ assert.match(queue,/Packed at 2026-12-16 00:00:00 IST/);
+ assert.match(queue,/Packed at 2026-12-16 05:30:00 IST/);
+ assert.match(queue,/Packed time not recorded/);
+ assert.deepEqual(rows(await read('?state=packed&sort=oldest')),ids);
+ assert.doesNotMatch(await read('?state=placed&sort=packed-oldest'),/Longest waiting since packed/);
 });
