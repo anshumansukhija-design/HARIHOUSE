@@ -482,3 +482,31 @@ test('My Orders status filters preserve pagination and only show the signed-in s
  assert.equal(follow(await read(location.split('#')[0]),'My Orders'),next);
  await request(list+'?status=active',{},401);
 });
+
+test('Admin demo order queue filters by inclusive India placement dates',async t=>{
+ const {request,get,form,owner,buy,db,shopper}=await pilot(t);
+ const queue='/admin/orders';
+ const placed=[];
+ for(let i=0;i<4;i++)placed.push(await buy('basil',1,13800));
+ const set=db.prepare('UPDATE orders SET created_at=? WHERE id=?');
+ ['2026-12-14 18:29:59','2026-12-14 18:30:00','2026-12-15 18:29:59','2026-12-15 18:30:00'].forEach((time,i)=>set.run(time,placed[i]));
+ const range='from=2026-12-15&to=2026-12-15';
+ const read=async query=>await (await get(queue+query,owner)).text();
+ const ids=html=>Array.from(html.matchAll(/href="\/admin\/orders\/([0-9a-f-]+)">Demo /g),m=>m[1]);
+ const result=await read('?'+range);
+ assert.deepEqual(ids(result),[placed[2],placed[1]]);
+ assert.match(result,/2026-12-15 00:00:00 IST/);
+ assert.match(result,/2026-12-15 23:59:59 IST/);
+ assert.match(result,/href="[^"]*state=placed[^"]*from=2026-12-15[^"]*to=2026-12-15[^"]*">Placed · 2/);
+ assert.deepEqual(ids(await read('?from=2026-12-15')),[placed[3],placed[2],placed[1]]);
+ assert.deepEqual(ids(await read('?to=2026-12-15')),[placed[2],placed[1],placed[0]]);
+ assert.deepEqual(ids(await read('?'+range+'&q='+placed[1].slice(0,8))),[placed[1]]);
+ assert.deepEqual(ids(await read('?'+range+'&state=packing')),[]);
+ for(const bad of ['from=2026-02-30','to=26-12-15','from=2026-12-16&to=2026-12-15'])
+  await request(queue+'?'+bad,{headers:{cookie:owner}},422);
+ const staff=await form('/admin/login',{code:issueTicket(db,'date-queue-staff','staff')});
+ const staffCookie=staff.headers.get('set-cookie').split(';')[0];
+ assert.deepEqual(ids(await (await get(queue+'?'+range,staffCookie)).text()),[placed[2],placed[1]]);
+ const shopperView=await request(queue+'?'+range,{headers:{cookie:shopper}},401);
+ assert.doesNotMatch(await shopperView.text(),new RegExp(placed[1]));
+});
