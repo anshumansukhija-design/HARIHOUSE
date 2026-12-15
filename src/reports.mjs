@@ -4,17 +4,10 @@ import {fail} from './catalogue.mjs';
 import {labels,stages} from './orders.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 
-const day=86_400_000, india=330*60_000, limit=5000;
-const path='/admin/reports/orders';
-const date=ms=>new Date(ms).toISOString().slice(0,10);
-const dbTime=ms=>new Date(ms).toISOString().slice(0,19).replace('T',' ');
+import {day,india,date,dbTime,dayStart} from './ist-dates.mjs';
 
-function dayStart(value){
- if(!/^20\d{2}-\d{2}-\d{2}$/.test(value))throw fail(422,'Enter valid dates between 2000 and 2099.');
- const ms=Date.parse(value+'T00:00:00Z');
- if(!Number.isFinite(ms)||date(ms)!==value)throw fail(422,'Enter a valid calendar date.');
- return ms;
-}
+const limit=5000;
+const path='/admin/reports/orders';
 
 export function reportRange(req,now,user){
  if(user.role!=='owner')throw fail(403,'Only the owner can view or export reports.');

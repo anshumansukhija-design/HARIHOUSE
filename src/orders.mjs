@@ -1,3 +1,4 @@
+import {day,india,dbTime,dayStart} from './ist-dates.mjs';
 import {cancellationEstimatePanel} from './cancellation-estimate.mjs';
 import {closeItemRequest,itemPanel,itemPending,migrateItemCancellation} from './item-cancellation.mjs';
 import {migrateProductCancellation,effectiveCancellationConditions,displayOrderCancellationRules} from './product-cancellation.mjs';
@@ -278,11 +279,16 @@ function queryFor(req){
  if(pending&&pending!=='1')throw fail(422,'Choose a valid cancellation request filter.');
  const missingParcel=parsed.get('missing_parcel')??'';
  if(missingParcel&&missingParcel!=='1')throw fail(422,'Choose a valid parcel details filter.');
- return {state,term,parcel,page,pending,missingParcel,payment:readOrderPaymentFilter(parsed)};
+ const from=parsed.get('from')??'',to=parsed.get('to')??'';
+ const first=from?dayStart(from):null,last=to?dayStart(to):null;
+ if(first!==null&&last!==null&&last<first)throw fail(422,'Choose a through date on or after the from date.');
+ return {state,term,parcel,page,pending,missingParcel,from,to,
+  startUtc:first===null?null:dbTime(first-india),endUtc:last===null?null:dbTime(last+day-india),
+  payment:readOrderPaymentFilter(parsed)};
 }
 export function ordersPanel(db,req,user){
  requireOrderStaff(user);
- const {state,term,parcel,page,payment,pending,missingParcel}=queryFor(req);
+ const {state,term,parcel,page,payment,pending,missingParcel,from,to,startUtc,endUtc}=queryFor(req);
  const missingClause="p.state='dispatched' AND parcel_details.order_id IS NULL";
  const clauses=`FROM orders o JOIN demo_order_states p ON p.order_id=o.id
    LEFT JOIN demo_order_cod pay ON pay.order_id=o.id
@@ -290,9 +296,10 @@ export function ordersPanel(db,req,user){
    LEFT JOIN (SELECT order_id FROM buyer_cancel_requests WHERE status='pending' UNION SELECT order_id FROM demo_item_requests WHERE status='pending') cr ON cr.order_id=o.id
    WHERE 1=1 ${parcel?'AND o.id IN (SELECT order_id FROM demo_parcel_details WHERE reference COLLATE NOCASE=?)':''}
    ${missingParcel?'AND '+missingClause:''}
+   ${from?'AND o.created_at>=?':''} ${to?'AND o.created_at<?':''}
    AND (?='' OR cr.order_id IS NOT NULL) AND (?='' OR substr(o.id,1,length(?))=?) AND (?='' OR (${orderPaymentModeSql})=?)`;
- const params=[...(parcel?[parcel]:[]),pending,term,term,term,payment,payment];
- const rows=db.prepare(`SELECT o.id,o.created_at,o.subtotal_minor,p.state AS state,cr.order_id IS NOT NULL AS pending,
+ const params=[...(parcel?[parcel]:[]),...(from?[startUtc]:[]),...(to?[endUtc]:[]),pending,term,term,term,payment,payment];
+ const rows=db.prepare(`SELECT o.id,datetime(o.created_at,'+330 minutes') AS placed_ist,o.subtotal_minor,p.state AS state,cr.order_id IS NOT NULL AS pending,
    (${missingClause}) AS parcel_missing,
    (${orderPaymentModeSql}) AS payment ${clauses} AND (?='' OR p.state=?)
    ORDER BY o.created_at DESC,o.id DESC LIMIT 21 OFFSET ?`).all(...params,state,state,(page-1)*20);
@@ -301,7 +308,7 @@ export function ordersPanel(db,req,user){
  const pendingTotal=db.prepare("SELECT count(*) AS count FROM (SELECT order_id FROM buyer_cancel_requests WHERE status='pending' UNION SELECT order_id FROM demo_item_requests WHERE status='pending')").get().count;
  const missingTotal=db.prepare(`SELECT count(*) AS count FROM demo_order_states p
    LEFT JOIN demo_parcel_details parcel_details ON parcel_details.order_id=p.order_id WHERE ${missingClause}`).get().count;
- const url=(n,current=state,onlyPending=pending)=>'/admin/orders?'+new URLSearchParams({state:current,q:term,payment,...(parcel?{parcel}:{}),...(missingParcel?{missing_parcel:missingParcel}:{}),...(onlyPending?{pending:onlyPending}:{}),page:String(n)});
+ const url=(n,current=state,onlyPending=pending)=>'/admin/orders?'+new URLSearchParams({state:current,q:term,payment,...(from?{from}:{}),...(to?{to}:{}),...(parcel?{parcel}:{}),...(missingParcel?{missing_parcel:missingParcel}:{}),...(onlyPending?{pending:onlyPending}:{}),page:String(n)});
  return `<p>Local demo orders only. No payment is taken and nothing ships.</p>
  ${user.role==='owner'?'<p><a href="/admin/reports/cancellations">Cancellation report</a></p>':''}
  <nav aria-label="Cancellation review"><a href="${h(url(1,state,'1'))}">Pending cancellation requests (${pendingTotal} overall)</a> · <a href="/admin/orders">View all orders</a></nav>
@@ -312,13 +319,15 @@ export function ordersPanel(db,req,user){
  <form method="get" action="/admin/orders">
   <label>Order status<select name="state"><option value="">All statuses</option>${stages.map(s=>`<option value="${s}" ${s===state?'selected':''}>${labels[s]}</option>`).join('')}</select></label>
   ${orderPaymentFilter(payment)}
+  <label>Placed from (IST)<input name="from" type="date" min="2000-01-01" max="2099-12-31" value="${h(from)}"></label>
+  <label>Placed through (IST)<input name="to" type="date" min="2000-01-01" max="2099-12-31" value="${h(to)}"></label>
   <label><input type="checkbox" name="pending" value="1" ${pending?'checked':''}> Pending cancellation requests only</label>
   <label>Order reference<input name="q" value="${h(term)}" maxlength="36"></label>
   <label>Test parcel reference (exact)<input name="parcel" value="${h(parcel)}" maxlength="64"></label>
   <label><input type="checkbox" name="missing_parcel" value="1" ${missingParcel?'checked':''}> Dispatched without test parcel details only</label>
   <button>Filter orders</button>
  </form>
- ${rows.length?`<ul>${rows.slice(0,20).map(r=>`<li><a href="/admin/orders/${h(r.id)}">Demo ${short(r.id)}</a>${r.pending?' <strong class="cancel-badge">Cancellation pending</strong>':''}${r.parcel_missing?' · No test parcel details':''} · ${h(r.created_at)} UTC · ${labels[r.state]} · ${orderPaymentLabel(r.payment)} · Items ${money(r.subtotal_minor)}</li>`).join('')}</ul>`:pending?'<p>No pending cancellation requests match these filters.</p>':'<p>No orders match.</p>'}
+ ${rows.length?`<ul>${rows.slice(0,20).map(r=>`<li><a href="/admin/orders/${h(r.id)}">Demo ${short(r.id)}</a>${r.pending?' <strong class="cancel-badge">Cancellation pending</strong>':''}${r.parcel_missing?' · No test parcel details':''} · ${h(r.placed_ist)} IST · ${labels[r.state]} · ${orderPaymentLabel(r.payment)} · Items ${money(r.subtotal_minor)}</li>`).join('')}</ul>`:pending?'<p>No pending cancellation requests match these filters.</p>':'<p>No orders match.</p>'}
  <nav aria-label="Order pages">${page>1?`<a href="${h(url(page-1))}">Previous page</a> · `:''}Page ${page}${rows.length>20?` · <a href="${h(url(page+1))}">Next page</a>`:''}</nav>`;
 }
 
