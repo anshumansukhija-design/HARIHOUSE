@@ -424,3 +424,35 @@ test('owner can fill a missing test parcel on an already dispatched order withou
  assert.deepEqual(progress(),step);
  assert.deepEqual(physicalStock(db,'basil'),stock);
 });
+
+test('My Orders status filters preserve pagination and only show the signed-in shopper’s orders',async t=>{
+ const {request,get,admin,shopper,buy,db,signIn}=await pilot(t);
+ const list='/account/orders',own=[];
+ for(let i=0;i<23;i++)own.push(await buy('basil',1,13800));
+ const [cancelled,delivered,dispatched]=own;
+ await admin('/admin/orders/'+cancelled+'/cancel',{version:1,reason:'Synthetic status filter'});
+ for(const [i,state] of ['packing','packed','dispatched','delivered'].entries()){
+  await admin('/admin/orders/'+delivered,{version:i+1,state});
+  if(state!=='delivered')await admin('/admin/orders/'+dispatched,{version:i+1,state});
+ }
+ const rows=html=>Array.from(html.matchAll(/href="\/account\/orders\/([0-9a-f-]+)">Demo order/g),m=>m[1]);
+ const read=async(url,cookie=shopper)=>await (await get(url,cookie)).text();
+ const version=()=>db.prepare('PRAGMA data_version').get().data_version;
+ const before=version();
+ const first=await read(list+'?status=active'),visible=rows(first);
+ assert.equal(visible.length,20);
+ assert.match(first,/value="active" selected/);
+ const next=first.match(/href="([^"]+)">Older orders/)[1].replaceAll('&amp;','&');
+ assert.match(next,/status=active&after=/);
+ const second=await read(next);
+ assert.deepEqual(new Set([...visible,...rows(second)]),new Set(own.slice(2)));
+ assert.match(second,/href="\/account\/orders\?status=active">Newest orders/);
+ assert.deepEqual(rows(await read(list+'?status=delivered')),[delivered]);
+ assert.deepEqual(rows(await read(list+'?status=cancelled')),[cancelled]);
+ assert.equal(version(),before);
+ await request(list+'?status=prototype',{headers:{cookie:shopper}},422);
+ const other=await signIn('sample-balcony');
+ assert.match(await read(list+'?status=active',other),/No demo orders match this status/);
+ await request(next,{headers:{cookie:other}},404);
+ await request(list+'?status=active',{},401);
+});
