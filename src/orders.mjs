@@ -209,31 +209,36 @@ export function advanceOrder(db,user,id,form){
 }
 
 export const maxPackedBatch=15;
-const packedChoice=/^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}):([1-9][0-9]{0,9})$/;
+const packedChoice=/^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}):([1-9][0-9]{0,9})(?::([1-9][0-9]{0,9}))?$/;
 
-export function reviewPackedBatch(db,user,form){
+export function reviewPackedBatch(db,user,form,start=false,confirm=false){
  requireOrderStaff(user);
  const choices=form.getAll('order'),seen=new Set();
- if(!choices.length||choices.length>maxPackedBatch)throw fail(422,'Select 1 to 15 orders currently in Packing.');
+ if(!choices.length||choices.length>maxPackedBatch)throw fail(422,start?'Select 1 to 15 placed orders.':'Select 1 to 15 orders currently in Packing.');
  return choices.map(value=>{
   const match=packedChoice.exec(value);
-  if(!match||seen.has(match[1]))throw fail(422,'Select each valid order once.');
-  const [,id,revision]=match;seen.add(id);
+  if(!match||seen.has(match[1])||Boolean(match[3])!==(start&&confirm))throw fail(422,'Select each valid order once.');
+  const [,id,revision,reviewedUnits]=match;seen.add(id);
   const row=db.prepare(`SELECT o.id,o.created_at,p.state,p.version,
    (SELECT coalesce(sum(remaining),0) FROM demo_order_line_units WHERE order_id=o.id) AS units
+   ${start?`,EXISTS(SELECT 1 FROM (${pendingCancellationOrdersSql}) cr WHERE cr.order_id=o.id) AS cancellation_pending`:''}
    FROM orders o JOIN demo_order_states p ON p.order_id=o.id WHERE o.id=?`).get(id);
-  if(!row||row.state!=='packing'||String(row.version)!==revision||row.units<1)
-   throw fail(409,'One of these orders changed or is no longer in Packing. No orders in the batch were updated.');
+  if(!row||row.state!==(start?'placed':'packing')||String(row.version)!==revision||row.units<1||
+     (start&&confirm&&String(row.units)!==reviewedUnits))
+   throw fail(409,start?'One of these orders changed or no longer awaits packing. No orders in the batch were updated.':
+    'One of these orders changed or is no longer in Packing. No orders in the batch were updated.');
+  if(start&&row.cancellation_pending)
+   throw fail(409,'A selected order has a pending cancellation. Review it first. No orders in the batch were updated.');
   return row;
  });
 }
 
-export function markBatchPacked(db,user,form){
+export function markBatchPacked(db,user,form,start=false){
  requireOrderStaff(user);
  if(form.get('reviewed')!=='on')throw fail(422,'Confirm that you reviewed the selected orders.');
  return transaction(db,()=>{
-  const rows=reviewPackedBatch(db,user,form);
-  for(const row of rows)recordProgress(db,user,row,'packed','Marked packed in a reviewed batch.');
+  const rows=reviewPackedBatch(db,user,form,start,true);
+  for(const row of rows)recordProgress(db,user,row,start?'packing':'packed',start?'Started packing in a reviewed batch.':'Marked packed in a reviewed batch.');
   return rows;
  });
 }
@@ -317,7 +322,7 @@ export function ordersPanel(db,req,user){
  ${user.role==='owner'?'<p><a href="/admin/reports/cancellations">Cancellation report</a></p>':''}
  <nav aria-label="Cancellation review"><a href="${h(url(1,state,'1'))}">Pending cancellation requests (${pendingTotal} overall)</a> · <a href="/admin/orders">View all orders</a></nav>
  <p><a href="/admin/orders?missing_parcel=1">Dispatched without test parcel details (${missingTotal} overall)</a>. Test parcel details are optional.</p>
- <p><a href="/admin/orders/pick-list">Build a batch packing list</a> · <a href="/admin/orders/batch-packed">Mark orders packed in batches</a></p>
+ <p><a href="/admin/orders/pick-list">Build a batch packing list</a> · <a href="/admin/orders/batch-start">Start packing in batches</a> · <a href="/admin/orders/batch-packed">Mark orders packed in batches</a></p>
  <p><a href="/admin/orders?state=placed&amp;sort=oldest">Oldest placed orders</a></p>
  <ul>${stages.map(s=>`<li><a href="${h(url(1,s))}">${labels[s]} · ${stats.find(r=>r.state===s)?.count??0}</a></li>`).join('')}</ul>
  <p><a href="${cancellationSettingsPath}">Cancellation conditions settings (owner)</a></p>
