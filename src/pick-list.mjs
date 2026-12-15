@@ -55,14 +55,15 @@ export function pickListPanel(db,req,user){
  </nav><p><a href="/admin/orders">Back to demo orders</a></p>`;
 }
 
-function collect(db,ids){
+function collect(db,ids,packingOnly){
  const selected=db.prepare(`SELECT o.id,${state} AS state,${pending},
    i.product_id AS sku,i.name,i.remaining AS quantity ${from}
    LEFT JOIN demo_order_line_units i ON i.order_id=o.id AND i.remaining>0 WHERE o.id IN (${ids.map(()=>'?').join(',')})
    ORDER BY o.created_at,o.id,i.product_id`).all(...ids);
  const orders=new Map(),counts=new Map();
+ const stale=()=>fail(409,packingOnly?'A selected order is no longer in Packing. No sheet was generated.':'An order is no longer eligible. Choose the orders again.');
  for(const r of selected){
-  if(!openStates.has(r.state)||r.sku===null)throw fail(409,'An order is no longer eligible. Choose the orders again.');
+  if(!(packingOnly?r.state==='packing':openStates.has(r.state))||r.sku===null)throw stale();
   if(!orders.has(r.id))orders.set(r.id,{id:r.id,state:r.state,cancellationPending:Boolean(r.cancellation_pending),lines:[]});
   orders.get(r.id).lines.push({sku:r.sku,name:r.name,quantity:r.quantity});
   if(!counts.has(r.sku))counts.set(r.sku,{sku:r.sku,names:new Set(),units:0});
@@ -70,18 +71,18 @@ function collect(db,ids){
   totals.units+=r.quantity;
   totals.names.add(r.name);
  }
- if(orders.size!==ids.length)throw fail(409,'An order is no longer eligible. Choose the orders again.');
+ if(orders.size!==ids.length)throw stale();
  return {orders:[...orders.values()],picks:[...counts.values()].sort((a,b)=>a.sku.localeCompare(b.sku))};
 }
 
-export function packingList(db,user,form){
+export function packingList(db,user,form,{packingOnly=false}={}){
  staff(user);
- const skipPending=skipPendingFilter(form);
+ const filter=skipPendingFilter(form),skipPending=packingOnly||filter;
  const ids=form.getAll('order');
  if(!ids.length||ids.length>maxOrders||new Set(ids).size!==ids.length||ids.some(id=>!uuid.test(id))){
   throw fail(422,'Select 1 to 15 different demo orders.');
  }
- const {orders,picks}=collect(db,ids);
+ const {orders,picks}=collect(db,ids,packingOnly);
  const units=picks.reduce((total,p)=>total+p.units,0);
  const flagged=orders.filter(o=>o.cancellationPending).length;
  if(skipPending&&flagged)throw fail(409,'A selected order now has a pending cancellation. No list was generated. Choose orders again.');
