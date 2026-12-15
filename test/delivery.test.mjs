@@ -95,7 +95,7 @@ test('draft and published PIN rules, mixed basket, and checkout terms',async t=>
  });
  assert.equal((await fetch(base+'/admin/delivery')).status,401);
  const fields={version:'1',prefix:'000000',label:'Sample locality',fee:'5900',max:''};
- for(const action of ['preview-setup','compare','save'])assert.equal((await set(action,fields,staff)).status,403);
+ for(const action of ['preview-setup','compare','review-search','review-compare','save'])assert.equal((await set(action,fields,staff)).status,403);
  assert.equal((await set('save',{...fields,prefix:'110001'})).status,422);
  assert.equal((await set('save',fields)).status,303);
  assert.equal((await set('save',fields)).status,409);

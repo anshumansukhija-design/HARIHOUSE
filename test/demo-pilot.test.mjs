@@ -210,6 +210,8 @@ test('unsaved delivery edit compares the same synthetic basket and leaves checko
  assert.equal(response.headers.get('location'),'/admin/delivery-review');
  await admin(restore,copy,409);
  assert.equal(db.prepare("SELECT count(*) n FROM audit WHERE action='delivery-restore' AND version=5").get().n,1);
+ const restoredQuotes=await (await admin('/admin/delivery-review-compare',{version:5,pin:'000000','q-basil':2},200)).text();
+ assert.match(restoredQuotes,/Published quote[\s\S]+Demo delivery fee ₹79\.00[\s\S]+Saved draft quote[\s\S]+Demo delivery fee ₹49\.00/);
  const during=await buy('basil',2,25700);
  const restoredPage=await (await get('/admin/delivery-review',owner)).text();
  await admin('/admin/delivery-publish',{version:5,review:copy.review,confirm:'on'},409);
@@ -217,4 +219,35 @@ test('unsaved delivery edit compares the same synthetic basket and leaves checko
  const after=await buy('basil',2,22700);
  assert.deepEqual([id,later,during,after].map(order=>charge.get(order).shipping_minor),[4900,7900,7900,4900]);
  assert.deepEqual(db.prepare('SELECT revision FROM delivery_rule_history ORDER BY revision').all().map(r=>r.revision),[1,3,6]);
+});
+
+test('deleting a narrow saved prefix previews fallback while checkout uses the published restriction',async t=>{
+ const {get,owner,admin,cart,csrf,shopper,json,db}=await pilot(t);
+ const broad={prefix:'00',label:'Synthetic broad area',class:'standard',fee:2500,max:''};
+ await admin('/admin/delivery-save',{version:1,...broad});
+ await admin('/admin/delivery-save',{version:2,...broad,prefix:'000000',class:'bulky',label:'Synthetic restriction'});
+ const review=await (await get('/admin/delivery-review',owner)).text();
+ const proof=review.match(/name="review" value="([^"]+)"/)[1];
+ await admin('/admin/delivery-publish',{version:3,confirm:'on',review:proof});
+ await admin('/admin/delivery-delete',{version:4,prefix:'000000'});
+ const basket={version:5,pin:'000000','q-basil':2},compare='/admin/delivery-review-compare';
+ const before=db.prepare('PRAGMA data_version').get().data_version;
+ const found=await (await admin('/admin/delivery-review-search',{...basket,search:'pot'},200)).text();
+ assert.match(found,/name="q-basil"[^>]*value="2"/);
+ assert.match(found,/name="q-pot"/);
+ const result=await (await admin(compare,basket,200)).text();
+ const published=result.split('<h2>Published quote</h2>')[1].split('</section>')[0];
+ const draft=result.split('<h2>Saved draft quote</h2>')[1].split('</section>')[0];
+ assert.match(published,/Matched 000000 · Synthetic restriction/);
+ assert.match(published,/shipping class is not offered/);
+ assert.match(draft,/Matched 00 · Synthetic broad area/);
+ assert.match(draft,/Deliverable in demo/);assert.match(draft,/Demo delivery fee ₹25.00/);
+ const missing=await (await admin(compare,{...basket,pin:'099999'},200)).text();
+ assert.equal((missing.match(/No matching prefix for 099999/g)??[]).length,2);
+ await admin(compare,{...basket,version:4},409);
+ await admin(compare,{...basket,pin:'123456'},422);
+ await admin(compare,{...basket,csrf:'invalid'},403);
+ assert.equal(db.prepare('PRAGMA data_version').get().data_version,before);
+ const updated=await (await json(cart,{id:'basil',quantity:2,revision:0},shopper,csrf,200)).json();
+ await json('/api/account/checkout',{action:'review',cartRevision:updated.revision,pin:basket.pin},shopper,csrf,409);
 });

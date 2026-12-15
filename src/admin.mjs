@@ -396,6 +396,8 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       }
       if(parts.length===1&&['delivery-preview-setup','delivery-compare'].includes(action))
         return reply(200,screen('Preview delivery rule',deliveryPreview(db,user,form,action==='delivery-compare')));
+      if(parts.length===1&&['delivery-review-search','delivery-review-compare'].includes(action))
+        return reply(200,screen('Review delivery changes',deliveryPublicationReview(db,user,now(),form,action==='delivery-review-compare')));
       if(action==='delivery-search'&&parts.length===1)return reply(200,screen('Demo delivery',deliveryPanel(db,user,null,form)));
       if(action==='delivery-test'&&parts.length===1){
         const items=testBasket(form);
@@ -553,7 +555,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
   }catch(error){
     if(!error.status)throw error;
     const recovery=path==='/admin/delivery-restore'&&error.status===409?
-      '<a href="/admin/delivery-history">Reopen published rule history</a>':path==='/admin/delivery-publish'&&error.status===409?
+      '<a href="/admin/delivery-history">Reopen published rule history</a>':['/admin/delivery-publish','/admin/delivery-review-compare','/admin/delivery-review-search'].includes(path)&&error.status===409?
       '<a href="/admin/delivery-review">Review the current delivery changes</a>':'<a href="/admin">Reopen catalogue</a>';
     return reply(error.status,screen('Request could not be completed',`<p>${h(error.message)}</p>${recovery}`));
   }

@@ -103,7 +103,7 @@ export function quoteDelivery(db,pin,lines,{draft=false}={}){
   return evaluateDelivery(pin,lines,rules,draft?'draft':'published',draft?st.version:st.publishedVersion);
 }
 
-function evaluateDelivery(pin,lines,rules,mode,rulesVersion){
+function evaluateDelivery(pin,lines,rules,mode,rulesVersion,showMatch=mode!=='published'){
   if(typeof pin!=='string'||!syntheticPin.test(pin))throw fail(422,'Enter a six-digit test PIN beginning with 0, such as 000000. Do not enter your real PIN.');
   const rule=rules.filter(r=>pin.startsWith(r.prefix)).sort((a,b)=>b.prefix.length-a.prefix.length)[0];
   let grams=0;
@@ -124,7 +124,7 @@ function evaluateDelivery(pin,lines,rules,mode,rulesVersion){
   });
   const shippingMinor=results.some(l=>l.eligible)?rule.feeMinor:0;
   return {demo:true,pin,mode,rulesVersion,
-    ...((mode!=='published'&&rule)?{matchedPrefix:rule.prefix,matchedLabel:rule.label}:{}),
+    ...(showMatch?{matchedPrefix:rule?.prefix??null,matchedLabel:rule?.label??null}:{}),
     lines:results,allEligible:results.every(l=>l.eligible),subtotalMinor,shippingMinor,totalMinor:subtotalMinor+shippingMinor};
 }
 
@@ -133,7 +133,7 @@ const rupee=n=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).
 export function quoteSummary(q,title=q.mode==='draft'?'Draft test result':'Published demo quote'){
  return `<section aria-live="polite"><h2>${h(title)}</h2>
   <p><strong>${q.allEligible?'Deliverable in demo':'Basket unavailable for demo delivery'}</strong></p>
-  <p>${q.matchedPrefix?'Matched '+h(q.matchedPrefix)+' · '+h(q.matchedLabel):'Test PIN '+h(q.pin)}</p>
+  <p>${q.matchedPrefix?'Matched '+h(q.matchedPrefix)+' · '+h(q.matchedLabel):q.matchedPrefix===null?'No matching prefix for '+h(q.pin):'Test PIN '+h(q.pin)}</p>
   <ul>${q.lines.map(l=>`<li><strong>${h(l.name)}</strong> × ${l.quantity}: ${h(l.reason??'Eligible')}</li>`).join('')}</ul>
   <p>Eligible subtotal ${rupee(q.subtotalMinor)} · ${q.allEligible?'Demo delivery fee':'Fee for eligible lines only'} ${rupee(q.shippingMinor)} · Estimated total ${rupee(q.totalMinor)}</p>
   ${q.allEligible?'':'<p>Restricted lines remain in the basket until the shopper chooses what to remove.</p>'}</section>`;
@@ -226,9 +226,23 @@ export function testBasket(form,allowEmpty=false){
 
 const ruleTerms=r=>`${h(r.label)} · Flat fee ${rupee(r.feeMinor)} · Allowed classes: ${h(r.classes.join(', ')||'None')} · Parcel limit: ${r.maxG===null?'None':r.maxG+' g'}`;
 
-export function deliveryPublicationReview(db,user,now){
+export function deliveryPublicationReview(db,user,now,form=null,compare=false){
  if(user.role!=='owner')throw fail(403,'Only the owner can review delivery rule publication.');
  const state=deliveryState(db);
+ if(form&&form.get('version')!==String(state.version))throw fail(409,'Delivery rules changed. Reopen Review changes to compare the current revisions.');
+ const basket=form??new URLSearchParams(),pin=basket.get('pin')??'000000';
+ let quotes='';
+ if(compare){
+  const lines=deliveryLines(db,testBasket(basket));
+  quotes=quoteSummary(evaluateDelivery(pin,lines,state.published,'published',state.publishedVersion,true),'Published quote')+
+   quoteSummary(evaluateDelivery(pin,lines,state.draft,'draft',state.version),'Saved draft quote');
+ }
+ const tester=`<section id="saved-basket"><h2>Compare published and saved draft quotes</h2>
+ <p>Test the same basket against published revision ${state.publishedVersion} and the entire saved draft revision ${state.version}. Removing a prefix can leave a broader rule in effect.</p>
+ ${quotes}<form method="post" action="/admin/delivery-review-compare#saved-basket">${hidden('csrf',user.csrf)}${hidden('version',state.version)}
+ <label>Test PIN<input name="pin" inputmode="numeric" required pattern="0[0-9]{5}" maxlength="6" value="${h(pin)}"></label>
+ ${basketPicker(db,basket,'/admin/delivery-review-search#saved-basket')}
+ <button>Compare basket quotes</button></form></section>`;
  const published=new Map(state.published.map(rule=>[rule.prefix,rule]));
  const draft=new Map(state.draft.map(rule=>[rule.prefix,rule]));
  const rows=[];
@@ -241,10 +255,10 @@ export function deliveryPublicationReview(db,user,now){
    ${next?`<p><strong>Saved draft</strong> · ${ruleTerms(next)}</p>`:''}</li>`);
  }
  const back='<p><a href="/admin/delivery">Back to demo delivery rules</a></p>';
- if(!rows.length)return back+'<p>No changes to publish. Save a draft rule edit to review it here.</p>';
+ if(!rows.length)return back+'<p>No changes to publish. Save a draft rule edit to review it here.</p>'+tester;
  return back+`<p>Published revision ${state.publishedVersion} compared with saved draft revision ${state.version}. Prefixes with more digits take priority.</p>
  ${draft.size?'':'<p><strong>Publishing this empty ruleset disables demo delivery for every test PIN.</strong></p>'}
- <ul>${rows.join('')}</ul>
+ <ul>${rows.join('')}</ul>${tester}
  <form method="post" action="/admin/delivery-publish">${hidden('csrf',user.csrf)}${hidden('version',state.version)}
  ${hidden('review',makeReview(user,'delivery-publication',{version:state.version},now))}
  <label class="policy-confirm"><input type="checkbox" name="confirm" required> I reviewed these delivery changes.</label>
