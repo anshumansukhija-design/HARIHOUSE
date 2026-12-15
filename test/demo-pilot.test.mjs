@@ -468,7 +468,7 @@ test('My Orders status filters preserve pagination and only show the signed-in s
  await request(detail,{headers:{cookie:other}},404);
  const supportAction=support.match(/<form method="post" action="([^"]+)"/)[1].replaceAll('&amp;','&');
  const requestKey=support.match(/name="requestKey" value="([^"]+)"/)[1];
- const opened=await form(supportAction,{csrf,requestKey,sku:'basil',quantity:1,reason:'damaged',message:'Synthetic support navigation check'},shopper);
+ const opened=await form(supportAction,{csrf,requestKey,sku:'basil',quantity:1,reason:'delivery',message:'Synthetic support navigation check'},shopper);
  const location=opened.headers.get('location');
  assert.equal(location.split('#')[0],supportAction);
  assert.equal(follow(await read(location.split('#')[0]),'My Orders'),next);
