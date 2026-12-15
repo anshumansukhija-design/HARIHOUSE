@@ -57,7 +57,7 @@ async function pilot(t){
 }
 
 test('owner and shopper rehearse two orders, cancellation, return preview and private recovery',async t=>{
- const {get,form,json,owner,admin,adminCsrf,shopper,csrf,buy,db}=await pilot(t);
+ const {request,get,form,json,owner,admin,adminCsrf,shopper,csrf,buy,db,signIn}=await pilot(t);
  assert.match(await (await get('/admin/launch/pilot',owner)).text(),/Demo pilot walkthrough/);
  await admin('/admin/inventory/pot',{kind:'opening',revision:0,units:2,reason:'Synthetic pilot shelf'});
  const balance=()=>physicalStock(db,'pot').balance;
@@ -71,9 +71,16 @@ test('owner and shopper rehearse two orders, cancellation, return preview and pr
  for(const id of [first,second])assert.ok(mine.includes(detail(id)));
  const adminOrder=id=>'/admin/orders/'+id;
  for(const [i,state] of ['packing','packed','dispatched','delivered'].entries()){
-  await admin(adminOrder(first),{state,version:i+1});
+  await admin(adminOrder(first),{state,version:i+1,note:'Internal pilot note'});
  }
- assert.match(await (await get(detail(first),shopper)).text(),/Delivered/);
+ const history=html=>html.split('aria-labelledby="demo-progress-title">')[1]?.split('</section>')[0];
+ const shopperProgress=history(await (await get(detail(first),shopper)).text());
+ assert.deepEqual(Array.from(shopperProgress.matchAll(/<li><strong>([^<]+)<\/strong> · <time datetime="[^"]+">[^<]+ IST<\/time>/g),m=>m[1]),
+  ['Placed','Packing','Packed','Dispatched','Delivered']);
+ assert.doesNotMatch(shopperProgress,/pilot-owner|Internal pilot note/);
+ assert.equal(history(await (await get(detail(first)+'/print',shopper)).text()),undefined);
+ const other=await signIn('sample-balcony');
+ assert.equal(history(await (await request(detail(first),{headers:{cookie:other}},404)).text()),undefined);
  const placed=await (await get(detail(second),shopper)).text();
  const conditions_revision=placed.match(/name="conditions_revision" value="(\d+)"/)[1];
  const order_version=placed.match(/name="order_version" value="(\d+)"/)[1];
@@ -83,7 +90,10 @@ test('owner and shopper rehearse two orders, cancellation, return preview and pr
  await admin(adminOrder(second)+'/approve-request',{version:1});
  await admin(adminOrder(second)+'/approve-request',{version:1},409);
  assert.equal(balance(),1);
- assert.match(await (await get(detail(second),shopper)).text(),/Cancelled/);
+ const beforeHistory=db.prepare('PRAGMA data_version').get().data_version;
+ const cancelHistory=history(await (await get(detail(second),shopper)).text());
+ assert.deepEqual(Array.from(cancelHistory.matchAll(/<li><strong>([^<]+)/g),m=>m[1]),['Placed','Cancelled']);
+ assert.equal(db.prepare('PRAGMA data_version').get().data_version,beforeHistory);
 
  const support=detail(first)+'/support';
  const requestKey=(await (await get(support,shopper)).text()).match(/name="requestKey" value="([^"]+)"/)[1];

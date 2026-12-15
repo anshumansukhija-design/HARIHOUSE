@@ -6,7 +6,7 @@ import {currentCancellationConditions,requestCancellationConditions,cancellation
 import {fail} from './catalogue.mjs';
 import {requireShopper,requireShopperWrite} from './shopper-data.mjs';
 import {accountOrderSummary} from './order-summary.mjs';
-import {demoParcelDetails,labels,requestStatus,requestAccountCancellation} from './orders.mjs';
+import {demoParcelDetails,recordedOrderProgress,labels,requestStatus,requestAccountCancellation} from './orders.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 import {summaryMarkup} from '../public/order-summary.mjs';
 
@@ -21,6 +21,13 @@ const date=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'m
 const inr=new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'});
 const notFound='<h1>Order not found</h1><p>This order is not available in your account.</p><a href="/account/orders">Back to My Orders</a>';
 const formatDate=value=>date.format(new Date(value.replace(' ','T')+'Z'))+' IST';
+
+function progressPanel(db,id,placedAt){
+ const events=recordedOrderProgress(db,id,placedAt);
+ return `<section aria-labelledby="demo-progress-title"><h2 id="demo-progress-title">Demo order progress</h2>
+ <p>Recorded updates only. No real shipment is tracked.</p>
+ <ol>${events.map(({label,at})=>`<li><strong>${h(label)}</strong> · <time datetime="${h(at.replace(' ','T')+'Z')}">${h(formatDate(at))}</time></li>`).join('')}</ol></section>`;
+}
 
 function list(db,profile,after){
  let cursor;
@@ -140,7 +147,7 @@ export async function accountOrders(db,req,res,path,headers,now,enabled){
   const controls=print?`<a href="${ordersPath}/${id}">Back to order</a><button id="summary-print" type="button" class="pill" hidden>Print or save as PDF</button>`:
    `<a href="${ordersPath}">Back to My Orders</a><a href="${ordersPath}/${id}/print">Open printable summary</a><a href="${ordersPath}/${id}/support">Get help with this order</a>`;
   return reply(200,'Demo order summary',`<nav class="order-summary-controls" aria-label="Order controls">${controls}</nav>
-  <article>${summaryMarkup(order)}<p><strong>Order status:</strong> ${h(labels[order.state])}</p>${print?'':demoParcelDetails(db,id)}</article>${print?'':cancellationPanel(db,order,id,shopper.csrf,requestStatus(db,id),now())}${print?'':itemPanel(db,id,shopper.csrf,now())}`,Boolean(print));
+  <article>${summaryMarkup(order)}<p><strong>Order status:</strong> ${h(labels[order.state])}</p>${print?'':progressPanel(db,id,order.placedAt)+demoParcelDetails(db,id)}</article>${print?'':cancellationPanel(db,order,id,shopper.csrf,requestStatus(db,id),now())}${print?'':itemPanel(db,id,shopper.csrf,now())}`,Boolean(print));
  }catch(error){
   if(error.status===401)return reply(401,'Sign in to My Orders','<h1>Sign in to view your orders</h1><p>Orders are linked to your account, not this device.</p><a href="/account">Go to account sign-in</a>');
   if(error.status===404)return reply(404,'Order not found',notFound);

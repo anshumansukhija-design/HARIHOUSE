@@ -154,12 +154,17 @@ export function declineRequest(db,user,id,form){
  });
 }
 
+// Only use after the caller checks ownership or validates the legacy tracking token.
+export function recordedOrderProgress(db,id,placedAt){
+ const events=db.prepare(`SELECT state,at,version FROM order_progress_events WHERE order_id=?
+   UNION ALL SELECT 'cancelled' AS state,at,version FROM demo_order_cancellations WHERE order_id=? ORDER BY version`).all(id,id);
+ return [{state:'placed',label:labels.placed,at:placedAt},...events.map(e=>({state:e.state,label:labels[e.state],at:e.at}))];
+}
+
 export function guestTracking(db,token,now){
  const order=adminOrder(db,guestOrderId(db,token,now));
- const events=db.prepare(`SELECT state,at,version FROM order_progress_events WHERE order_id=?
-   UNION ALL SELECT 'cancelled' AS state,at,version FROM demo_order_cancellations WHERE order_id=? ORDER BY version`).all(order.id,order.id);
  return {demo:true,reference:short(order.id),state:order.state,status:labels[order.state],
-   events:[{state:'placed',label:'Placed',at:order.created_at},...events.map(e=>({state:e.state,label:labels[e.state],at:e.at}))],
+   events:recordedOrderProgress(db,order.id,order.created_at),
    cancellationRequest:requestStatus(db,order.id),dispatchReference:dispatched(order.state)?trackingRef(order.id):null};
 }
 
