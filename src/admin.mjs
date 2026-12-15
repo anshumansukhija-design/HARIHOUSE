@@ -308,7 +308,14 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
           return reply(error.status,screen('Packing was not updated',`<p role="alert">${h(error.message)}</p><a href="${batchPackedPath}">Choose orders again</a>`));
         }
       }
-      if(path==='/admin/orders/pick-list')return reply(200,packingList(db,user,form));
+      if(path==='/admin/orders/pick-list'){
+        try{return reply(200,packingList(db,user,form));}
+        catch(error){
+          if(error.status!==409)throw error;
+          const retry=path+(form.get('skip_pending')==='1'?'?skip_pending=1':'');
+          return reply(409,screen('Packing list not generated',`<p role="alert">${h(error.message)}</p><a href="${retry}">Choose orders again</a>`));
+        }
+      }
       if(['/parcel-add','/parcel-correction'].includes(orderRoute?.[2])){
         const location='/admin/orders/'+orderRoute[1];
         try{(orderRoute[2]==='/parcel-add'?addDemoParcel:correctDemoParcel)(db,user,orderRoute[1],form);}

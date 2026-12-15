@@ -562,3 +562,40 @@ test('packing lists flag both kinds of pending cancellation without changing qua
  assert.deepEqual(reviews(await picker()),[item]);
  assert.match(await generate(),/1 selected order\(s\) had a pending cancellation/);
 });
+
+test('packing staff can exclude pending cancellations and stale selections generate no sheet',async t=>{
+ const {request,get,form,admin,adminCsrf,owner,shopper,csrf,buy,db}=await pilot(t);
+ const path='/admin/orders/pick-list',filtered=path+'?skip_pending=1';
+ const eligible=await buy('basil',1,13800),pending=await buy('basil',1,13800);
+ const requestCancel=async id=>{
+  const order='/account/orders/'+id;
+  const preview=await (await get(order,shopper)).text();
+  await form(order+'/request-cancellation',{csrf,conditions_revision:preview.match(/name="conditions_revision" value="(\d+)"/)[1],order_version:1},shopper);
+ };
+ const page=async url=>await (await get(url,owner)).text();
+ const pick=(ids,status=200)=>form(path,[['csrf',adminCsrf],['skip_pending','1'],...ids.map(id=>['order',id])],owner,status);
+ await requestCancel(pending);
+ assert.match(await page(path),/Skip pending cancellations/);
+ assert.match(await page(path),new RegExp(pending));
+ const clean=await page(filtered);
+ assert.match(clean,/name="skip_pending" value="1"/);
+ assert.match(clean,new RegExp(eligible));
+ assert.doesNotMatch(clean,new RegExp(pending));
+ assert.match(await page(filtered+'&page=2'),/\?skip_pending=1">Previous page/);
+ const printable=await (await pick([eligible])).text();
+ assert.match(printable,/\?skip_pending=1">Choose different orders/);
+ assert.match(printable,/1 order\(s\) · 1 SKU\(s\) · 1 unit\(s\)/);
+ await requestCancel(eligible);
+ const version=()=>db.prepare('PRAGMA data_version').get().data_version;
+ const before=version();
+ const stale=await (await pick([eligible],409)).text();
+ assert.match(stale,/No list was generated/);
+ assert.match(stale,/\?skip_pending=1">Choose orders again/);
+ assert.doesNotMatch(stale,/Pick totals by SKU/);
+ assert.match(await page(filtered),/No orders without pending cancellations/);
+ assert.equal(version(),before);
+ await admin('/admin/orders/'+eligible+'/decline-request',{version:1});
+ assert.match(await page(filtered),new RegExp(eligible));
+ await request(path+'?skip_pending=yes',{headers:{cookie:owner}},422);
+ await form(path,[['csrf',adminCsrf],['skip_pending','1'],['skip_pending','1'],['order',eligible]],owner,422);
+});
