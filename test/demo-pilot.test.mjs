@@ -379,3 +379,38 @@ test('Admin can find dispatched demo orders without optional parcel details',asy
  assert.match(after,/Dispatched without test parcel details \(0 overall\)/);
  assert.match(after,/No orders match/);
 });
+
+test('owner can fill a missing test parcel on an already dispatched order without advancing it',async t=>{
+ const {request,get,form,owner,admin,shopper,buy,db}=await pilot(t);
+ const id=await buy('basil',1,13800),path='/admin/orders/'+id,add=path+'/parcel-add',filter='/admin/orders?missing_parcel=1';
+ const fields={version:4,demo_carrier:'Sample late carrier',demo_parcel_reference:'LATE-42'};
+ await admin(add,{...fields,version:1},409);
+ await admin(path,{state:'packing',version:1});
+ await admin(path,{state:'packed',version:2});
+ await admin(path,{state:'dispatched',version:3});
+ assert.match(await (await get(path,owner)).text(),/Add missing test parcel details/);
+ assert.ok((await (await get(filter,owner)).text()).includes('href="'+path+'"'));
+ const staff=await form('/admin/login',{code:issueTicket(db,'late-parcel-staff','staff')});
+ const staffCookie=staff.headers.get('set-cookie').split(';')[0];
+ const staffPage=await (await get(path,staffCookie)).text();
+ assert.doesNotMatch(staffPage,/Add missing test parcel details/);
+ await form(add,{...fields,csrf:staffPage.match(/name="csrf" value="([^"]+)"/)[1]},staffCookie,403);
+ await request(add,{headers:{cookie:owner}},405);
+ await admin(add,{...fields,csrf:'wrong'},403);
+ await admin(add,{...fields,version:3},409);
+ await admin(add,{...fields,demo_carrier:''},422);
+ const order=()=>db.prepare('SELECT * FROM orders WHERE id=?').get(id);
+ const progress=()=>db.prepare('SELECT * FROM order_progress WHERE order_id=?').get(id);
+ const data=order(),step=progress(),stock=physicalStock(db,'basil');
+ await admin(add,fields);
+ await admin(add,{...fields,demo_parcel_reference:'OTHER'},409);
+ const newPage=await (await get(path,owner)).text();
+ assert.match(newPage,/Correct demo parcel details/);
+ assert.doesNotMatch(newPage,/Add missing test parcel details/);
+ assert.doesNotMatch(await (await get(filter,owner)).text(),new RegExp(id));
+ assert.match(await (await get('/account/orders/'+id,shopper)).text(),/LATE-42/);
+ assert.equal(db.prepare("SELECT count(*) n FROM audit WHERE action='demo-parcel-added' AND target=?").get(id).n,1);
+ assert.deepEqual(order(),data);
+ assert.deepEqual(progress(),step);
+ assert.deepEqual(physicalStock(db,'basil'),stock);
+});

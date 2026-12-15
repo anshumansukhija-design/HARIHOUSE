@@ -5,7 +5,7 @@ import {migrateCancellationConditions,currentCancellationConditions,requestCance
 import {orderPaymentChoice,orderPaymentFilter,orderPaymentLabel,orderPaymentModeSql,readOrderPaymentFilter} from './demo-payment.mjs';
 import {savedCouponUse} from './coupons.mjs';
 import {createHash} from 'node:crypto';
-import {fail,transaction} from './catalogue.mjs';
+import {audit,fail,transaction} from './catalogue.mjs';
 import {physicalStock} from './reservations.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 
@@ -371,10 +371,34 @@ export function correctDemoParcel(db,user,id,form){
  });
 }
 
+export function addDemoParcel(db,user,id,form){
+ if(user.role!=='owner')throw fail(403,'Only the owner can add missing demo parcel details after dispatch.');
+ return transaction(db,()=>{
+  const order=adminOrder(db,id);
+  if(order.state!=='dispatched'||form.get('version')!==String(order.version)||editableParcel(db,id))
+   throw fail(409,'The order is no longer dispatched without parcel details. Reopen the order.');
+  const {carrier,reference}=parcelFields(form);
+  if(!carrier)throw fail(422,'Enter both a test carrier and parcel reference.');
+  db.prepare('INSERT INTO demo_parcel_details(order_id,carrier,reference) VALUES(?,?,?)').run(id,carrier,reference);
+  audit(db,user.name,'demo-parcel-added',id,order.version);
+ });
+}
+
+function addParcelPanel(user,order){
+ return `<details id="add-demo-parcel"><summary>Add missing test parcel details</summary>
+ <p>Use test details only. Saving shows them to the signed-in shopper without changing the order status or sending a message.</p>
+ <form method="post" action="/admin/orders/${h(order.id)}/parcel-add">
+ <input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="version" value="${order.version}">
+ <label>Test carrier name<input name="demo_carrier" required maxlength="80"></label>
+ <label>Test parcel reference<input name="demo_parcel_reference" required maxlength="64"></label>
+ <button>Save test parcel details</button></form>
+ <p><a href="/admin/orders?missing_parcel=1">Back to dispatched orders without test parcel details</a></p></details>`;
+}
+
 function parcelCorrectionPanel(db,user,order){
  if(user.role!=='owner'||!dispatched(order.state))return '';
  const parcel=editableParcel(db,order.id);
- if(!parcel)return '';
+ if(!parcel)return order.state==='dispatched'?addParcelPanel(user,order):'';
  const rows=db.prepare(`SELECT revision,old_carrier,old_reference,new_carrier,new_reference,reason,actor,at
   FROM demo_parcel_corrections WHERE order_id=? ORDER BY revision DESC LIMIT 20`).all(order.id);
  return `<details><summary>Correct demo parcel details</summary>
