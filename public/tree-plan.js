@@ -1,8 +1,16 @@
 import {spaceBrowsePath} from './catalogue-browse.mjs';
-import {MAX_SPOTS,spaces,stages,validIdeaSku,MAX_SPOT_IDEAS,ideasAcrossSpots} from './tree-plan-store.mjs';
+import {MAX_SPOTS,spaces,stages,validIdeaSku,MAX_SPOT_IDEAS,ideasAcrossSpots,plantedTreeSummary,plantedSpotCountText,MAX_TREES_PER_SPOT} from './tree-plan-store.mjs';
 
 const form=document.getElementById('plan-form'),list=document.getElementById('plan-list');
 const summary=document.getElementById('plan-summary'),notice=document.getElementById('plan-notice');
+const treeSummary=document.getElementById('plan-tree-count'),treeCountField=document.getElementById('planted-count-field');
+const stageInput=form.elements.namedItem('stage'),treeCountInput=form.elements.namedItem('plantedCount');
+treeCountInput.max=MAX_TREES_PER_SPOT;
+function syncTreeCountField(){
+ const show=stageInput.value==='planted';
+ treeCountField.hidden=!show;treeCountInput.disabled=!show;
+}
+stageInput.addEventListener('change',syncTreeCountField);
 const label=form.elements.namedItem('label'),cancel=document.getElementById('cancel-plan-edit'),submit=form.querySelector('button[type="submit"]');
 const ideaPanel=document.getElementById('plan-idea'),ideaMessage=document.getElementById('plan-idea-message');
 const ideaDone=document.getElementById('plan-idea-done'),printLink=document.getElementById('plan-print');
@@ -111,7 +119,7 @@ function showSavedIdeas(item,row){
 }
 
 function reset(){
- editing=null;form.reset();submit.textContent='Add planting spot';cancel.hidden=true;
+ editing=null;form.reset();syncTreeCountField();submit.textContent='Add planting spot';cancel.hidden=true;
 }
 function line(el,text){
  const p=document.createElement('p');p.textContent=text;el.append(p);
@@ -124,7 +132,7 @@ function control(name,aria,action){
 function render(){
  form.hidden=!csrf;printLink.hidden=!csrf;
  renderIdeasOverview();
- if(!csrf){list.replaceChildren();summary.textContent='';notice.textContent='';ideaPanel.hidden=true;return;}
+ if(!csrf){list.replaceChildren();summary.textContent='';treeSummary.textContent='';notice.textContent='';ideaPanel.hidden=true;return;}
  const idea=requestedIdea(),product=idea?catalogue?.get(idea):null;
  ideaPanel.hidden=!idea;
  if(idea)ideaMessage.textContent=product?
@@ -132,19 +140,22 @@ function render(){
   catalogueFailed?'Could not load the catalogue. Refresh this page to try again.':
   catalogue?'This item is no longer listed. You can still use your planting plan.':'Loading this product idea…';
  if(idea||rows.some(row=>row.productIdeas?.length))loadCatalogue();
+ treeSummary.textContent=plantedTreeSummary(rows);
  summary.textContent=rows.length?rows.length+' of '+MAX_SPOTS+' spots planned.':'No planting spots added yet.';
  list.replaceChildren();
  for(const row of rows){
   const item=document.createElement('li'),h=document.createElement('h3'),controls=document.createElement('div');
   h.id='spot-'+row.id;h.tabIndex=-1;h.textContent=row.label;item.append(h);
   line(item,spaces[row.space]+' · '+stages[row.stage]);
+  const count=plantedSpotCountText(row);
+  if(count)line(item,count);
   if(row.note)line(item,row.note);
   controls.className='plan-actions';
   controls.append(control('Edit','Edit '+row.label,()=>{
    editing=row;
    label.value=row.label;
    form.elements.namedItem('space').value=row.space;
-   form.elements.namedItem('stage').value=row.stage;
+   stageInput.value=row.stage;treeCountInput.value=row.plantedCount??'';syncTreeCountField();
    form.elements.namedItem('note').value=row.note;
    submit.textContent='Save changes';cancel.hidden=false;notice.textContent='Editing '+row.label+'.';label.focus();
   }),control('Remove','Remove '+row.label,async()=>{

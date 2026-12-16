@@ -1,4 +1,4 @@
-export const PLAN_KEY='hari-house-tree-plan-v1',MAX_SPOTS=12,MAX_SPOT_IDEAS=4;
+export const PLAN_KEY='hari-house-tree-plan-v1',MAX_SPOTS=12,MAX_SPOT_IDEAS=4,MAX_TREES_PER_SPOT=9999;
 import {plantingSpaces as spaces} from './catalogue-browse.mjs';
 export {spaces};
 export const stages=Object.freeze({check:'Still checking',reviewed:'Site reviewed by me',planted:'Planted'});
@@ -22,6 +22,35 @@ function fields(values){
  return {label,note,space:values.space,stage:values.stage};
 }
 
+const validTreeCount=n=>Number.isInteger(n)&&n>0&&n<=MAX_TREES_PER_SPOT;
+function plantedFields(values,current){
+ const raw=values.plantedCount;
+ if(raw===undefined)return values.stage==='planted'&&validTreeCount(current?.plantedCount)?{plantedCount:current.plantedCount}:{};
+ if(raw===null||raw==='')return {};
+ if(values.stage!=='planted')throw Error('Choose Planted before recording a tree count.');
+ const n=typeof raw==='string'&&/^[1-9][0-9]{0,3}$/.test(raw)?Number(raw):raw;
+ if(!validTreeCount(n))throw Error('Enter a whole tree count from 1 to '+MAX_TREES_PER_SPOT+', or leave it blank.');
+ return {plantedCount:n};
+}
+export function plantedTreeCounts(spots){
+ return spots.reduce((summary,spot)=>{
+  if(spot.stage==='planted'){
+   if(validTreeCount(spot.plantedCount)){summary.recordedTrees+=spot.plantedCount;summary.countedSpots++;}
+   else summary.uncountedSpots++;
+  }
+  return summary;
+ },{recordedTrees:0,countedSpots:0,uncountedSpots:0});
+}
+export function plantedTreeSummary(spots){
+ const {recordedTrees,countedSpots,uncountedSpots}=plantedTreeCounts(spots);
+ const count=countedSpots?`${recordedTrees} tree${recordedTrees===1?'':'s'} recorded as planted across ${countedSpots} spot${countedSpots===1?'':'s'}.`:'No planted tree counts recorded yet.';
+ return uncountedSpots?count+` ${uncountedSpots} planted spot${uncountedSpots===1?' has':'s have'} no count yet.`:count;
+}
+export function plantedSpotCountText(spot){
+ return spot.stage!=='planted'?'':validTreeCount(spot.plantedCount)?
+  `${spot.plantedCount} tree${spot.plantedCount===1?'':'s'} recorded as planted.`:'Tree count not recorded.';
+}
+
 export function readSpots(storage){
  const raw=storage.getItem(PLAN_KEY);
  if(!raw||raw.length>16000)return [];
@@ -31,7 +60,7 @@ export function readSpots(storage){
  const seen=new Set(),result=[];
  for(const row of rows){
   if(!row||typeof row.id!=='string'||!uuid.test(row.id)||seen.has(row.id)||!Number.isSafeInteger(row.revision)||row.revision<1)continue;
-  try{result.push({id:row.id,revision:row.revision,...fields(row),...ideasOf(row.productIdeas)});seen.add(row.id)}catch{}
+  try{result.push({id:row.id,revision:row.revision,...fields(row),...(row.stage==='planted'&&validTreeCount(row.plantedCount)?{plantedCount:row.plantedCount}:{}),...ideasOf(row.productIdeas)});seen.add(row.id)}catch{}
   if(result.length===MAX_SPOTS)break;
  }
  return result;
@@ -45,8 +74,8 @@ export function saveSpot(storage,id,revision,values){
  if(typeof id!=='string'||!uuid.test(id))throw Error('Invalid spot.');
  const rows=readSpots(storage),index=rows.findIndex(r=>r.id===id),current=rows[index];
  if((current?.revision??0)!==revision)throw Error('This spot changed in another tab. Reopen it before editing.');
- if(index===-1&&rows.length>=MAX_SPOTS)throw Error('You can save up to 12 spots in this browser.');
- const saved={id,revision:revision+1,...fields(values),...ideasOf(current?.productIdeas)};
+ if(index===-1&&rows.length>=MAX_SPOTS)throw Error('You can save up to 12 spots in this planting plan.');
+ const saved={id,revision:revision+1,...fields(values),...plantedFields(values,current),...ideasOf(current?.productIdeas)};
  if(index===-1)rows.push(saved);
  else rows[index]=saved;
  write(storage,rows);

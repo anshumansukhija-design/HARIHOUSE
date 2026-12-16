@@ -2,7 +2,7 @@ import {escapeHtml as h} from '../public/html.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,transaction} from './catalogue.mjs';
 import {requireShopper,requireShopperWrite} from './shopper-data.mjs';
-import {PLAN_KEY,readSpots,saveSpot,removeSpot,changeSpotIdea,validIdeaSku,spaces,stages} from '../public/tree-plan-store.mjs';
+import {PLAN_KEY,readSpots,saveSpot,removeSpot,changeSpotIdea,validIdeaSku,spaces,stages,plantedTreeSummary,plantedSpotCountText} from '../public/tree-plan-store.mjs';
 
 export function migrateAccountPlan(db){
  db.exec(`CREATE TABLE IF NOT EXISTS demo_account_planting_plans(
@@ -70,8 +70,10 @@ export function printablePlantingPlan(db,req,res,headers,now,enabled){
   <button type="button" class="pill" id="summary-print" hidden>Print this plan</button></nav>
   <p class="eyebrow">Hari House · Har ghar, kai ped.</p><h1>My planting plan</h1>
   <p>Private plan. Check mature space, local conditions and permission before planting. Saved ideas are not orders or recommendations.</p>
+  <p>${h(plantedTreeSummary(spots))}</p>
   ${spots.length?`<ol class="planting-print-spots">${spots.map(spot=>`<li><h2>${h(spot.label)}</h2>
    <p>${h(spaces[spot.space])} · ${h(stages[spot.stage])}</p>
+   ${spot.stage==='planted'?`<p>${h(plantedSpotCountText(spot))}</p>`:''}
    ${spot.note?`<p><strong>Note:</strong> ${h(spot.note)}</p>`:''}
    ${spot.productIdeas?.length?`<h3>Saved ideas</h3><ul>${spot.productIdeas.map(sku=>{
     const name=product.get(sku)?.name;

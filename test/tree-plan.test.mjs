@@ -79,3 +79,28 @@ test('planting plan overview groups the same product across spots without treati
  assert.deepEqual(ideasAcrossSpots([]),[]);
  assert.equal(plan[0].productIdeas.length,3);
 });
+
+test('only explicit, valid counts for planted spots contribute to the account plan total',async()=>{
+ const {plantedTreeCounts,plantedTreeSummary}=await import('../public/tree-plan-store.mjs');
+ const memory=new Map(),storage={getItem:k=>memory.get(k),setItem:(k,v)=>memory.set(k,v),removeItem:k=>memory.delete(k)};
+ const vals={label:'Planting spot',space:'ground',stage:'planted'};
+ const first=randomUUID(),old=randomUUID(),next=randomUUID();
+ saveSpot(storage,first,0,{...vals,plantedCount:'6'});
+ saveSpot(storage,old,0,vals);
+ saveSpot(storage,next,0,{...vals,stage:'check'});
+ assert.deepEqual(plantedTreeCounts(readSpots(storage)),{recordedTrees:6,countedSpots:1,uncountedSpots:1});
+ assert.match(plantedTreeSummary(readSpots(storage)),/6 trees recorded as planted across 1 spot. 1 planted spot has no count/);
+ for(const invalid of [0,-1,1.5,10000,true,'10000','2e2','01']){
+  assert.throws(()=>saveSpot(storage,first,1,{...vals,plantedCount:invalid}),/whole tree count/);
+ }
+ assert.throws(()=>saveSpot(storage,next,1,{...vals,stage:'check',plantedCount:2}),/Choose Planted/);
+ assert.equal(changeSpotIdea(storage,first,1,'basil',true).plantedCount,6);
+ assert.equal(saveSpot(storage,first,2,vals).plantedCount,6);
+ assert.equal(saveSpot(storage,first,3,{...vals,stage:'reviewed'}).plantedCount,undefined);
+ assert.equal(saveSpot(storage,first,4,{...vals,plantedCount:''}).plantedCount,undefined);
+ const stored=JSON.parse(memory.get(PLAN_KEY));
+ stored.find(spot=>spot.id===old).plantedCount=-2;
+ memory.set(PLAN_KEY,JSON.stringify(stored));
+ assert.equal(readSpots(storage).length,3);
+ assert.deepEqual(plantedTreeCounts(readSpots(storage)),{recordedTrees:0,countedSpots:0,uncountedSpots:2});
+});

@@ -20,6 +20,9 @@
 <label>Spot name<input name="label" maxlength="60" required placeholder="e.g. Courtyard corner"></label>
 <label><span id="plan-space-label">Space</span><select name="space" aria-labelledby="plan-space-label"><option value="ground">Yard or planting ground</option><option value="terrace">Balcony or terrace</option><option value="shared">Shared planting area</option></select></label>
 <label><span id="plan-stage-label">Planning status</span><select name="stage" aria-labelledby="plan-stage-label"><option value="check">Still checking</option><option value="reviewed">Site reviewed by me</option><option value="planted">Planted</option></select></label>
+<label id="planted-count-field" hidden>Trees actually planted (optional)
+<input name="plantedCount" type="number" min="1" max="9999" step="1" inputmode="numeric" aria-describedby="planted-count-help" disabled>
+<span id="planted-count-help">Leave blank if you haven’t counted them. Switching away from Planted clears the saved count.</span></label>
 <label>Notes (optional)<input name="note" maxlength="180" placeholder="e.g. Check mature width"></label>
 <div class="plan-actions"><button type="submit" class="pill">Add planting spot</button><button type="button" id="cancel-plan-edit" class="pill outline" hidden>Cancel edit</button></div>
 </form>
@@ -29,6 +32,6 @@
 <p>See which spots share an idea. These are saved ideas, not planned quantities or items in your cart.</p>
 <ul id="plan-ideas-all"></ul>
 </details>
-<h2>Your planting spots</h2><p id="plan-summary"></p><ol id="plan-list"></ol>
+<h2>Your planting spots</h2><p id="plan-summary"></p><p id="plan-tree-count"></p><ol id="plan-list"></ol>
 <noscript>Enable JavaScript to save planting spots in this browser.</noscript>
 </main></body></html>
