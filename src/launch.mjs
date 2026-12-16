@@ -1,6 +1,7 @@
-import {fail,types} from './catalogue.mjs';
+import {fail,maxParcelWeightBatch,missingParcelWeightSql,publishedDeliveryVariantFromSql,publishedParcelWeightSql,reviewParcelWeightBatch,types} from './catalogue.mjs';
 import {publishedStockCounts} from './inventory.mjs';
-import {deliveryState,publishedDeliveryVariantFromSql,publishedParcelWeightSql} from './delivery.mjs';
+import {deliveryState} from './delivery.mjs';
+import {makeReview,readReview} from './stock-review.mjs';
 import {sitemapReadiness} from './sitemap.mjs';
 import {batchStartPath} from './batch-packed.mjs';
 import {dispatchQueuePath,labels,recordedOrderProgress,requestStatus} from './orders.mjs';
@@ -147,10 +148,10 @@ function catalogueReviewSearch(req){
  const params=new URL(req.url,'http://localhost').searchParams;
  return {q:(params.get('q')??'').trim().slice(0,80),requested:params.get('page')??''};
 }
-function catalogueReviewPage(total,requested){
- const pages=Math.max(1,Math.ceil(total/catalogueReviewPageSize));
+function catalogueReviewPage(total,requested,size=catalogueReviewPageSize){
+ const pages=Math.max(1,Math.ceil(total/size));
  const page=/^[1-9][0-9]{0,8}$/.test(requested)?Math.min(Number(requested),pages):1;
- return {page,pages,offset:(page-1)*catalogueReviewPageSize};
+ return {page,pages,offset:(page-1)*size};
 }
 function catalogueReviewControls(path,q){
  return `<form method="get" action="${path}"><label>Find by SKU or product name <input name="q" maxlength="80" value="${h(q)}"></label><button>Search</button></form>
@@ -227,6 +228,7 @@ export function catalogueCareReview(db,req,user){
 }
 
 const catalogueWeightsPath='/admin/catalogue-setup/parcel-weights';
+export const parcelWeightBatchPath=catalogueWeightsPath+'/batch';
 const weightReviewWhere=`${publishedParcelWeightSql} IS NULL OR p.parcel_g IS NULL`;
 function weightReviewCount(db,q=''){
  return db.prepare(`SELECT count(*) AS total ${publishedDeliveryVariantFromSql}
@@ -242,6 +244,7 @@ export function catalogueWeightReview(db,req,user){
    ORDER BY v.id LIMIT ? OFFSET ?`).all(...args,catalogueReviewPageSize,pager.offset);
  return `<p><a href="/admin/catalogue-setup">Back to Catalogue setup</a></p>
  <p>Enter the measured weight of one packed unit, including its packaging. Demo delivery rules using a weight limit need a published weight; saving a draft does not change checkout.</p>
+ <p><a href="${parcelWeightBatchPath}">Enter missing weights in batches</a>.</p>
  <p>Enter a weight directly, or reuse a <a href="/admin/packaging-presets">packaging preset</a> if it matches both the measured weight and shipping class.</p>
  ${catalogueReviewControls(catalogueWeightsPath,q)}
  <p><strong>${total}</strong> SKU(s) to review${q?' matching this search':''}.</p>
@@ -252,6 +255,50 @@ export function catalogueWeightReview(db,req,user){
  <a href="/admin/listing/${h(r.listing_id)}#packaging-${h(r.id)}" aria-label="Open packaging presets for ${h(r.id)}">Apply a packaging preset</a></li>`).join('')}</ul>`:
  '<p>No published SKUs have missing parcel weights or a pending weight removal here.</p>'}
  ${catalogueReviewNavigation(catalogueWeightsPath,q,pager,'Parcel weight review pages')}`;
+}
+
+const parcelWeightScope='parcel-weight-batch';
+const weightBatchBack=`<p><a href="${catalogueWeightsPath}">Back to Review parcel weights</a></p>`;
+const batchWeightHidden=(name,value)=>`<input type="hidden" name="${h(name)}" value="${h(value)}">`;
+const weightBatchList=rows=>`<ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.listing.id)}#parcel-weight-${h(r.sku)}">${h(r.listing.name)}</a> · SKU ${h(r.sku)} · ${r.grams} g</li>`).join('')}</ul>`;
+export function parcelWeightBatchPage(db,req,user){
+ if(user.role!=='owner')throw fail(403,'Only the owner can enter parcel weights in batches.');
+ const {q,requested}=catalogueReviewSearch(req),args=[q,q,q];
+ const where=`WHERE ${missingParcelWeightSql} AND ${catalogueReviewMatch}`;
+ const {total}=db.prepare(`SELECT count(*) AS total ${publishedDeliveryVariantFromSql} ${where}`).get(...args);
+ const pager=catalogueReviewPage(total,requested,maxParcelWeightBatch);
+ const rows=db.prepare(`SELECT v.id,v.name,l.version ${publishedDeliveryVariantFromSql} ${where}
+  ORDER BY v.id LIMIT ? OFFSET ?`).all(...args,maxParcelWeightBatch,pager.offset);
+ return weightBatchBack+`<p>Enter measured grams for one packed unit, including packaging. Leave a field blank to skip it. Only published SKUs with no weight in either the published listing or its draft appear here.</p>
+ ${catalogueReviewControls(parcelWeightBatchPath,q)}
+ ${rows.length?`<form method="post" action="${parcelWeightBatchPath}">${batchWeightHidden('csrf',user.csrf)}
+ <fieldset><legend>Missing parcel weights (up to ${maxParcelWeightBatch} per batch)</legend>
+ ${rows.map(r=>`<label>${h(r.name)} · SKU ${h(r.id)} <input type="number" inputmode="numeric" name="grams:${h(r.id)}:${r.version}" min="1" max="1000000" step="1"></label>`).join('')}</fieldset>
+ <button name="action" value="review">Review packed weights</button></form>`:'<p>No matching published SKUs need a first parcel weight.</p>'}
+ ${catalogueReviewNavigation(parcelWeightBatchPath,q,pager,'Batch parcel weight pages')}`;
+}
+export function parcelWeightBatchAction(db,user,form,now){
+ if(user.role!=='owner')throw fail(403,'Only the owner can enter parcel weights in batches.');
+ if(form.get('action')==='review'){
+  const rows=[];
+  for(const [key,value] of form)if(key.startsWith('grams:')&&value!==''){
+   const m=/^grams:([a-z][a-z0-9-]{0,39}):([1-9][0-9]{0,14})$/.exec(key);
+   if(!m||!/^[1-9][0-9]{0,6}$/.test(value))throw fail(422,'Enter measured whole grams from 1 to 1,000,000.');
+   rows.push({sku:m[1],version:Number(m[2]),grams:Number(value)});
+  }
+  const resolved=reviewParcelWeightBatch(db,user,rows);
+  return {html:`<p>Check the measured weights. No changes have been saved.</p>${weightBatchList(resolved)}
+   <form method="post" action="${parcelWeightBatchPath}">
+   ${batchWeightHidden('csrf',user.csrf)}${batchWeightHidden('review',makeReview(user,parcelWeightScope,{rows},now))}
+   <label><input type="checkbox" name="reviewed" required> I checked these packed weights.</label>
+   <button name="action" value="confirm">Save weights to drafts</button></form>
+   <p><a href="${parcelWeightBatchPath}">Start a new weight review</a></p>`};
+ }
+ if(form.get('action')!=='confirm'||form.get('reviewed')!=='on')throw fail(422,'Confirm that you checked the packed weights.');
+ const {rows}=readReview(user,parcelWeightScope,form.get('review'),now);
+ const saved=reviewParcelWeightBatch(db,user,rows,{save:true});
+ return {saved:true,html:`<p><strong>Saved ${saved.length} parcel weight(s) to listing drafts.</strong> Checkout will not use them until you publish the listings.</p>
+  ${weightBatchList(saved)}<p><a href="${parcelWeightBatchPath}">Enter another batch</a></p>${weightBatchBack}`};
 }
 
 export function catalogueSetup(db,user){

@@ -1,5 +1,5 @@
 import {makeReview,readReview} from './stock-review.mjs';
-import {audit,fail,shippingClasses,transaction} from './catalogue.mjs';
+import {audit,fail,publishedDeliveryVariantFromSql,publishedParcelWeightSql,shippingClasses,transaction} from './catalogue.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 
 const sampleRule={prefix:'000000',label:'Illustrative local area',feeMinor:4900,classes:['standard','fragile'],maxG:null};
@@ -84,10 +84,6 @@ export function updateDelivery(db,user,form,action,now){
     audit(db,user.name,action,'demo-delivery',version);
   });
 }
-
-export const publishedParcelWeightSql='CASE WHEN l.published_version IS NULL THEN p.parcel_g ELSE pv.parcel_g END';
-export const publishedDeliveryVariantFromSql=`FROM public_variants v JOIN listings l ON l.id=v.listing_id
-  JOIN products p ON p.id=v.id LEFT JOIN published_variants pv ON pv.id=v.id`;
 
 export function deliveryLines(db,items){
   const get=db.prepare(`SELECT v.id,v.name,v.price_minor,
