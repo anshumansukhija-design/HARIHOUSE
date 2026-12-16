@@ -33,6 +33,13 @@ export function migrateDelivery(db){
     pin TEXT NOT NULL CHECK(pin GLOB '0[0-9][0-9][0-9][0-9][0-9]'),
     items TEXT NOT NULL CHECK(json_valid(items))
   ) STRICT;`);
+  db.exec(`CREATE TABLE IF NOT EXISTS delivery_basket_expectations (
+    basket_id INTEGER PRIMARY KEY REFERENCES delivery_test_baskets(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL CHECK(revision>0),
+    eligible INTEGER CHECK(eligible IN (0,1)),
+    fee_minor INTEGER CHECK(fee_minor BETWEEN 0 AND 1000000),
+    CHECK((eligible IS NULL)=(fee_minor IS NULL))
+  ) STRICT;`);
   db.exec(`CREATE TABLE IF NOT EXISTS delivery_rule_history (
     revision INTEGER PRIMARY KEY, rules TEXT NOT NULL, baseline INTEGER NOT NULL CHECK(baseline IN (0,1))
   ) STRICT;
@@ -262,15 +269,64 @@ export function deleteDeliveryTestBasket(db,user,form){
   audit(db,user.name,'delivery-test-basket-remove',String(id),0);
  });
 }
+const basketOverviewSql=`SELECT b.id,b.name,b.pin,b.items,coalesce(e.revision,0) AS expectation_version,
+ e.eligible AS expected_eligible,e.fee_minor AS expected_fee
+ FROM delivery_test_baskets b LEFT JOIN delivery_basket_expectations e ON e.basket_id=b.id`;
+const eligibleLabel=eligible=>eligible?'All items deliverable':'At least one item unavailable';
+export function saveDeliveryBasketExpectation(db,user,form){
+ basketOwner(user);
+ const id=testBasketId(form.get('basket')),revision=form.get('expectation_version')??'';
+ if(!/^(0|[1-9][0-9]{0,14})$/.test(revision))throw fail(422,'Reopen the saved test basket.');
+ const action=form.get('action');
+ let eligible=null,fee=null;
+ if(action==='save'){
+  const raw=form.get('expected_eligible');
+  const amount=/^([0-9]{1,5})(?:\.([0-9]{1,2}))?$/.exec((form.get('expected_fee')??'').trim());
+  if(!['yes','no'].includes(raw)||!amount)throw fail(422,'Choose the expected eligibility and enter a delivery fee in rupees, such as 49.50.');
+  eligible=raw==='yes'?1:0;
+  fee=Number(amount[1])*100+Number((amount[2]??'').padEnd(2,'0'));
+  if(fee>1000000)throw fail(422,'Enter an expected delivery fee from ₹0 to ₹10,000.');
+ }else if(action!=='clear')throw fail(422,'Choose Save or Clear expectation.');
+ transaction(db,()=>{
+  const row=db.prepare(basketOverviewSql+' WHERE b.id=?').get(id);
+  if(!row)throw fail(404,'This saved test basket no longer exists.');
+  if(row.expectation_version!==Number(revision))throw fail(409,'The expectation changed. Reopen saved baskets before editing it.');
+  db.prepare(`INSERT INTO delivery_basket_expectations(basket_id,revision,eligible,fee_minor) VALUES(?,?,?,?)
+   ON CONFLICT(basket_id) DO UPDATE SET revision=excluded.revision,eligible=excluded.eligible,fee_minor=excluded.fee_minor`)
+   .run(id,row.expectation_version+1,eligible,fee);
+  audit(db,user.name,'delivery-test-expectation-'+action,String(id),row.expectation_version+1);
+ });
+}
+function expectationEditor(row,user){
+ const exists=row.expected_eligible!==null;
+ return `<details><summary>Edit expected result${exists?` · ${eligibleLabel(row.expected_eligible)}, ${rupee(row.expected_fee)} fee`:' (optional)'}</summary>
+ <form method="post" action="${deliveryBasketsPath}/expectation">${hidden('csrf',user.csrf)}${hidden('basket',row.id)}${hidden('expectation_version',row.expectation_version)}
+ <label>Expected eligibility<select name="expected_eligible" required><option value="">Choose an outcome</option>
+ <option value="yes"${row.expected_eligible===1?' selected':''}>All items deliverable</option>
+ <option value="no"${row.expected_eligible===0?' selected':''}>At least one item unavailable</option></select></label>
+ <label>Expected delivery fee (₹)<input name="expected_fee" inputmode="decimal" type="text" maxlength="8" required
+  value="${exists?(row.expected_fee/100).toFixed(2):''}"></label>
+ <p>Use the fee charged for the eligible items only. Enter zero if no fee should be charged.</p>
+ <button name="action" value="save">Save expectation</button>
+ ${exists?'<button name="action" value="clear" formnovalidate>Clear expectation</button>':''}</form></details>`;
+}
+function checkBasketExpectation(row,quote){
+ if(row.expected_eligible===null)return null;
+ return {
+  mismatch:Boolean(row.expected_eligible)!==quote.allEligible||row.expected_fee!==quote.shippingMinor,
+  line:`Expected: ${eligibleLabel(row.expected_eligible)}, fee ${rupee(row.expected_fee)}. Draft: ${eligibleLabel(quote.allEligible)}, fee ${rupee(quote.shippingMinor)}.`
+ };
+}
 export function deliveryBasketsPanel(db,user){
  basketOwner(user);
- const rows=db.prepare('SELECT id,name,pin,items FROM delivery_test_baskets ORDER BY name,id').all();
+ const rows=db.prepare(basketOverviewSql+' ORDER BY b.name,b.id').all();
  return `<p><a href="/admin/delivery-review#saved-basket">Back to Compare quotes</a></p>
  <p>Saved test baskets contain synthetic PINs, SKUs and quantities, not addresses, customer details or prices. Opening a basket compares it with the current rules and catalogue. It does not reserve stock or publish anything.</p>
  ${rows.length?`<form id="compare-saved-baskets" method="post" action="${deliveryBasketsPath}/compare">${hidden('csrf',user.csrf)}
   <p>Select up to ${maxComparedBaskets} test baskets to compare in one report.</p><button>Compare selected baskets</button></form>
  <ul>${rows.map(r=>`<li><label><input type="checkbox" form="compare-saved-baskets" name="basket" value="${r.id}"> <strong>${h(r.name)}</strong></label> · PIN ${h(r.pin)} · ${JSON.parse(r.items).length} SKU(s) ·
   <a href="/admin/delivery-review?basket=${r.id}#saved-basket" aria-label="Compare ${h(r.name)}">Open and compare</a>
+  ${expectationEditor(r,user)}
   <details><summary>Remove this saved basket</summary><form method="post" action="${deliveryBasketsPath}/remove">${hidden('csrf',user.csrf)}${hidden('basket',r.id)}
    <label><input type="checkbox" name="confirm" required> Remove ${h(r.name)}</label><button>Remove saved basket</button>
   </form></details></li>`).join('')}</ul>`:'<p>No test baskets saved yet. Set up a basket in Compare quotes to save it for later.</p>'}`;
@@ -306,7 +362,7 @@ export function compareDeliveryTestBaskets(db,user,form){
  const choices=form.getAll('basket');
  if(!choices.length||choices.length>maxComparedBaskets||new Set(choices).size!==choices.length)
   throw fail(422,'Choose 1 to '+maxComparedBaskets+' different saved test baskets.');
- const lookup=db.prepare('SELECT id,name,pin,items FROM delivery_test_baskets WHERE id=?');
+ const lookup=db.prepare(basketOverviewSql+' WHERE b.id=?');
  const rows=choices.map(raw=>{
   const row=lookup.get(testBasketId(raw));
   if(!row)throw fail(409,'A selected test basket was removed. Select the baskets again.');
@@ -315,13 +371,16 @@ export function compareDeliveryTestBaskets(db,user,form){
  const state=deliveryState(db);
  const results=rows.map(row=>{
   const quotes=compareSavedRules(db,state,row.pin,JSON.parse(row.items));
-  return {row,quotes,areas:deliveryQuoteDifferences(...quotes)};
- }).sort((a,b)=>Number(b.areas.length>0)-Number(a.areas.length>0)||a.row.name.localeCompare(b.row.name)||a.row.id-b.row.id);
+  return {row,quotes,areas:deliveryQuoteDifferences(...quotes),expected:checkBasketExpectation(row,quotes[1])};
+ }).sort((a,b)=>Number(!!b.expected?.mismatch)-Number(!!a.expected?.mismatch)||Number(b.areas.length>0)-Number(a.areas.length>0)||a.row.name.localeCompare(b.row.name)||a.row.id-b.row.id);
  const changed=results.filter(r=>r.areas.length).length;
+ const checked=results.filter(r=>r.expected).length,failed=results.filter(r=>r.expected?.mismatch).length;
  return `<p><a href="${deliveryBasketsPath}">Back to Saved test baskets</a></p>
  <p>Compared published revision ${state.publishedVersion} with saved draft revision ${state.version}. This comparison does not publish rules or reserve stock.</p>
- <p><strong>${changed} of ${results.length} basket(s) have quote differences.</strong> Changed baskets appear first.</p>
- ${results.map(({row,quotes,areas})=>`<details${areas.length?' open':''}><summary><strong>${h(row.name)}</strong> · PIN ${h(row.pin)} · ${areas.length?'Changed: '+areas.join(', '):'No quote differences'}</summary>
+ <p><strong>${changed} of ${results.length} basket(s) have quote differences.</strong></p>
+ <p><strong>${failed} of ${checked} configured expectation(s) do not match the saved draft.</strong> ${results.length-checked} selected without an expectation. Mismatches appear first, then other quote changes.</p>
+ ${results.map(({row,quotes,areas,expected})=>`<details${(areas.length||expected?.mismatch)?' open':''}><summary><strong>${h(row.name)}</strong> · PIN ${h(row.pin)} · ${areas.length?'Changed: '+areas.join(', '):'No quote differences'}${expected?.mismatch?' · Expectation mismatch':''}</summary>
+  ${expected?`<p><strong>${expected.mismatch?'Expectation mismatch':'Expectation met'}</strong>. ${expected.line}</p>`:'<p>No expectation set for this basket.</p>'}
   ${renderRuleQuotes(quotes)}
   <p><a href="/admin/delivery-review?basket=${row.id}#saved-basket">Open this basket in the quote tester</a></p></details>`).join('')}`;
 }
