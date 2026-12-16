@@ -12,17 +12,32 @@ const filters=[
 const draftMatch="instr(lower(p.id),lower($q))>0 OR instr(lower(p.name),lower($q))>0";
 const publishedMatch="instr(lower(v.name),lower($q))>0";
 
-export function adminCatalogueListings(db,req){
- const query=new URL(req.url,'http://localhost').searchParams;
+function catalogueFilter(query){
  const q=(query.get('q')??'').trim().slice(0,100);
  const [state,,condition]=filters.find(([id])=>id===query.get('state'))??filters[0];
- const requested=query.get('page')??'1';
+ const raw=query.get('page')??'1';
+ const page=/^[1-9][0-9]{0,8}$/.test(raw)?Number(raw):1;
+ return {q,state,condition,page};
+}
+const catalogueParams=(q,state,page)=>new URLSearchParams({q,state,page:String(page)});
+const ownedCatalogueContext=({q,state,page})=>q||state!=='all'||page>1?
+ '?'+new URLSearchParams({catalogue:'1',q,state,page:String(page)}):'';
+export function listingCatalogueContext(raw){
+ return raw.get('catalogue')==='1'?ownedCatalogueContext(catalogueFilter(raw)):'';
+}
+export function catalogueReturnHref(context){
+ if(!context)return '/admin#catalogue-listings';
+ const {q,state,page}=catalogueFilter(new URLSearchParams(context));
+ return '/admin?'+catalogueParams(q,state,page)+'#catalogue-listings';
+}
+export function adminCatalogueListings(db,req){
+ const {q,state,condition,page:requested}=catalogueFilter(new URL(req.url,'http://localhost').searchParams);
  const where=`WHERE (${condition}) AND ($q='' OR instr(lower(l.id),lower($q))>0
   OR EXISTS(SELECT 1 FROM products p WHERE p.listing_id=l.id AND (${draftMatch}))
   OR EXISTS(SELECT 1 FROM public_variants v WHERE v.listing_id=l.id AND (${publishedMatch})))`;
  const {total}=db.prepare(`SELECT count(*) AS total FROM listings l ${where}`).get({q});
  const pages=Math.max(1,Math.ceil(total/pageSize));
- const page=/^[1-9][0-9]{0,8}$/.test(requested)?Math.min(Number(requested),pages):1;
+ const page=Math.min(requested,pages);
  const rows=db.prepare(`SELECT l.id,l.version,l.status,l.retired,l.published_version,p.id AS sku,p.name AS name,
   (SELECT v.name FROM public_variants v WHERE v.id=p.id) AS published_name
   FROM listings l LEFT JOIN products p ON p.id=(
@@ -33,7 +48,8 @@ export function adminCatalogueListings(db,req){
       SELECT 1 FROM public_variants v WHERE v.id=option.id AND (${publishedMatch})) THEN 1
      ELSE 2 END,option.rowid LIMIT 1)
   ${where} ORDER BY l.rowid DESC LIMIT $limit OFFSET $offset`).all({q,limit:pageSize,offset:(page-1)*pageSize});
- const url=n=>'/admin?'+h(new URLSearchParams({q,state,page:String(n)}).toString())+'#catalogue-listings';
+ const url=n=>'/admin?'+h(catalogueParams(q,state,n).toString())+'#catalogue-listings';
+ const context=ownedCatalogueContext({q,state,page});
  return `<section id="catalogue-listings"><h2>Find a listing</h2>
  <form method="get" action="/admin#catalogue-listings">
  <label>Product name or SKU<input type="search" name="q" value="${h(q)}" maxlength="100"></label>
@@ -41,7 +57,7 @@ export function adminCatalogueListings(db,req){
  <button>Search catalogue</button></form>
  ${q||state!=='all'?'<p><a href="/admin#catalogue-listings">Clear search and filters</a></p>':''}
  <p><strong>${total}</strong> matching listing(s)${rows.length?` · Showing ${(page-1)*pageSize+1}–${(page-1)*pageSize+rows.length}`:''}.</p>
- ${rows.length?`<ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}">${h(r.name??r.id)}</a>
+ ${rows.length?`<ul>${rows.map(r=>`<li><a href="/admin/listing/${h(r.id)}${h(context)}">${h(r.name??r.id)}</a>
   ${r.sku?` · SKU ${h(r.sku)}`:''}${r.sku!==r.id?` · Listing ${h(r.id)}`:''} · ${h(listingState(r))}
   ${r.published_name&&r.name!==r.published_name?`<br>Currently published as ${h(r.published_name)}`:''}</li>`).join('')}</ul>`:
  '<p>No listings match this search and status.</p>'}

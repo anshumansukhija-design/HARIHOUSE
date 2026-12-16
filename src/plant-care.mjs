@@ -15,18 +15,18 @@ function careFields(profile){
  ${Object.entries(plantingSpaces).map(([id,label])=>`<label><input type="checkbox" name="growing_space" value="${id}"${publishedSpaces(profile?.spaces).includes(id)?' checked':''}> ${h(label)}</label>`).join('')}
  </fieldset>`;
 }
-export function careEditor(listing,user,profile,templates=[]){
+export function careEditor(listing,user,profile,templates=[],context=''){
  const hidden=`<input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="version" value="${listing.version}">`;
  return `<section id="growing-requirements"><h2>Growing requirements</h2>
  <p>Shared by all variants. Changes only go live when the owner publishes this listing.</p>
  <p><a href="${careTemplatesPath}">Browse care templates</a>${user.role==='owner'&&profile?` · <a href="${careTemplatesPath}?from=${encodeURIComponent(listing.id)}#new-care-template">Save this draft as a template</a>`:''}</p>
- ${templates.length?`<form method="post" action="/admin/${h(listing.id)}/apply-care-template">${hidden}
+ ${templates.length?`<form method="post" action="/admin/${h(listing.id)}/apply-care-template${h(context)}">${hidden}
  <label><span id="care-template-label">Care template</span><select name="template" aria-labelledby="care-template-label" required><option value="">Choose a template</option>
  ${templates.map(t=>`<option value="${t.id}:${t.version}">${h(t.name)}</option>`).join('')}</select></label>
  <p>Copies the template into this listing’s draft. You can adjust it for this plant. Review the planting tags before publishing.</p>
  ${profile?'<label class="policy-confirm"><input type="checkbox" name="replace" required> Replace the saved growing requirements draft.</label>':''}
  <button>Apply to listing draft</button></form>`:'<p>No saved care templates are available yet.</p>'}
- <form method="post" action="/admin/${h(listing.id)}/care-profile">${hidden}
+ <form method="post" action="/admin/${h(listing.id)}/care-profile${h(context)}">${hidden}
  ${careFields(profile)}<button>Save growing requirements draft</button></form></section>`;
 }
 

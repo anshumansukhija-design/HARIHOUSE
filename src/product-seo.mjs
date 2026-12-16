@@ -1,10 +1,10 @@
 import {escapeHtml as h} from '../public/html.mjs';
 
-export function seoEditor(listing,variant,user,seo={},open=false){
+export function seoEditor(listing,variant,user,seo={},open=false,context=''){
  const id='seo-'+variant.id;
  return `<details class="product-seo" id="${h(id)}"${open?' open':''}><summary>Search settings for ${h(variant.name)}</summary>
  <p>These settings apply to this variant only. The owner must publish the listing before changes go live.</p>
- <form method="post" action="/admin/${h(listing.id)}/product-seo">
+ <form method="post" action="/admin/${h(listing.id)}/product-seo${h(context)}">
  <input type="hidden" name="csrf" value="${h(user.csrf)}">
  <input type="hidden" name="version" value="${listing.version}">
  <input type="hidden" name="sku" value="${h(variant.id)}">
