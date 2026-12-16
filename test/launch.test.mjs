@@ -134,6 +134,28 @@ test('launch readiness is private, read-only, current, and never reports demo se
   assert.equal(backup.status,200);
   assert.doesNotMatch(await backup.text(),/Request packed dimensions|launch_preparation_notes/);
  });
+ await t.test('sapling route checklist remains private and never changes demo rules',async()=>{
+  const prep=path+'/preparation',route=prep+'/sapling-delivery';
+  const before=db.prepare('PRAGMA data_version').get().data_version;
+  assert.equal((await get(route)).status,401);
+  assert.equal((await get(route,staff)).status,403);
+  assert.ok((await read(prep,owner)).includes('href="'+route+'"'));
+  assert.ok((await read('/admin/delivery',owner)).includes('href="'+route+'"'));
+  assert.ok(!(await read('/admin/delivery',staff)).includes('href="'+route+'"'));
+  const view=await get(route,owner);
+  assert.equal(view.status,200);
+  assert.match(view.headers.get('cache-control'),/no-store/);
+  assert.match(view.headers.get('x-robots-tag'),/noindex/);
+  const html=await view.text();
+  assert.match(html,/written carrier acceptance/i);
+  assert.match(html,/length, width and height/);
+  assert.match(html,/keep the route unavailable/);
+  assert.match(html,/synthetic PINs/);
+  assert.doesNotMatch(html,/<form|name="csrf"|sample-secret-must-not-render/);
+  assert.equal((await post(route,{approve:'on'},owner)).status,404);
+  assert.equal(db.prepare('PRAGMA data_version').get().data_version,before);
+  assert.match(await read(path,owner),/Not ready for real orders/);
+ });
  await t.test('operations links open authorized GET screens for the signed-in role',async()=>{
   const hub='/admin/operations';
   assert.equal((await get(hub)).status,401);

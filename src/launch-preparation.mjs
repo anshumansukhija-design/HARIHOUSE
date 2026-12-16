@@ -13,6 +13,7 @@ export const launchGaps=[
 
 export const launchPreparationPath='/admin/launch/preparation';
 export const launchChecklistPath=launchPreparationPath+'/print';
+export const saplingPilotPath=launchPreparationPath+'/sapling-delivery';
 const states=[['not-started','Not started'],['collecting','Collecting information'],['review','Ready for owner review']];
 const validKeys=launchGaps.map(([key])=>key);
 const dateFormat=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'});
@@ -48,6 +49,19 @@ export function launchChecklistPage(db,user,now){
  </li>`).join('')}</ol>
  </main></body></html>`;
 }
+export function saplingPilotPanel(user){
+ owner(user);
+ return `<nav aria-label="Launch and delivery links"><a href="${launchPreparationPath}#prep-delivery">Back to delivery preparation</a> · <a href="/admin/delivery">Open demo delivery rules</a></nav>
+ <p class="summary-notice"><strong>One proposed route only. Not approved for real orders.</strong> A synthetic PIN quote does not prove that a carrier accepts live plants. This checklist does not contact carriers, save evidence, change checkout or book a shipment.</p>
+ <ol>
+ <li><h2>Choose one sapling and one route</h2><p>Identify the exact SKU and variant, root and growing-medium condition, quantity per parcel, dispatch PIN and destination PIN. Record the intended carrier and service separately. A confirmation for one SKU, route or service does not cover others.</p></li>
+ <li><h2>Measure the parcel as it will ship</h2><p>Record the total packed weight including the pot or root wrap, growing medium, moisture and outer box. Measure the outer length, width and height. Confirm how the carrier calculates chargeable weight and what size, packing and handling limits apply to that service. Recheck if packaging or quantity changes.</p></li>
+ <li><h2>Obtain written carrier acceptance</h2><p>Confirm that the named service accepts the actual live rooted sapling and its growing medium on this exact route, not just that it serves the PIN. Record the date, reference, promised transit window, handoff restrictions, and rules for delay, damage, failed delivery or return. If written acceptance is missing or unclear, keep the route unavailable.</p></li>
+ <li><h2>Rehearse timing and exceptions</h2><p>Agree who inspects the plant at packing and arrival, and decide when heat, delays or non-delivery should stop dispatch. Before serving customers, review the cost and condition of a separately authorized trial shipment. Define what support will do if a plant arrives damaged; do not promise a replacement until that process is ready.</p></li>
+ <li><h2>Compare against demo checkout</h2><p>Use synthetic PINs in Demo delivery rules to rehearse an eligible sapling, a blocked sapling, and a mixed basket with a gardening supply. Check the customer-facing result and parcel limits. Do not copy test PINs or prices into real checkout.</p></li>
+ <li><h2>Keep the decision separate from the demo</h2><p>In <a href="${launchPreparationPath}#prep-delivery">delivery preparation notes</a>, keep a short reference to evidence stored privately, not customer addresses, passwords or carrier credentials. Collecting evidence or selecting Ready for owner review does not approve the route or remove the launch blocker.</p></li>
+ </ol>`;
+}
 export function launchPreparationPanel(db,user){
  owner(user);
  const saved=new Map(db.prepare('SELECT * FROM launch_preparation_notes').all().map(row=>[row.requirement,row]));
@@ -56,7 +70,7 @@ export function launchPreparationPanel(db,user){
  <ul class="launch-cards">${launchGaps.map(([key,title,desc,path,link])=>{
   const row=saved.get(key);
   return `<li id="prep-${key}"><h2>${h(title)}</h2><p><strong>Launch requirement: Outstanding</strong></p><p>${h(desc)}</p>
-   <p><a href="${h(path)}">${h(link)}</a></p>
+   <p><a href="${h(path)}">${h(link)}</a>${key==='delivery'?` · <a href="${saplingPilotPath}">Sapling delivery pilot checklist</a>`:''}</p>
    <form method="post" action="${launchPreparationPath}">${hidden('csrf',user.csrf)}${hidden('requirement',key)}${hidden('revision',row?.revision??0)}
    <label>Preparation progress<select name="progress">${states.map(([id,label])=>`<option value="${id}"${(row?.progress??'not-started')===id?' selected':''}>${h(label)}</option>`).join('')}</select></label>
    <label>Private note (optional)<textarea name="note" maxlength="500" rows="3">${h(row?.note??'')}</textarea></label>
