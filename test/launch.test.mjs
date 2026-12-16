@@ -40,6 +40,8 @@ test('launch readiness is private, read-only, current, and never reports demo se
   assert.match(guide,/Check your three demo order records/);
   assert.equal((guide.match(/<li><h2>/g)??[]).length,8);
   assert.match(guide,/Place three separate demo orders/);
+  assert.match(guide,/Skip this rehearsal until local sample sign-in/);
+  assert.doesNotMatch(guide,/href="\/tree-plan"|Choose ideas to add to your cart/);
   assert.match(guide,/Start packing in batches/);
   assert.match(guide,/Review marking this batch packed/);
   assert.match(guide,/sort=packed-oldest/);
@@ -57,6 +59,14 @@ test('launch readiness is private, read-only, current, and never reports demo se
    const page=await (await fetch(origin+pilot,{headers:{cookie:owner.cookie}})).text();
    assert.match(page,/href="\/account">Demo account/);
    assert.match(page,/href="\/account\/orders">My Orders/);
+   assert.match(page,/href="\/tree-plan">My planting plan/);
+   assert.match(page,/href="\/account\/planting-plan\/cart">Choose ideas to add to your cart/);
+   assert.match(page,/Add reviewed items to my cart/);
+   assert.match(page,/one fewer tracked unit/);
+   assert.match(page,/the idea is still saved to both spots/);
+   assert.equal((await fetch(origin+'/account/planting-plan/cart',{headers:{cookie:owner.cookie}})).status,401);
+   assert.equal(db.prepare('SELECT count(*) AS n FROM orders').get().n,0);
+   assert.equal(db.prepare('SELECT count(*) AS n FROM demo_holds').get().n,0);
    assert.match(await (await fetch(origin+'/account')).text(),/Send sample code/);
   }finally{await new Promise(resolve=>enabled.close(resolve));}
  });
