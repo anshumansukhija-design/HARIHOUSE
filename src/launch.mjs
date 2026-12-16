@@ -53,8 +53,10 @@ export function launchPanel(db,user,context){
     s.contact.pending?'There is an unpublished change. Verify the business contact channel before going live.':'Contact details are optional in the demo and have not been verified by this check.',
     '/admin/help','Open Help & Contact'],
   ['Delivery rules','Synthetic only',`${s.rules} published test rule(s). These cannot validate Indian postal PINs or carrier service.`,'/admin/delivery','Open demo delivery rules'],
-  ['Sitemap',s.sitemap.downloadable?'Current XML available':'Generate XML in Admin',
-    `Canonical HTTPS setting: ${s.originConfigured?'present, not verified here':'missing'}. Public sitemap setting: ${s.sitemap.enabled?'on':'off'}. That is not proof of indexing.`,'/admin/sitemap','Open sitemap settings'],
+  ['Sitemap',s.sitemap.label,
+    `Canonical HTTPS setting: ${s.originConfigured?'present, not verified here':'missing'}. Public sitemap setting: ${s.sitemap.enabled?'on':'off'}. That is not proof of indexing.`,
+    s.sitemap.ready?'/admin/sitemap#download-xml':'/admin/sitemap#generate-xml',
+    s.sitemap.ready?'Open sitemap download':s.sitemap.needsRefresh?'Open sitemap refresh':'Open sitemap generation'],
   ['Sign-in and checkout verification','Local samples only',
     `Local customer OTP mode: ${s.customerOtpEnabled?'on':'off'}. Test email capture: ${s.captureConfigured?'configured, not tested here':'not configured'}. Checkout OTP policy: ${s.checkoutOtp?(s.customerOtpEnabled&&s.captureConfigured?(s.otpScope==='cod'?'on for COD simulation only':'on for all demo orders'):'selected, but local mode or capture is missing'):'off'}.`,
     '/admin/checkout-otp','Open demo checkout OTP']

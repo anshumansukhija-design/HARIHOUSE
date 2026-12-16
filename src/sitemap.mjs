@@ -128,9 +128,13 @@ function downloadable(s,origin){
  return !s.dirty&&Boolean(s.xml)&&s.signature===snapshotSignature(origin??demoOrigin,s);
 }
 
+function downloadState(s,origin){
+ const ready=downloadable(s,origin),needsRefresh=!ready&&Boolean(s.xml);
+ return {ready,needsRefresh,label:ready?'Ready to download':needsRefresh?'Refresh needed':'Not generated yet'};
+}
 export function sitemapReadiness(db,origin){
  const s=settings(db);
- return {enabled:Boolean(s.enabled&&origin),downloadable:downloadable(s,origin)};
+ return {enabled:Boolean(s.enabled&&origin),...downloadState(s,origin)};
 }
 export function adminSitemapDownload(db,origin){
  const s=settings(db);
@@ -161,9 +165,7 @@ export function sitemapPanel(db,user,origin){
  const s=settings(db), rows=canonicalRows(db,s);
  const hidden=`<input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="version" value="${s.version}">`;
  const check=(name,label,disabled=false)=>`<label><input name="${name}" type="checkbox" ${s[name]?'checked':''} ${disabled?'disabled':''}> ${label}</label>`;
- const ready=downloadable(s,origin);
- const needsRefresh=!ready&&Boolean(s.xml);
- const downloadStatus=ready?'Ready to download':needsRefresh?'Refresh needed':'Not generated yet';
+ const {ready,needsRefresh,label:downloadStatus}=downloadState(s,origin);
  const how=ready?'This XML reflects the current published pages and sitemap settings.':[
   needsRefresh?'The previous file is not available to download because the published pages or settings changed.':'There is no saved XML file.',
   user.role==='owner'?'Choose Generate sitemap XML below.':'Ask the store owner to generate the XML.'
@@ -175,8 +177,8 @@ export function sitemapPanel(db,user,origin){
  ${user.role==='owner'?`<form method="post" action="/admin/sitemap-save">${hidden}
   ${check('enabled','Enable automatic sitemap',!origin)}${check('products','Include published product pages')}${check('guides','Include published guides')}
   <button>Save sitemap settings</button></form>
-  <form method="post" action="/admin/sitemap-rebuild">${hidden}<button>Generate sitemap XML</button></form>`:''}
- <h2>Download XML</h2>
+  <form id="generate-xml" method="post" action="/admin/sitemap-rebuild">${hidden}<button>Generate sitemap XML</button></form>`:''}
+ <h2 id="download-xml">Download XML</h2>
  <p>${origin?'The Admin download does not enable public indexing.':'Test files use harihouse.example and are not for submission.'}</p>
  ${ready?'<p><a class="pill" href="/admin/sitemap/download">Download sitemap XML</a></p>':''}
  <p>The homepage, Help page, and published policy pages are included when enabled. Private, transactional, and product pages marked noindex are excluded.</p>
