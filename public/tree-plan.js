@@ -1,16 +1,17 @@
 import {spaceBrowsePath} from './catalogue-browse.mjs';
-import {MAX_SPOTS,spaces,stages,validIdeaSku,MAX_SPOT_IDEAS,ideasAcrossSpots,plantedTreeSummary,plantedSpotCountText,MAX_TREES_PER_SPOT,growingCheckText} from './tree-plan-store.mjs';
+import {MAX_SPOTS,spaces,stages,validIdeaSku,MAX_SPOT_IDEAS,ideasAcrossSpots,plantedTreeSummary,plantedSpotCountText,MAX_TREES_PER_SPOT,growingCheckText,plantingMilestoneText} from './tree-plan-store.mjs';
 
 const form=document.getElementById('plan-form'),list=document.getElementById('plan-list');
 const summary=document.getElementById('plan-summary'),notice=document.getElementById('plan-notice');
 const treeSummary=document.getElementById('plan-tree-count'),treeCountField=document.getElementById('planted-count-field');
+const plantedDateField=document.getElementById('planted-date-field'),plantedDateInput=form.elements.namedItem('plantedOn');
 const stageInput=form.elements.namedItem('stage'),treeCountInput=form.elements.namedItem('plantedCount');
 treeCountInput.max=MAX_TREES_PER_SPOT;
-function syncTreeCountField(){
+function syncPlantedFields(){
  const show=stageInput.value==='planted';
- treeCountField.hidden=!show;treeCountInput.disabled=!show;
+ treeCountField.hidden=!show;treeCountInput.disabled=!show;plantedDateField.hidden=!show;plantedDateInput.disabled=!show;
 }
-stageInput.addEventListener('change',syncTreeCountField);
+stageInput.addEventListener('change',syncPlantedFields);
 const label=form.elements.namedItem('label'),cancel=document.getElementById('cancel-plan-edit'),submit=form.querySelector('button[type="submit"]');
 const ideaPanel=document.getElementById('plan-idea'),ideaMessage=document.getElementById('plan-idea-message');
 const ideaDone=document.getElementById('plan-idea-done'),printLink=document.getElementById('plan-print');
@@ -119,7 +120,7 @@ function showSavedIdeas(item,row){
 }
 
 function reset(){
- editing=null;form.reset();syncTreeCountField();submit.textContent='Add planting spot';cancel.hidden=true;
+ editing=null;form.reset();syncPlantedFields();submit.textContent='Add planting spot';cancel.hidden=true;
 }
 function line(el,text){
  const p=document.createElement('p');p.textContent=text;el.append(p);
@@ -137,7 +138,7 @@ function showGrowingCheck(item,row){
  heading.textContent='Record a follow-up check';
  const checkForm=document.createElement('form');
  const date=document.createElement('input'),survivors=document.createElement('input');
- date.type='date';date.name='date';date.required=true;if(row.growingCheck)date.min=row.growingCheck.date;
+ date.type='date';date.name='date';date.required=true;if(row.growingCheck||row.plantedOn)date.min=row.growingCheck?.date??row.plantedOn;
  survivors.type='number';survivors.inputMode='numeric';survivors.name='stillGrowing';
  survivors.min=0;survivors.max=row.plantedCount;survivors.step=1;survivors.required=true;
  const dateLabel=document.createElement('label'),survivorLabel=document.createElement('label');
@@ -177,13 +178,15 @@ function render(){
   line(item,spaces[row.space]+' · '+stages[row.stage]);
   const count=plantedSpotCountText(row);
   if(count)line(item,count);
+  const milestone=plantingMilestoneText(row);
+  if(milestone)line(item,milestone);
   if(row.note)line(item,row.note);
   controls.className='plan-actions';
   controls.append(control('Edit','Edit '+row.label,()=>{
    editing=row;
    label.value=row.label;
    form.elements.namedItem('space').value=row.space;
-   stageInput.value=row.stage;treeCountInput.value=row.plantedCount??'';syncTreeCountField();
+   stageInput.value=row.stage;treeCountInput.value=row.plantedCount??'';plantedDateInput.value=row.plantedOn??'';syncPlantedFields();
    form.elements.namedItem('note').value=row.note;
    submit.textContent='Save changes';cancel.hidden=false;notice.textContent='Editing '+row.label+'.';label.focus();
   }),control('Remove','Remove '+row.label,async()=>{

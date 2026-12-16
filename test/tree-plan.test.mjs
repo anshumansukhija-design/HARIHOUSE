@@ -130,3 +130,26 @@ test('dated growing checks allow a zero observation and preserve the planted bas
  assert.deepEqual(later.growingCheck,{date:asOf,stillGrowing:5,plantedAtCheck:9});
  assert.deepEqual(changeSpotIdea(storage,known,4,'pot',true).growingCheck,later.growingCheck);
 });
+
+test('one-year planting check is based only on a recorded date and handles leap day',async()=>{
+ const {indiaPlanDate,oneYearPlantingCheckDate,plantingMilestoneText,recordGrowingCheck}=await import('../public/tree-plan-store.mjs');
+ const today=indiaPlanDate(Date.parse('2026-12-15T18:45:00Z'));
+ assert.equal(today,'2026-12-16');
+ assert.equal(oneYearPlantingCheckDate('2024-02-29'),'2025-02-28');
+ assert.equal(oneYearPlantingCheckDate('2025-02-28'),'2026-02-28');
+ assert.equal(oneYearPlantingCheckDate('2025-02-29'),null);
+ assert.equal(plantingMilestoneText({stage:'planted'}),'');
+ const memory=new Map(),storage={getItem:k=>memory.get(k),setItem:(k,v)=>memory.set(k,v),removeItem:k=>memory.delete(k)};
+ const spot=randomUUID(),vals={label:'Courtyard',space:'ground',stage:'planted',plantedCount:2};
+ assert.throws(()=>saveSpot(storage,spot,0,{...vals,plantedOn:'2026-12-17'},today),/no later than today/);
+ assert.throws(()=>saveSpot(storage,spot,0,{...vals,stage:'check',plantedCount:'',plantedOn:'2024-02-29'},today),/Choose Planted/);
+ const dated=saveSpot(storage,spot,0,{...vals,plantedOn:'2024-02-29'},today);
+ assert.match(plantingMilestoneText(dated),/Planted on 29 Feb 2024. One-year check date: 28 Feb 2025/);
+ assert.throws(()=>recordGrowingCheck(storage,spot,1,{date:'2024-02-28',stillGrowing:2},today),/before the planting date/);
+ const checked=recordGrowingCheck(storage,spot,1,{date:'2025-02-28',stillGrowing:2},today);
+ assert.match(plantingMilestoneText(checked),/on or after the one-year date/);
+ assert.throws(()=>saveSpot(storage,spot,2,{...vals,plantedOn:'2025-03-01'},today),/after the latest follow-up/);
+ assert.equal(saveSpot(storage,spot,2,vals,today).plantedOn,'2024-02-29');
+ assert.equal(saveSpot(storage,spot,3,{...vals,plantedOn:''},today).plantedOn,undefined);
+ assert.equal(plantingMilestoneText(readSpots(storage)[0]),'');
+});
