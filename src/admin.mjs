@@ -40,7 +40,7 @@ import {changeStorefront,renderHome,storefrontPanel} from './storefront.mjs';
 import {returnDecision,returnPanel,returnsQueue} from './returns.mjs';
 import {supportDetail,supportQueue,updateSupport} from './support.mjs';
 import {advanceOrder,addDemoParcel,correctDemoParcel,cancelOrder,declineRequest,dispatchQueueQuery,orderDetails,ordersPanel,reviewPackedBatch,markBatchPacked} from './orders.mjs';
-import {deliveryHistory,restoreDeliveryDraft,deliveryPublicationReview,deliveryPreview,testBasket,deliveryPanel,deliveryLines,quoteDelivery,updateDelivery} from './delivery.mjs';
+import {deliveryBasketsPanel,deliveryBasketsPath,deleteDeliveryTestBasket,loadDeliveryTestBasket,saveDeliveryTestBasket,deliveryHistory,restoreDeliveryDraft,deliveryPublicationReview,deliveryPreview,testBasket,deliveryPanel,deliveryLines,quoteDelivery,updateDelivery} from './delivery.mjs';
 import {recordMovement,inventoryOverview,stockDetail,saveReorderLevel,restockDownload} from './inventory.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 import {careTemplates,careTemplate,editCareTemplate,draftCopySource,copyProductDraft,digest,transaction,fail,save,careProfile,productSeo,variantPhotoInfo,saveVariantPhoto,listingState,types,shippingClasses} from './catalogue.mjs';
@@ -434,6 +434,14 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         const items=testBasket(form);
         return reply(200,screen('Demo delivery',deliveryPanel(db,user,quoteDelivery(db,form.get('pin'),deliveryLines(db,items),{draft:true}),form)));
       }
+      if(path===deliveryBasketsPath+'/save'){
+        const id=saveDeliveryTestBasket(db,user,form);
+        return redirect('/admin/delivery-review?basket='+id+'#saved-basket');
+      }
+      if(path===deliveryBasketsPath+'/remove'){
+        deleteDeliveryTestBasket(db,user,form);
+        return redirect(deliveryBasketsPath);
+      }
       if(path==='/admin/delivery-restore'){
         restoreDeliveryDraft(db,user,form,now());
         return redirect('/admin/delivery-review');
@@ -518,7 +526,12 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(orderRoute?.[2]==='/summary')return reply(200,adminOrderSummary(db,orderRoute[1]));
     if(orderRoute)return reply(200,screen(orderRoute[2]?'Packing slip':'Order '+orderRoute[1].slice(0,8).toUpperCase(),orderDetails(db,user,orderRoute[1],!!orderRoute[2],dispatchQueueQuery(req))));
     if(path==='/admin/delivery-history')return reply(200,screen('Published rule history',deliveryHistory(db,user,req,now())));
-    if(path==='/admin/delivery-review')return reply(200,screen('Review delivery changes',deliveryPublicationReview(db,user,now())));
+    if(path===deliveryBasketsPath)return reply(200,screen('Saved delivery test baskets',deliveryBasketsPanel(db,user)));
+    if(path==='/admin/delivery-review'){
+      const raw=new URL(req.url,'http://localhost').searchParams.get('basket');
+      const saved=raw===null?null:loadDeliveryTestBasket(db,user,raw);
+      return reply(200,screen('Review delivery changes',deliveryPublicationReview(db,user,now(),saved?.form,Boolean(saved),saved?.name)));
+    }
     if(path==='/admin/delivery')return reply(200,screen('Demo delivery',deliveryPanel(db,user)));
     if(path==='/admin/inventory/restock.csv'){
       const file=restockDownload(db,req,user,now());

@@ -28,6 +28,11 @@ export function migrateDelivery(db){
   `);
   db.prepare('INSERT OR IGNORE INTO delivery_rules VALUES(1,1,1,?,?)')
     .run(JSON.stringify([sampleRule]),JSON.stringify([sampleRule]));
+  db.exec(`CREATE TABLE IF NOT EXISTS delivery_test_baskets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    pin TEXT NOT NULL CHECK(pin GLOB '0[0-9][0-9][0-9][0-9][0-9]'),
+    items TEXT NOT NULL CHECK(json_valid(items))
+  ) STRICT;`);
   db.exec(`CREATE TABLE IF NOT EXISTS delivery_rule_history (
     revision INTEGER PRIMARY KEY, rules TEXT NOT NULL, baseline INTEGER NOT NULL CHECK(baseline IN (0,1))
   ) STRICT;
@@ -160,7 +165,7 @@ export function deliveryPanel(db,user,result,basketForm=new URLSearchParams()){
  <h2>Draft rules</h2>${s.draft.length?s.draft.map(r=>`<details><summary>${h(r.prefix)} · ${h(r.label)} · ${rupee(r.feeMinor)}</summary>
  ${owner?form(r)+`<form method="post" action="/admin/delivery-delete">${fields}${hidden('prefix',r.prefix)}<button>Remove from draft</button></form>`:`<p>Classes: ${h(r.classes.join(', ')||'None')}. Weight maximum: ${r.maxG??'Not set'}</p>`}</details>`).join(''):'<p>No draft rules. Publishing an empty list disables demo delivery.</p>'}
  ${owner?`<details><summary>Add rule</summary>${form({prefix:'',label:'',feeMinor:0,classes:[],maxG:null})}</details>
- <p><a href="/admin/delivery-review">Review changes</a> · <a href="/admin/delivery-history">Published rule history</a></p>`:''}
+ <p><a href="/admin/delivery-review">Review changes</a> · <a href="/admin/delivery-history">Published rule history</a> · <a href="${deliveryBasketsPath}">Saved test baskets</a></p>`:''}
  <h2 id="draft-basket">Try a draft quote</h2><form method="post" action="/admin/delivery-test">${fields}
  <label>Test PIN<input name="pin" required inputmode="numeric" pattern="0[0-9]{5}" maxlength="6" value="${h(basketForm.get('pin')??'000000')}"></label>
  ${basketPicker(db,basketForm,'/admin/delivery-search#draft-basket')}
@@ -223,9 +228,63 @@ export function testBasket(form,allowEmpty=false){
  return items.sort((a,b)=>a.id.localeCompare(b.id));
 }
 
+export const deliveryBasketsPath='/admin/delivery-baskets';
+const maxSavedBaskets=100;
+function basketOwner(user){
+ if(user.role!=='owner')throw fail(403,'Only the owner can manage saved delivery test baskets.');
+}
+function testBasketId(raw){
+ if(!/^[1-9][0-9]{0,15}$/.test(raw??'')||!Number.isSafeInteger(Number(raw)))throw fail(422,'Choose a saved test basket.');
+ return Number(raw);
+}
+export function saveDeliveryTestBasket(db,user,form){
+ basketOwner(user);
+ const name=(form.get('basket_name')??'').trim(),pin=form.get('pin')??'';
+ if(!name||name.length>80||/[\x00-\x1f\x7f]/.test(name))throw fail(422,'Give the synthetic basket a name of up to 80 characters.');
+ if(!syntheticPin.test(pin))throw fail(422,'Enter a six-digit test PIN beginning with 0. Do not enter your real PIN.');
+ const items=testBasket(form);
+ return transaction(db,()=>{
+  if(deliveryLines(db,items).some(v=>v.unitMinor===null))throw fail(409,'Remove unavailable SKUs before saving this basket.');
+  if(db.prepare('SELECT 1 FROM delivery_test_baskets WHERE name=?').get(name))throw fail(409,'That test basket name is already in use. Choose a different name.');
+  if(db.prepare('SELECT count(*) AS total FROM delivery_test_baskets').get().total>=maxSavedBaskets)
+   throw fail(409,'Remove an unused test basket before saving another.');
+  const {lastInsertRowid:id}=db.prepare('INSERT INTO delivery_test_baskets(name,pin,items) VALUES(?,?,?)').run(name,pin,JSON.stringify(items));
+  audit(db,user.name,'delivery-test-basket-save',String(id),0);
+  return id;
+ });
+}
+export function deleteDeliveryTestBasket(db,user,form){
+ basketOwner(user);
+ if(form.get('confirm')!=='on')throw fail(422,'Confirm removal of this test basket.');
+ const id=testBasketId(form.get('basket'));
+ transaction(db,()=>{
+  if(!db.prepare('DELETE FROM delivery_test_baskets WHERE id=?').run(id).changes)throw fail(404,'This saved test basket no longer exists.');
+  audit(db,user.name,'delivery-test-basket-remove',String(id),0);
+ });
+}
+export function deliveryBasketsPanel(db,user){
+ basketOwner(user);
+ const rows=db.prepare('SELECT id,name,pin,items FROM delivery_test_baskets ORDER BY name,id').all();
+ return `<p><a href="/admin/delivery-review#saved-basket">Back to Compare quotes</a></p>
+ <p>Saved test baskets contain synthetic PINs, SKUs and quantities, not addresses, customer details or prices. Opening a basket compares it with the current rules and catalogue. It does not reserve stock or publish anything.</p>
+ ${rows.length?`<ul>${rows.map(r=>`<li><strong>${h(r.name)}</strong> · PIN ${h(r.pin)} · ${JSON.parse(r.items).length} SKU(s) ·
+  <a href="/admin/delivery-review?basket=${r.id}#saved-basket" aria-label="Compare ${h(r.name)}">Open and compare</a>
+  <details><summary>Remove this saved basket</summary><form method="post" action="${deliveryBasketsPath}/remove">${hidden('csrf',user.csrf)}${hidden('basket',r.id)}
+   <label><input type="checkbox" name="confirm" required> Remove ${h(r.name)}</label><button>Remove saved basket</button>
+  </form></details></li>`).join('')}</ul>`:'<p>No test baskets saved yet. Set up a basket in Compare quotes to save it for later.</p>'}`;
+}
+export function loadDeliveryTestBasket(db,user,raw){
+ basketOwner(user);
+ const row=db.prepare('SELECT name,pin,items FROM delivery_test_baskets WHERE id=?').get(testBasketId(raw));
+ if(!row)throw fail(404,'This saved test basket no longer exists.');
+ const form=new URLSearchParams({version:String(deliveryState(db).version),pin:row.pin});
+ for(const line of JSON.parse(row.items))form.set('q-'+line.id,String(line.quantity));
+ return {form,name:row.name};
+}
+
 const ruleTerms=r=>`${h(r.label)} · Flat fee ${rupee(r.feeMinor)} · Allowed classes: ${h(r.classes.join(', ')||'None')} · Parcel limit: ${r.maxG===null?'None':r.maxG+' g'}`;
 
-export function deliveryPublicationReview(db,user,now,form=null,compare=false){
+export function deliveryPublicationReview(db,user,now,form=null,compare=false,savedName=null){
  if(user.role!=='owner')throw fail(403,'Only the owner can review delivery rule publication.');
  const state=deliveryState(db);
  if(form&&form.get('version')!==String(state.version))throw fail(409,'Delivery rules changed. Reopen Review changes to compare the current revisions.');
@@ -238,10 +297,15 @@ export function deliveryPublicationReview(db,user,now,form=null,compare=false){
  }
  const tester=`<section id="saved-basket"><h2>Compare published and saved draft quotes</h2>
  <p>Test the same basket against published revision ${state.publishedVersion} and the entire saved draft revision ${state.version}. Removing a prefix can leave a broader rule in effect.</p>
+ <p><a href="${deliveryBasketsPath}">Open a saved test basket</a></p>
+ ${savedName!==null?`<p>Loaded saved basket: <strong>${h(savedName)}</strong>. Unsaved changes to this form do not change the saved basket.</p>`:''}
  ${quotes}<form method="post" action="/admin/delivery-review-compare#saved-basket">${hidden('csrf',user.csrf)}${hidden('version',state.version)}
  <label>Test PIN<input name="pin" inputmode="numeric" required pattern="0[0-9]{5}" maxlength="6" value="${h(pin)}"></label>
  ${basketPicker(db,basket,'/admin/delivery-review-search#saved-basket')}
- <button>Compare basket quotes</button></form></section>`;
+ <button>Compare basket quotes</button>
+ <label>Name for a reusable test basket<input name="basket_name" maxlength="80" value="${h((basket.get('basket_name')??'').slice(0,80))}"></label>
+ <p>Use a synthetic name only. Saving under a new name creates a separate basket.</p>
+ <button formaction="${deliveryBasketsPath}/save">Save this test basket</button></form></section>`;
  const published=new Map(state.published.map(rule=>[rule.prefix,rule]));
  const draft=new Map(state.draft.map(rule=>[rule.prefix,rule]));
  const rows=[];

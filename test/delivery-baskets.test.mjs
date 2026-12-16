@@ -1,0 +1,73 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createApp,openDatabase} from '../src/server.mjs';
+import {issueTicket} from '../src/access.mjs';
+
+test('owner reuses synthetic delivery baskets with current rules, without orders or stock changes',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'hari-delivery-baskets-')),dbPath=join(dir,'demo.sqlite');
+ const db=openDatabase(dbPath),server=createApp({dbPath});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(async()=>{await new Promise(resolve=>server.close(resolve));db.close();await rm(dir,{recursive:true,force:true});});
+ const base='http://127.0.0.1:'+server.address().port;
+ const get=(path,u={})=>fetch(base+path,{headers:{cookie:u.cookie??''}});
+ const read=async(path,u)=>await (await get(path,u)).text();
+ const post=(path,data,u={})=>fetch(base+path,{method:'POST',redirect:'manual',headers:{origin:base,cookie:u.cookie??''},
+  body:new URLSearchParams({csrf:u.csrf??'',...data})});
+ const login=async(name,role)=>{
+  const r=await post('/admin/login',{code:issueTicket(db,name,role)});
+  assert.equal(r.status,303);
+  const cookie=r.headers.getSetCookie()[0].split(';')[0];
+  return {cookie,csrf:(await read('/admin',{cookie})).match(/name="csrf" value="([^"]+)"/)[1]};
+ };
+ const owner=await login('delivery-owner','owner'),staff=await login('delivery-staff','staff');
+ const path='/admin/delivery-baskets',save=path+'/save',remove=path+'/remove',review='/admin/delivery-review';
+ const data={basket_name:'Fragile <test>',pin:'000000','q-pot':'2','q-basil':'1'};
+ const counts=()=>['orders','demo_holds','stock_movements'].map(table=>db.prepare('SELECT count(*) AS n FROM '+table).get().n);
+ const initial=counts();
+ assert.equal((await get(path)).status,401);
+ assert.equal((await get(path,staff)).status,403);
+ assert.equal((await post(save,data,staff)).status,403);
+ assert.equal((await post(save,{...data,csrf:'wrong'},owner)).status,403);
+ for(const patch of [{pin:'125001'},{basket_name:''},{'q-pot':'-1'},{'q-unknown':'1'}, {'q-pot':'','q-basil':'0'}]){
+  assert.ok([409,422].includes((await post(save,{...data,...patch},owner)).status));
+ }
+ assert.match(await read(review,owner),/Save this test basket/);
+ const saved=await post(save,data,owner);
+ assert.equal(saved.status,303);
+ const link=saved.headers.get('location');
+ assert.match(link,/^\/admin\/delivery-review\?basket=\d+#saved-basket$/);
+ const id=link.match(/basket=(\d+)/)[1];
+ assert.equal((await post(save,{...data,basket_name:'FRAGILE <TEST>'},owner)).status,409);
+ const row=db.prepare('SELECT name,pin,items FROM delivery_test_baskets WHERE id=?').get(Number(id));
+ assert.equal(row.pin,'000000');
+ assert.deepEqual(JSON.parse(row.items),[{id:'basil',quantity:1},{id:'pot',quantity:2}]);
+ assert.equal((await get(link,staff)).status,403);
+ const ownerAgain=await login('delivery-owner','owner');
+ const listing=await get(path,ownerAgain);
+ assert.match(listing.headers.get('cache-control'),/no-store/);
+ assert.match(listing.headers.get('x-robots-tag'),/noindex/);
+ assert.match(await listing.text(),/Fragile &lt;test&gt;/);
+ const versions=()=>db.prepare('SELECT version,published_version FROM delivery_rules').get();
+ assert.equal((await post('/admin/delivery-save',{version:1,prefix:'000000',label:'Draft test',fee:7900,max:'',class:'standard'},ownerAgain)).status,303);
+ const v=versions(),page=await read(link,ownerAgain);
+ assert.match(page,/Loaded saved basket: <strong>Fragile &lt;test&gt;/);
+ assert.match(page,/name="q-pot"[^>]+value="2"/);
+ assert.match(page,/Published quote[\s\S]*Demo delivery fee ₹49.00/);
+ assert.match(page,/Saved draft quote[\s\S]*Demo delivery fee ₹79.00/);
+ assert.deepEqual(versions(),v);
+ assert.equal((await post('/admin/pot/unpublish',{version:1},ownerAgain)).status,303);
+ const missing=await read(link,ownerAgain);
+ assert.match(missing,/This SKU is not publicly available/);
+ assert.match(missing,/Unavailable SKU · pot/);
+ assert.deepEqual(counts(),initial);
+ assert.equal((await post(remove,{basket:id,confirm:'on'},staff)).status,403);
+ assert.equal((await post(remove,{basket:id},ownerAgain)).status,422);
+ assert.equal((await post(remove,{basket:id,confirm:'on'},ownerAgain)).status,303);
+ assert.equal((await get(link,ownerAgain)).status,404);
+ assert.match(await read(path,ownerAgain),/No test baskets saved/);
+ assert.deepEqual(versions(),v);
+ assert.deepEqual(counts(),initial);
+});
