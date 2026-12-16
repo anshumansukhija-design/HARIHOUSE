@@ -24,7 +24,7 @@ import {bulkFormBytes,bulkCreate,bulkPreview,importPanel} from './bulk-products.
 import {adminRehearsal} from './admin-rehearsal.mjs';
 import {exportProductPhotos} from './photo-backup.mjs';
 import {backupPanel,currentCatalogueSkus,exportCatalogue} from './catalogue-backup.mjs';
-import {catalogueCareReview,cataloguePhotoReview,catalogueSetup,launchPanel,pilotPanel} from './launch.mjs';
+import {catalogueCareReview,cataloguePhotoReview,catalogueSetup,catalogueWeightReview,launchPanel,pilotPanel} from './launch.mjs';
 import {changeHelp,helpPage,helpPanel} from './help.mjs';
 import {seoEditor} from './product-seo.mjs';
 import {careDetails,careEditor,careTemplatesPath,careTemplatePanel} from './plant-care.mjs';
@@ -77,7 +77,7 @@ function editor(db,user,listing,variant){
     ${input('Unit or pack size','pack',pack)}
     ${input('Example use or material','note',note.join(' · '),'maxlength="200"')}
     ${input('Price (INR paise)','price',variant?.price_minor,'type="number" required min="0" step="1"')}
-    ${input('Parcel weight (grams, optional)','weight',variant?.parcel_g,'type="number" min="1" step="1"')}
+    ${input('Parcel weight (grams, optional)','weight',variant?.parcel_g,`type="number" min="1" step="1"${variant?` id="parcel-weight-${h(variant.id)}"`:''}`)}
     ${select('Shipping class','shipping',shippingClasses,variant?.shipping)}
     ${cancellationRuleSelector(db,variant?.id)}
     <button>Save draft</button></form>`;
@@ -468,6 +468,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(path==='/admin/catalogue-backup')return reply(200,screen('Catalogue backup',backupPanel(user)));
     if(path==='/admin/launch/pilot')return reply(200,screen('Demo pilot walkthrough',pilotPanel(db,req,user,{customerOtpEnabled,smtpCapturePort})));
     if(path==='/admin/catalogue-setup/growing-requirements')return reply(200,screen('Review growing requirements',catalogueCareReview(db,req,user)));
+    if(path==='/admin/catalogue-setup/parcel-weights')return reply(200,screen('Review parcel weights',catalogueWeightReview(db,req,user)));
     if(path==='/admin/catalogue-setup/photos')return reply(200,screen('Review product photos',cataloguePhotoReview(db,req,user)));
     if(path==='/admin/catalogue-setup')return reply(200,screen('Catalogue setup',catalogueSetup(db,user)));
     if(path==='/admin/launch')return reply(200,screen('Launch readiness',launchPanel(db,user,{origin,smtpCapturePort,customerOtpEnabled})));

@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createApp,openDatabase} from '../src/server.mjs';
 import {issueTicket} from '../src/access.mjs';
-import {deliveryLines} from '../src/delivery.mjs';
+import {deliveryLines,quoteDelivery} from '../src/delivery.mjs';
 
 test('owner packaging presets copy into one variant draft without changing the published shipping fields',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'hari-packaging-')),dbPath=join(dir,'store.sqlite'),db=openDatabase(dbPath);
@@ -27,6 +27,24 @@ test('owner packaging presets copy into one variant draft without changing the p
  const fields={title:'Large pot box <sample>',weight:1200,shipping:'bulky'};
  const published=()=>deliveryLines(db,[{id:'pot',quantity:1}])[0];
  const original=published();
+ const reviewPath='/admin/catalogue-setup/parcel-weights';
+ const review=async(q='Terracotta')=>await (await get(reviewPath+'?'+new URLSearchParams({q}),owner.cookie)).text();
+ db.exec(`UPDATE delivery_rules SET published=json_set(published,'$[0].maxG',1500,
+   '$[0].classes',json('["standard","fragile","bulky"]')) WHERE id=1`);
+ const quote=()=>quoteDelivery(db,'000000',deliveryLines(db,[{id:'pot',quantity:1}]));
+ assert.equal(quote().lines[0].reason,'Parcel weight is required for this route.');
+ assert.equal((await get(reviewPath)).status,401);
+ assert.equal((await get(reviewPath,staff.cookie)).status,403);
+ assert.ok((await (await get('/admin/catalogue-setup',owner.cookie)).text()).includes('href="'+reviewPath+'"'));
+ const dataVersion=db.prepare('PRAGMA data_version').get().data_version;
+ const initial=await get(reviewPath+'?q=pot',owner.cookie);
+ assert.match(initial.headers.get('cache-control'),/no-store/);
+ assert.match(initial.headers.get('x-robots-tag'),/noindex/);
+ assert.match(await initial.text(),/No parcel weight recorded/);
+ assert.equal(db.prepare('PRAGMA data_version').get().data_version,dataVersion);
+ assert.match(await review(),/href="\/admin\/listing\/pot#parcel-weight-pot"/);
+ assert.match(await review(),/href="\/admin\/listing\/pot#packaging-pot"/);
+ assert.match(await review('<hidden>'),/value="&lt;hidden&gt;"/);
  assert.equal((await get(library)).status,401);
  assert.equal((await post(library+'/create',fields,staff)).status,403);
  assert.equal((await post(library+'/create',{...fields,weight:0},owner)).status,422);
@@ -44,6 +62,8 @@ test('owner packaging presets copy into one variant draft without changing the p
  assert.equal(applied.status,303);
  assert.equal(applied.headers.get('location'),listing+'#packaging-pot');
  assert.deepEqual(published(),original);
+ assert.match(await review(),/1200 g saved in draft; demo checkout still has no weight/);
+ assert.equal(quote().lines[0].reason,'Parcel weight is required for this route.');
  const working=db.prepare("SELECT parcel_g,shipping,price_minor FROM products WHERE id='pot'").get();
  assert.deepEqual({...working},{parcel_g:1200,shipping:'bulky',price_minor:original.unitMinor});
  assert.match(await (await get(library+'?from=pot',owner.cookie)).text(),/value="1200"/);
@@ -53,12 +73,24 @@ test('owner packaging presets copy into one variant draft without changing the p
  assert.equal((await post('/admin/pot/publish',{version:2},owner)).status,303);
  assert.equal(published().weightG,1200);
  assert.equal(published().shipping,'bulky');
+ assert.equal(quote().allEligible,true);
+ assert.match(await review(),/<strong>0<\/strong> SKU/);
  assert.equal((await post(record+'/archive',{revision:2},owner)).status,303);
  assert.equal((await get(record,staff.cookie)).status,404);
  assert.equal((await post(apply,{...form,version:3,preset:id+':3'},staff)).status,409);
  assert.equal(published().weightG,1200);
  assert.equal((await post(record+'/restore',{revision:3},owner)).status,303);
  assert.match(await (await get(listing,staff.cookie)).text(),/1600 g · bulky/);
+ const cleared=await post('/admin/pot/edit',{version:3,sku:'pot',name:original.name,type:'pots',
+   pack:'15 cm',price:original.unitMinor,shipping:'bulky',weight:''},staff);
+ assert.equal(cleared.status,303);
+ assert.match(await review(),/Removal saved in draft; demo checkout still uses 1200 g/);
+ assert.equal(quote().allEligible,true);
+ assert.equal((await post('/admin/pot/publish',{version:4},owner)).status,303);
+ assert.match(await review(),/No parcel weight recorded/);
+ assert.equal(quote().lines[0].reason,'Parcel weight is required for this route.');
+ assert.equal((await post('/admin/pot/unpublish',{version:5},owner)).status,303);
+ assert.match(await review(),/<strong>0<\/strong> SKU/);
  assert.equal(db.prepare('SELECT count(*) n FROM orders').get().n,0);
 });
 

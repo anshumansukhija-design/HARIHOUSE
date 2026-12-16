@@ -1,6 +1,6 @@
 import {fail,types} from './catalogue.mjs';
 import {publishedStockCounts} from './inventory.mjs';
-import {deliveryState} from './delivery.mjs';
+import {deliveryState,publishedDeliveryVariantFromSql,publishedParcelWeightSql} from './delivery.mjs';
 import {sitemapReadiness} from './sitemap.mjs';
 import {batchStartPath} from './batch-packed.mjs';
 import {dispatchQueuePath,labels,recordedOrderProgress,requestStatus} from './orders.mjs';
@@ -226,6 +226,34 @@ export function catalogueCareReview(db,req,user){
  ${catalogueReviewNavigation(catalogueCarePath,q,pager,'Growing requirements review pages')}`;
 }
 
+const catalogueWeightsPath='/admin/catalogue-setup/parcel-weights';
+const weightReviewWhere=`${publishedParcelWeightSql} IS NULL OR p.parcel_g IS NULL`;
+function weightReviewCount(db,q=''){
+ return db.prepare(`SELECT count(*) AS total ${publishedDeliveryVariantFromSql}
+   WHERE (${weightReviewWhere}) AND ${catalogueReviewMatch}`).get(q,q,q).total;
+}
+
+export function catalogueWeightReview(db,req,user){
+ if(user.role!=='owner')throw fail(403,'Only the owner can review catalogue parcel weights.');
+ const {q,requested}=catalogueReviewSearch(req),args=[q,q,q];
+ const total=weightReviewCount(db,q),pager=catalogueReviewPage(total,requested);
+ const rows=db.prepare(`SELECT v.id,v.name,v.listing_id,${publishedParcelWeightSql} AS published_g,p.parcel_g AS draft_g
+   ${publishedDeliveryVariantFromSql} WHERE (${weightReviewWhere}) AND ${catalogueReviewMatch}
+   ORDER BY v.id LIMIT ? OFFSET ?`).all(...args,catalogueReviewPageSize,pager.offset);
+ return `<p><a href="/admin/catalogue-setup">Back to Catalogue setup</a></p>
+ <p>Enter the measured weight of one packed unit, including its packaging. Demo delivery rules using a weight limit need a published weight; saving a draft does not change checkout.</p>
+ <p>Enter a weight directly, or reuse a <a href="/admin/packaging-presets">packaging preset</a> if it matches both the measured weight and shipping class.</p>
+ ${catalogueReviewControls(catalogueWeightsPath,q)}
+ <p><strong>${total}</strong> SKU(s) to review${q?' matching this search':''}.</p>
+ ${rows.length?`<ul>${rows.map(r=>`<li><strong>${h(r.name)}</strong> · SKU ${h(r.id)} ·
+ ${r.published_g!==null?`Removal saved in draft; demo checkout still uses ${r.published_g} g`:
+ r.draft_g!==null?`${r.draft_g} g saved in draft; demo checkout still has no weight`:'No parcel weight recorded'}.
+ <a href="/admin/listing/${h(r.listing_id)}#parcel-weight-${h(r.id)}" aria-label="Edit parcel weight for ${h(r.id)}">Edit parcel weight</a> ·
+ <a href="/admin/listing/${h(r.listing_id)}#packaging-${h(r.id)}" aria-label="Open packaging presets for ${h(r.id)}">Apply a packaging preset</a></li>`).join('')}</ul>`:
+ '<p>No published SKUs have missing parcel weights or a pending weight removal here.</p>'}
+ ${catalogueReviewNavigation(catalogueWeightsPath,q,pager,'Parcel weight review pages')}`;
+}
+
 export function catalogueSetup(db,user){
  if(user.role!=='owner')throw fail(403,'Only the owner can view catalogue setup.');
  const {drafts}=db.prepare("SELECT count(*) AS drafts FROM listings WHERE status='draft' AND retired=0").get();
@@ -238,6 +266,7 @@ export function catalogueSetup(db,user){
  <li><h2>Review growing requirements</h2><p><strong>${growingReviewCount(db)}</strong> published seed or sapling listings have missing growing fields. <a href="${catalogueCarePath}">Review growing requirements</a>.</p></li>
  <li><h2>Record opening stock</h2><p><strong>${missing}</strong> published SKUs need an opening count. <a href="/admin/inventory?view=opening">Find SKUs needing an opening count</a> or <a href="/admin/inventory/batch/opening/csv">upload opening counts</a>.</p>
  <p><strong>${tracked}</strong> published SKUs have recorded stock, including <strong>${zero}</strong> with a current balance of zero. A counted zero is tracked. <a href="/admin/inventory">Inspect SKU balances</a>.</p></li>
+ <li><h2>Review parcel weights</h2><p><strong>${weightReviewCount(db)}</strong> published SKUs have no published parcel weight or have a removal in draft. <a href="${catalogueWeightsPath}">Review parcel weights</a>.</p></li>
  <li><h2>Check launch readiness</h2><p><a href="/admin/launch">Open Launch readiness</a> to review local settings and outstanding requirements for real orders.</p></li>
  </ol>`;
 }
