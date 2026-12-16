@@ -266,3 +266,13 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
 
 .preview-cart .summary-lines li > div { min-width:0; overflow-wrap:anywhere; }
 .preview-cart .summary-lines button { white-space:normal; }
+
+.planting-print-controls { display:flex; align-items:center; flex-wrap:wrap; gap:.85rem; margin-block:1rem; }
+.planting-print-spots > li { padding-block:.75rem; border-bottom:1px solid var(--line); }
+.planting-print-spots h2,.planting-print-spots p { overflow-wrap:anywhere; }
+@media print {
+ .planting-print { background:#fff; color:#000; }
+ .planting-print .wrap { width:100%; max-width:none; margin:0; padding:0; }
+ .planting-print-controls { display:none; }
+ .planting-print-spots > li { break-inside:avoid; }
+}

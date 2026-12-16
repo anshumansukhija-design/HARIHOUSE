@@ -5,7 +5,7 @@ const form=document.getElementById('plan-form'),list=document.getElementById('pl
 const summary=document.getElementById('plan-summary'),notice=document.getElementById('plan-notice');
 const label=form.elements.namedItem('label'),cancel=document.getElementById('cancel-plan-edit'),submit=form.querySelector('button[type="submit"]');
 const ideaPanel=document.getElementById('plan-idea'),ideaMessage=document.getElementById('plan-idea-message');
-const ideaDone=document.getElementById('plan-idea-done');
+const ideaDone=document.getElementById('plan-idea-done'),printLink=document.getElementById('plan-print');
 const overview=document.getElementById('plan-ideas-overview'),overviewTitle=document.getElementById('plan-ideas-title'),overviewList=document.getElementById('plan-ideas-all');
 const accessStatus=document.getElementById('plan-access'),signIn=document.getElementById('plan-signin');
 const endpoint='/api/account/planting-plan';
@@ -122,7 +122,7 @@ function control(name,aria,action){
  return button;
 }
 function render(){
- form.hidden=!csrf;
+ form.hidden=!csrf;printLink.hidden=!csrf;
  renderIdeasOverview();
  if(!csrf){list.replaceChildren();summary.textContent='';notice.textContent='';ideaPanel.hidden=true;return;}
  const idea=requestedIdea(),product=idea?catalogue?.get(idea):null;
