@@ -1,5 +1,5 @@
 import {fail,maxParcelWeightBatch,missingParcelWeightSql,publishedDeliveryVariantFromSql,publishedParcelWeightSql,reviewParcelWeightBatch,types} from './catalogue.mjs';
-import {launchGaps,launchPreparationPath} from './launch-preparation.mjs';
+import {launchGaps,launchPreparationPath,launchPreparationProgress} from './launch-preparation.mjs';
 import {publishedStockCounts} from './inventory.mjs';
 import {deliveryState} from './delivery.mjs';
 import {makeReview,readReview} from './stock-review.mjs';
@@ -29,14 +29,15 @@ function snapshot(db,{origin,smtpCapturePort,customerOtpEnabled}){
 }
 
 function cards(rows){
- return `<ul class="launch-cards">${rows.map(([title,status,description,path,link])=>`<li>
+ return `<ul class="launch-cards">${rows.map(([title,status,description,path,link,preparation])=>`<li>
   <h3>${h(title)}</h3><p class="launch-status">${h(status)}</p><p>${h(description)}</p>
+  ${preparation?`<p>Preparation: <strong>${h(preparation.label)}</strong> · <a href="${h(preparation.path)}" aria-label="Edit preparation for ${h(title)}">Edit preparation</a></p>`:''}
   <p><a href="${h(path)}">${h(link)}</a></p></li>`).join('')}</ul>`;
 }
 
 export function launchPanel(db,user,context){
  if(user.role!=='owner')throw fail(403,'Only the owner can view launch readiness.');
- const s=snapshot(db,context);
+ const s=snapshot(db,context),preparation=launchPreparationProgress(db,user);
  const local=[
   ['Catalogue',s.catalogue.variants?'Sample catalogue available':'No published products',
     `${s.catalogue.variants} visible variant(s) and ${s.catalogue.drafts} listing(s) with private or unpublished revisions. Counts do not confirm real products or stock.`,'/admin/catalogue-setup','Catalogue setup'],
@@ -65,7 +66,8 @@ export function launchPanel(db,user,context){
  <p>A read-only snapshot of local settings. It does not contact providers, check the public internet or record approval.</p>
  <p><a href="/admin/launch/pilot">Demo pilot walkthrough</a> · Rehearse checkout, batch packing, dispatch and cancellation with sample orders.</p>
  <h2>What you can review now</h2>${cards(local)}
- <h2>Required before launch</h2><p><a href="${launchPreparationPath}">Track launch preparation</a></p>${cards(launchGaps.map(([,title,desc,path,link])=>[title,'Outstanding',desc,path,link]))}`;
+ <h2>Required before launch</h2><p><a href="${launchPreparationPath}">Track launch preparation</a>. Preparation progress is your own tracking and does not clear any requirement.</p>${cards(launchGaps.map(([key,title,desc,path,link])=>
+  [title,'Outstanding',desc,path,link,{label:preparation.get(key),path:launchPreparationPath+'#prep-'+key}]))}`;
 }
 
 const pilotMoney=new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'});
