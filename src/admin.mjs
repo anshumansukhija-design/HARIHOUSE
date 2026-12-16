@@ -1,4 +1,4 @@
-import {launchChecklistPage,launchChecklistPath,launchPreparationPanel,launchPreparationPath,saveLaunchPreparation} from './launch-preparation.mjs';
+import {launchChecklistPage,launchChecklistPath,launchPreparationPanel,launchPreparationPath,saplingPilotPanel,saplingPilotPath,saveLaunchPreparation} from './launch-preparation.mjs';
 import {adminCatalogueListings,catalogueReturnHref,listingCatalogueContext} from './admin-catalogue.mjs';
 import {worksheetPath,stocktakeWorksheet} from './stocktake-worksheet.mjs';
 import {countPath,csvCountPath,countAction} from './counted-stock.mjs';
@@ -529,6 +529,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(path==='/admin/catalogue-setup/parcel-weights')return reply(200,screen('Review parcel weights',catalogueWeightReview(db,req,user)));
     if(path==='/admin/catalogue-setup/photos')return reply(200,screen('Review product photos',cataloguePhotoReview(db,req,user)));
     if(path==='/admin/catalogue-setup')return reply(200,screen('Catalogue setup',catalogueSetup(db,user)));
+    if(path===saplingPilotPath)return reply(200,screen('Sapling delivery pilot checklist',saplingPilotPanel(user)));
     if(path===launchChecklistPath)return reply(200,launchChecklistPage(db,user,now()));
     if(path===launchPreparationPath)return reply(200,screen('Launch preparation notes',launchPreparationPanel(db,user)));
     if(path==='/admin/launch')return reply(200,screen('Launch readiness',launchPanel(db,user,{origin,smtpCapturePort,customerOtpEnabled})));
@@ -582,7 +583,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       const saved=raw===null?null:loadDeliveryTestBasket(db,user,raw);
       return reply(200,screen('Review delivery changes',deliveryPublicationReview(db,user,now(),saved?.form,Boolean(saved),saved?.name)));
     }
-    if(path==='/admin/delivery')return reply(200,screen('Demo delivery',deliveryPanel(db,user)));
+    if(path==='/admin/delivery')return reply(200,screen('Demo delivery',(user.role==='owner'?`<p><a href="${saplingPilotPath}">Sapling delivery pilot checklist</a></p>`:'')+deliveryPanel(db,user)));
     if(path==='/admin/inventory/restock.csv'){
       const file=restockDownload(db,req,user,now());
       return res.writeHead(200,{...headers,'Content-Type':'text/csv; charset=utf-8',
