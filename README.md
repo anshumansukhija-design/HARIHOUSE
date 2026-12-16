@@ -208,6 +208,11 @@ alongside the synthetic PIN quote. The server checks it again when confirming;
 only completed demo orders use a redemption. Retries return the saved
 discount. The item-only return preview accounts for the saved per-line
 discount allocation; partial quantities round down to the paid paise.
+In **Admin → Demo coupons → Preview a coupon on a demo basket**, load a
+named saved delivery test basket to reuse its synthetic PIN and quantities.
+Loading it doesn’t run a quote. You can edit the preview without changing the
+saved basket or using a redemption. The preview uses current published prices
+and delivery rules.
 No payments, real refunds, or external promotion messages are sent.
 
 ## Order-message drafts and local SMTP capture

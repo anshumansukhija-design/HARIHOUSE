@@ -357,6 +357,10 @@ export function deliveryBasketsPanel(db,user){
    <label><input type="checkbox" name="confirm" required> Remove ${h(r.name)}</label><button>Remove saved basket</button>
   </form></details></li>`).join('')}</ul>`:'<p>No test baskets saved yet. Set up a basket in Compare quotes to save it for later.</p>'}`;
 }
+export function listSavedDeliveryTestBaskets(db,user){
+ basketOwner(user);
+ return db.prepare('SELECT id,name FROM delivery_test_baskets ORDER BY name,id').all();
+}
 export function loadDeliveryTestBasket(db,user,raw){
  basketOwner(user);
  const row=db.prepare('SELECT name,pin,items FROM delivery_test_baskets WHERE id=?').get(testBasketId(raw));

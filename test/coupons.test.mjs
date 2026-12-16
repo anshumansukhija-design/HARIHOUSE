@@ -49,6 +49,27 @@ test('demo coupon limits, saved prices and discount-aware return previews',async
  assert.match(ownerView.headers.get('x-robots-tag'),/noindex/);
  assert.match(await ownerView.text(),/name="code"[^>]*value="SPRING10"/);
  assert.match(await (await get('/admin/coupons/SPRING10',owner)).text(),/href="\/admin\/coupons\/preview\?code=SPRING10"/);
+ const basketPath='/admin/delivery-baskets';
+ assert.match(await (await get(previewPath,owner)).text(),/No delivery test baskets saved yet/);
+ const saved=await post(basketPath+'/save',{...previewValues,basket_name:'Pots & <basil>'},owner);
+ assert.equal(saved.status,303);
+ const savedId=new URL(saved.headers.get('location'),base).searchParams.get('basket');
+ assert.ok(savedId);
+ const savedUrl=previewPath+'?basket='+savedId+'&code=SPRING10';
+ const stored=()=>db.prepare('SELECT pin,items FROM delivery_test_baskets WHERE id=?').get(savedId);
+ const original=stored();
+ assert.equal((await get(savedUrl,staff)).status,403);
+ assert.equal((await get(previewPath+'?basket=not-an-id',owner)).status,422);
+ assert.equal((await get(previewPath+'?basket=9000',owner)).status,404);
+ const loaded=await get(savedUrl+'&pin=000999&q-pot=99',owner);
+ assert.equal(loaded.status,200);
+ const loadedHtml=await loaded.text();
+ assert.match(loadedHtml,/Loaded <strong>Pots &amp; &lt;basil&gt;<\/strong>/);
+ assert.match(loadedHtml,/name="code"[^>]*value="SPRING10"/);
+ assert.match(loadedHtml,/name="pin"[^>]*value="000000"/);
+ assert.match(loadedHtml,/name="q-pot"[^>]*value="2"/);
+ assert.match(loadedHtml,/name="q-basil"[^>]*value="1"/);
+ assert.doesNotMatch(loadedHtml,/Total with coupon/);
  const dataVersion=db.prepare('PRAGMA data_version').get().data_version;
  const searched=await post(previewPath+'/search',{...previewValues,search:'basil'},owner);
  assert.equal(searched.status,200);
@@ -70,7 +91,10 @@ test('demo coupon limits, saved prices and discount-aware return previews',async
  const noDelivery=await (await runPreview({...previewValues,pin:'000001'})).text();
  assert.match(noDelivery,/Coupon not evaluated/);
  assert.doesNotMatch(noDelivery,/Total with coupon/);
+ assert.deepEqual(stored(),original);
  assert.equal(db.prepare('PRAGMA data_version').get().data_version,dataVersion);
+ assert.equal((await post(basketPath+'/remove',{basket:savedId,confirm:'on'},owner)).status,303);
+ assert.equal((await get(savedUrl,owner)).status,404);
  for(const table of ['orders','stock_movements','demo_holds','demo_coupon_uses']){
   assert.equal(db.prepare('SELECT count(*) n FROM '+table).get().n,0);
  }
