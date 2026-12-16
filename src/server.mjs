@@ -12,6 +12,7 @@ import {accountCheckout,migrateAccountCheckout} from './account-checkout.mjs';
 import {accountCart,migrateAccountCart,migratePreviewCart} from './account-cart.mjs';
 import {accountSaved,migrateAccountSaved} from './account-saved-items.mjs';
 import {plantingIdeasCart,plantingIdeasCartPath} from './planting-ideas-cart.mjs';
+import {migrateLaunchPreparation} from './launch-preparation.mjs';
 import {accountPlan,migrateAccountPlan,printablePlantingPlan} from './account-planting-plan.mjs';
 import {migrateStaffAccess} from './staff-access.mjs';
 import {migrateOwnerAccess} from './owner-access.mjs';
@@ -160,6 +161,7 @@ export function openDatabase(dbPath='data/gardening.sqlite'){
  migratePhonePreview(db);
  migrateCustomerSessions(db);
  migrateAccountPlan(db);
+ migrateLaunchPreparation(db);
  migrateAccountSaved(db);
  migrateAccountCart(db);
  migratePreviewCart(db);

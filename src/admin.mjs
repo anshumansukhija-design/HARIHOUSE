@@ -1,3 +1,4 @@
+import {launchPreparationPanel,launchPreparationPath,saveLaunchPreparation} from './launch-preparation.mjs';
 import {adminCatalogueListings,catalogueReturnHref,listingCatalogueContext} from './admin-catalogue.mjs';
 import {worksheetPath,stocktakeWorksheet} from './stocktake-worksheet.mjs';
 import {countPath,csvCountPath,countAction} from './counted-stock.mjs';
@@ -226,6 +227,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const integrationContext={origin,refs:integrationRefs,smtpCapturePort};
     if(post){
       if(form.get('csrf')!==user.csrf)throw fail(403,'Invalid form token.');
+      if(path===launchPreparationPath){
+        const key=saveLaunchPreparation(db,user,form,now());
+        return redirect(launchPreparationPath+'#prep-'+key);
+      }
       if(csvCount||path===countPath){
         const result=countAction(db,user,form,now(),csvCount,protectedCount);
         return reply(200,screen(result.saved?'Physical counts confirmed':'Review physical counts',result.html));
@@ -502,6 +507,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(path==='/admin/catalogue-setup/parcel-weights')return reply(200,screen('Review parcel weights',catalogueWeightReview(db,req,user)));
     if(path==='/admin/catalogue-setup/photos')return reply(200,screen('Review product photos',cataloguePhotoReview(db,req,user)));
     if(path==='/admin/catalogue-setup')return reply(200,screen('Catalogue setup',catalogueSetup(db,user)));
+    if(path===launchPreparationPath)return reply(200,screen('Launch preparation notes',launchPreparationPanel(db,user)));
     if(path==='/admin/launch')return reply(200,screen('Launch readiness',launchPanel(db,user,{origin,smtpCapturePort,customerOtpEnabled})));
     if(path==='/admin/policies')return reply(200,screen('Store policies',policyPanel(db,user)));
     if(policyRoute?.[2]==='preview')return reply(200,policyPage(db,policyRoute[1],true));
@@ -620,7 +626,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       ${user.role==='owner'?actions.map(action=>`<form method="post" action="/admin/${h(l.id)}/${action}${h(context)}">${hidden('csrf',user.csrf)}${hidden('version',l.version)}<button>${actionLabel[action]}</button></form>`).join(''):''}`));
   }catch(error){
     if(!error.status)throw error;
-    const recovery=[deliveryBasketsPath+'/compare',deliveryBasketsPath+'/expectation'].includes(path)&&error.status===409?
+    const recovery=path===launchPreparationPath&&error.status===409?'<a href="/admin/launch/preparation">Reopen launch preparation notes</a>':[deliveryBasketsPath+'/compare',deliveryBasketsPath+'/expectation'].includes(path)&&error.status===409?
       '<a href="/admin/delivery-baskets">Reopen saved test baskets</a>':path==='/admin/delivery-restore'&&error.status===409?
       '<a href="/admin/delivery-history">Reopen published rule history</a>':['/admin/delivery-publish','/admin/delivery-review-compare','/admin/delivery-review-search'].includes(path)&&error.status===409?
       '<a href="/admin/delivery-review">Review the current delivery changes</a>':'<a href="/admin">Reopen catalogue</a>';
