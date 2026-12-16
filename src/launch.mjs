@@ -1,5 +1,5 @@
 import {fail,maxParcelWeightBatch,missingParcelWeightSql,publishedDeliveryVariantFromSql,publishedParcelWeightSql,reviewParcelWeightBatch,types} from './catalogue.mjs';
-import {launchGaps,launchPreparationPath,launchPreparationProgress} from './launch-preparation.mjs';
+import {launchChecklistPath,launchGaps,launchPreparationPath,launchPreparationProgress} from './launch-preparation.mjs';
 import {publishedStockCounts} from './inventory.mjs';
 import {deliveryState} from './delivery.mjs';
 import {makeReview,readReview} from './stock-review.mjs';
@@ -66,7 +66,7 @@ export function launchPanel(db,user,context){
  <p>A read-only snapshot of local settings. It does not contact providers, check the public internet or record approval.</p>
  <p><a href="/admin/launch/pilot">Demo pilot walkthrough</a> · Rehearse checkout, batch packing, dispatch and cancellation with sample orders.</p>
  <h2>What you can review now</h2>${cards(local)}
- <h2>Required before launch</h2><p><a href="${launchPreparationPath}">Track launch preparation</a>. Preparation progress is your own tracking and does not clear any requirement.</p>${cards(launchGaps.map(([key,title,desc,path,link])=>
+ <h2>Required before launch</h2><p><a href="${launchPreparationPath}">Track launch preparation</a>. Preparation progress is your own tracking and does not clear any requirement.</p><p><a href="${launchChecklistPath}">Printable launch checklist</a></p>${cards(launchGaps.map(([key,title,desc,path,link])=>
   [title,'Outstanding',desc,path,link,{label:preparation.get(key),path:launchPreparationPath+'#prep-'+key}]))}`;
 }
 

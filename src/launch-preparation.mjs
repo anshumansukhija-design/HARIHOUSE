@@ -12,6 +12,7 @@ export const launchGaps=[
 
 
 export const launchPreparationPath='/admin/launch/preparation';
+export const launchChecklistPath=launchPreparationPath+'/print';
 const states=[['not-started','Not started'],['collecting','Collecting information'],['review','Ready for owner review']];
 const validKeys=launchGaps.map(([key])=>key);
 const dateFormat=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'});
@@ -32,10 +33,25 @@ export function launchPreparationProgress(db,user){
  const labels=new Map(states);
  return new Map(validKeys.map(key=>[key,labels.get(saved.get(key)??'not-started')]));
 }
+export function launchChecklistPage(db,user,now){
+ const progress=launchPreparationProgress(db,user);
+ return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+ <title>Launch preparation checklist | Hari House</title><link rel="stylesheet" href="/shop.css"><script type="module" src="/print-order.js"></script></head>
+ <body class="planting-print"><main class="wrap">
+ <h1>Hari House launch preparation checklist</h1>
+ <p class="summary-notice"><strong>Not ready for real orders.</strong> All launch requirements remain outstanding. Preparation status is not approval. Private notes are not included.</p>
+ <p>Snapshot: ${h(dateFormat.format(now))} IST</p>
+ <nav class="planting-print-controls" aria-label="Checklist actions"><a href="${launchPreparationPath}">Back to launch preparation</a>
+ <button type="button" id="summary-print" hidden>Print checklist</button></nav>
+ <ol class="planting-print-spots">${launchGaps.map(([key,title,description])=>`<li>
+ <h2>${h(title)}</h2><p><strong>Outstanding</strong> · Preparation: ${h(progress.get(key))}</p><p>${h(description)}</p>
+ </li>`).join('')}</ol>
+ </main></body></html>`;
+}
 export function launchPreparationPanel(db,user){
  owner(user);
  const saved=new Map(db.prepare('SELECT * FROM launch_preparation_notes').all().map(row=>[row.requirement,row]));
- return `<p><a href="/admin/launch">Back to Launch readiness</a></p>
+ return `<p><a href="/admin/launch">Back to Launch readiness</a> · <a href="${launchChecklistPath}">Printable launch checklist</a></p>
  <p>Keep private notes on what you’ve collected and what still needs review. These notes do not verify a requirement, change launch blockers, or enable live selling. Don’t enter passwords, API keys, or customer details.</p>
  <ul class="launch-cards">${launchGaps.map(([key,title,desc,path,link])=>{
   const row=saved.get(key);
