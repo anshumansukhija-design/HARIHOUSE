@@ -1,7 +1,8 @@
+import {escapeHtml as h} from '../public/html.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,transaction} from './catalogue.mjs';
 import {requireShopper,requireShopperWrite} from './shopper-data.mjs';
-import {PLAN_KEY,readSpots,saveSpot,removeSpot,changeSpotIdea,validIdeaSku} from '../public/tree-plan-store.mjs';
+import {PLAN_KEY,readSpots,saveSpot,removeSpot,changeSpotIdea,validIdeaSku,spaces,stages} from '../public/tree-plan-store.mjs';
 
 export function migrateAccountPlan(db){
  db.exec(`CREATE TABLE IF NOT EXISTS demo_account_planting_plans(
@@ -44,4 +45,36 @@ export function accountPlan(db,req,now,enabled,input){
   }catch(error){if(error.code)throw error;throw fail(422,error.message);}
   return {spots:readSpots(storage),changedId:changed?.id??null};
  });
+}
+
+export function printablePlantingPlan(db,req,res,headers,now,enabled){
+ const reply=(status,content)=>res.writeHead(status,{...headers,'Content-Type':'text/html; charset=utf-8',
+  'Cache-Control':'private, no-store','X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'no-referrer',
+  ...(status===405?{Allow:'GET'}:{})
+ }).end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Printable planting plan | Hari House</title><link rel="stylesheet" href="/shop.css">
+  ${status===200?'<script type="module" src="/print-order.js"></script>':''}</head>
+  <body class="planting-print"><main class="wrap help-page">${content}</main></body></html>`);
+ if(req.method!=='GET')return reply(405,'<h1>Printable planting plan</h1><p>Open the print view from <a href="/tree-plan">your planting plan</a>.</p>');
+ if(req.headers['sec-fetch-site']==='cross-site')return reply(403,'<h1>Printable planting plan</h1><p>Open the print view from <a href="/tree-plan">your planting plan</a>.</p>');
+ let shopper;
+ try{shopper=requireShopper(db,req,now,enabled);}
+ catch(error){
+  if(![401,404].includes(error.status))throw error;
+  return reply(error.status,`<h1>Printable planting plan</h1><p>${error.status===401?'<a href="/account">Sign in</a> and return to your planting plan.':'Shopper sign-in is not enabled in this demo.'}</p>`);
+ }
+ const spots=readSpots(planStorage(db,shopper.id));
+ const product=db.prepare('SELECT name FROM public_variants WHERE id=?');
+ return reply(200,`<nav aria-label="Print controls" class="planting-print-controls">
+  <a href="/tree-plan">Back to my planting plan</a>
+  <button type="button" class="pill" id="summary-print" hidden>Print this plan</button></nav>
+  <p class="eyebrow">Hari House · Har ghar, kai ped.</p><h1>My planting plan</h1>
+  <p>Private plan. Check mature space, local conditions and permission before planting. Saved ideas are not orders or recommendations.</p>
+  ${spots.length?`<ol class="planting-print-spots">${spots.map(spot=>`<li><h2>${h(spot.label)}</h2>
+   <p>${h(spaces[spot.space])} · ${h(stages[spot.stage])}</p>
+   ${spot.note?`<p><strong>Note:</strong> ${h(spot.note)}</p>`:''}
+   ${spot.productIdeas?.length?`<h3>Saved ideas</h3><ul>${spot.productIdeas.map(sku=>{
+    const name=product.get(sku)?.name;
+    return `<li>${name?`${h(name)} (${h(sku)})`:`No longer listed (${h(sku)})`}</li>`;
+   }).join('')}</ul>`:''}</li>`).join('')}</ol>`:'<p>No planting spots saved yet.</p>'}`);
 }
