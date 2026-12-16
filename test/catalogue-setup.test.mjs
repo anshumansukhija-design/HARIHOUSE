@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createApp,openDatabase} from '../src/server.mjs';
 import {issueTicket} from '../src/access.mjs';
+import {csvRows} from '../src/csv.mjs';
 
 test('owner catalogue setup follows draft, publication and opening-stock transitions',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'hari-launch-')),dbPath=join(dir,'demo.sqlite');
@@ -107,5 +108,37 @@ test('owner catalogue setup follows draft, publication and opening-stock transit
  await counts(0,7,1,0);
  assert.doesNotMatch(await read(photos,owner),/SKU setup-pot/);
  assert.match(await read(checks+'?q=setup-pot',owner),/No published SKUs match this view/);
+ const exportPath=checks+'/download';
+ assert.equal((await get(exportPath)).status,401);
+ assert.equal((await get(exportPath,staff)).status,403);
+ const report=async(params)=>{
+  const res=await get(exportPath+'?'+new URLSearchParams(params),owner);
+  assert.equal(res.status,200,await res.clone().text());
+  assert.equal(res.headers.get('content-type'),'text/csv; charset=utf-8');
+  assert.match(res.headers.get('content-disposition'),/attachment; filename="hari-house-demo-catalogue-checks-\d{4}-\d{2}-\d{2}\.csv"/);
+  assert.equal(res.headers.get('cache-control'),'private, no-store');
+  assert.match(res.headers.get('x-robots-tag'),/noindex/);
+  return csvRows((await res.text()).replaceAll('\r\n','\n'));
+ };
+ const basilReport=await report({q:'basil'});
+ assert.deepEqual(basilReport[1],['basil','Sweet Basil Seeds','yes','yes','recorded','4','30','30','complete','']);
+ assert.equal((await report({q:'basil',gaps:'1'})).length,1);
+ assert.equal((await report({q:'setup-pot'})).length,1);
+ for(let i=1;i<=26;i++){
+  const id='export-batch-'+String(i).padStart(2,'0');
+  db.prepare("INSERT INTO listings(id,type,status,version) VALUES(?,'seeds','active',1)").run(id);
+  db.prepare(`INSERT INTO products(id,name,category,price_minor,details,art,tone,ink,listing_id,shipping)
+   SELECT ?,?,category,price_minor,details,art,tone,ink,?,shipping FROM products WHERE id='basil'`)
+   .run(id,i===1?'=Synthetic export':'Export batch '+i,id);
+ }
+ const page2=await read(checks+'?q=export-batch&gaps=1&page=2',owner);
+ assert.match(page2,/href="\/admin\/catalogue-setup\/checks\/download\?q=export-batch&amp;gaps=1"/);
+ assert.doesNotMatch(page2,/SKU export-batch-01</);
+ const versionBeforeExport=db.prepare('PRAGMA data_version').get().data_version;
+ const filtered=await report({q:'export-batch',gaps:'1',page:'2'});
+ assert.equal(filtered.length,27);
+ assert.deepEqual(filtered[1].slice(0,8),['export-batch-01',"'=Synthetic export",'no','no','not_recorded','','','']);
+ assert.equal(filtered.at(-1)[0],'export-batch-26');
+ assert.equal(db.prepare('PRAGMA data_version').get().data_version,versionBeforeExport);
  assert.equal((await post(path,{action:'publish'},owner)).status,404);
 });
