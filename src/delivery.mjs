@@ -229,7 +229,7 @@ export function testBasket(form,allowEmpty=false){
 }
 
 export const deliveryBasketsPath='/admin/delivery-baskets';
-const maxSavedBaskets=100;
+const maxSavedBaskets=100,maxComparedBaskets=15;
 function basketOwner(user){
  if(user.role!=='owner')throw fail(403,'Only the owner can manage saved delivery test baskets.');
 }
@@ -267,7 +267,9 @@ export function deliveryBasketsPanel(db,user){
  const rows=db.prepare('SELECT id,name,pin,items FROM delivery_test_baskets ORDER BY name,id').all();
  return `<p><a href="/admin/delivery-review#saved-basket">Back to Compare quotes</a></p>
  <p>Saved test baskets contain synthetic PINs, SKUs and quantities, not addresses, customer details or prices. Opening a basket compares it with the current rules and catalogue. It does not reserve stock or publish anything.</p>
- ${rows.length?`<ul>${rows.map(r=>`<li><strong>${h(r.name)}</strong> · PIN ${h(r.pin)} · ${JSON.parse(r.items).length} SKU(s) ·
+ ${rows.length?`<form id="compare-saved-baskets" method="post" action="${deliveryBasketsPath}/compare">${hidden('csrf',user.csrf)}
+  <p>Select up to ${maxComparedBaskets} test baskets to compare in one report.</p><button>Compare selected baskets</button></form>
+ <ul>${rows.map(r=>`<li><label><input type="checkbox" form="compare-saved-baskets" name="basket" value="${r.id}"> <strong>${h(r.name)}</strong></label> · PIN ${h(r.pin)} · ${JSON.parse(r.items).length} SKU(s) ·
   <a href="/admin/delivery-review?basket=${r.id}#saved-basket" aria-label="Compare ${h(r.name)}">Open and compare</a>
   <details><summary>Remove this saved basket</summary><form method="post" action="${deliveryBasketsPath}/remove">${hidden('csrf',user.csrf)}${hidden('basket',r.id)}
    <label><input type="checkbox" name="confirm" required> Remove ${h(r.name)}</label><button>Remove saved basket</button>
@@ -282,6 +284,48 @@ export function loadDeliveryTestBasket(db,user,raw){
  return {form,name:row.name};
 }
 
+function compareSavedRules(db,state,pin,items){
+ const lines=deliveryLines(db,items);
+ return [
+  evaluateDelivery(pin,lines,state.published,'published',state.publishedVersion,true),
+  evaluateDelivery(pin,lines,state.draft,'draft',state.version)
+ ];
+}
+const renderRuleQuotes=([published,draft])=>quoteSummary(published,'Published quote')+quoteSummary(draft,'Saved draft quote');
+function deliveryQuoteDifferences(published,draft){
+ const areas=[];
+ if(published.matchedPrefix!==draft.matchedPrefix||published.matchedLabel!==draft.matchedLabel)areas.push('Matched rule');
+ if(published.lines.some((line,i)=>line.eligible!==draft.lines[i].eligible))areas.push('Item eligibility');
+ if(published.lines.some((line,i)=>line.reason!==draft.lines[i].reason))areas.push('Item restrictions');
+ if(published.shippingMinor!==draft.shippingMinor)areas.push('Delivery fee');
+ if(published.totalMinor!==draft.totalMinor)areas.push('Estimated total');
+ return areas;
+}
+export function compareDeliveryTestBaskets(db,user,form){
+ basketOwner(user);
+ const choices=form.getAll('basket');
+ if(!choices.length||choices.length>maxComparedBaskets||new Set(choices).size!==choices.length)
+  throw fail(422,'Choose 1 to '+maxComparedBaskets+' different saved test baskets.');
+ const lookup=db.prepare('SELECT id,name,pin,items FROM delivery_test_baskets WHERE id=?');
+ const rows=choices.map(raw=>{
+  const row=lookup.get(testBasketId(raw));
+  if(!row)throw fail(409,'A selected test basket was removed. Select the baskets again.');
+  return row;
+ });
+ const state=deliveryState(db);
+ const results=rows.map(row=>{
+  const quotes=compareSavedRules(db,state,row.pin,JSON.parse(row.items));
+  return {row,quotes,areas:deliveryQuoteDifferences(...quotes)};
+ }).sort((a,b)=>Number(b.areas.length>0)-Number(a.areas.length>0)||a.row.name.localeCompare(b.row.name)||a.row.id-b.row.id);
+ const changed=results.filter(r=>r.areas.length).length;
+ return `<p><a href="${deliveryBasketsPath}">Back to Saved test baskets</a></p>
+ <p>Compared published revision ${state.publishedVersion} with saved draft revision ${state.version}. This comparison does not publish rules or reserve stock.</p>
+ <p><strong>${changed} of ${results.length} basket(s) have quote differences.</strong> Changed baskets appear first.</p>
+ ${results.map(({row,quotes,areas})=>`<details${areas.length?' open':''}><summary><strong>${h(row.name)}</strong> · PIN ${h(row.pin)} · ${areas.length?'Changed: '+areas.join(', '):'No quote differences'}</summary>
+  ${renderRuleQuotes(quotes)}
+  <p><a href="/admin/delivery-review?basket=${row.id}#saved-basket">Open this basket in the quote tester</a></p></details>`).join('')}`;
+}
+
 const ruleTerms=r=>`${h(r.label)} · Flat fee ${rupee(r.feeMinor)} · Allowed classes: ${h(r.classes.join(', ')||'None')} · Parcel limit: ${r.maxG===null?'None':r.maxG+' g'}`;
 
 export function deliveryPublicationReview(db,user,now,form=null,compare=false,savedName=null){
@@ -290,11 +334,7 @@ export function deliveryPublicationReview(db,user,now,form=null,compare=false,sa
  if(form&&form.get('version')!==String(state.version))throw fail(409,'Delivery rules changed. Reopen Review changes to compare the current revisions.');
  const basket=form??new URLSearchParams(),pin=basket.get('pin')??'000000';
  let quotes='';
- if(compare){
-  const lines=deliveryLines(db,testBasket(basket));
-  quotes=quoteSummary(evaluateDelivery(pin,lines,state.published,'published',state.publishedVersion,true),'Published quote')+
-   quoteSummary(evaluateDelivery(pin,lines,state.draft,'draft',state.version),'Saved draft quote');
- }
+ if(compare)quotes=renderRuleQuotes(compareSavedRules(db,state,pin,testBasket(basket)));
  const tester=`<section id="saved-basket"><h2>Compare published and saved draft quotes</h2>
  <p>Test the same basket against published revision ${state.publishedVersion} and the entire saved draft revision ${state.version}. Removing a prefix can leave a broader rule in effect.</p>
  <p><a href="${deliveryBasketsPath}">Open a saved test basket</a></p>
