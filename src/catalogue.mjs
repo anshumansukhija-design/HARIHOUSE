@@ -402,12 +402,43 @@ export function careTemplate(db,raw){
  if(!row)throw fail(404,'Care template not found.');
  return {...row,profile:JSON.parse(row.profile)};
 }
-function careTemplateForCopy(db,value){
+function selectedCareTemplate(db,value){
  const match=/^([1-9][0-9]{0,8}):([1-9][0-9]{0,8})$/.exec(value??'');
  if(!match)throw fail(422,'Choose a saved care template.');
  const row=careTemplate(db,match[1]);
  if(row.archived||row.version!==Number(match[2]))throw fail(409,'This template changed. Reopen the listing before applying it.');
- return row.profile;
+ return row;
+}
+export const maxCareBatch=15;
+export const careBatchEligibilitySql=`l.retired=0 AND l.type IN ('seeds','sapling')
+ AND NOT EXISTS(SELECT 1 FROM listing_care_profiles c WHERE c.listing_id=l.id)`;
+function writeGrowingDraft(db,listing,profile,version){
+ freezeListing(db,listing);
+ db.prepare(`INSERT INTO listing_care_profiles(listing_id,draft) VALUES(?,?)
+  ON CONFLICT(listing_id) DO UPDATE SET draft=excluded.draft`).run(listing.id,JSON.stringify(profile));
+ db.prepare('UPDATE listings SET version=? WHERE id=?').run(version,listing.id);
+}
+export function reviewCareBatch(db,user,selection,choices,{save=false}={}){
+ if(user.role!=='owner')throw fail(403,'Only the owner can apply care templates in batches.');
+ if(!choices.length||choices.length>maxCareBatch||new Set(choices.map(r=>r.id)).size!==choices.length)
+  throw fail(422,'Choose 1 to '+maxCareBatch+' different listings.');
+ const work=()=>{
+  const template=selectedCareTemplate(db,selection);
+  const lookup=db.prepare(`SELECT l.*,coalesce((SELECT p.name FROM products p WHERE p.listing_id=l.id ORDER BY p.rowid LIMIT 1),l.id) AS name
+    FROM listings l WHERE l.id=? AND ${careBatchEligibilitySql}`);
+  const listings=choices.map(({id,version})=>{
+   if(!/^[a-z][a-z0-9-]{0,39}$/.test(id)||!Number.isSafeInteger(version)||version<1)throw fail(422,'Select a valid listing.');
+   const row=lookup.get(id);
+   if(!row||row.version!==version)throw fail(409,'A selected listing changed or already has saved growing requirements. No drafts were changed.');
+   return row;
+  });
+  if(save)for(const listing of listings){
+   writeGrowingDraft(db,listing,template.profile,listing.version+1);
+   audit(db,user.name,'batch-care-template',listing.id,listing.version+1);
+  }
+  return {template,listings};
+ };
+ return save?transaction(db,work):work();
 }
 export function editCareTemplate(db,user,raw,form,action){
  if(user.role!=='owner')throw fail(403,'Only the owner can manage shared care templates.');
@@ -472,13 +503,10 @@ export function save(db,user,id,form,action) {
         draft_description=excluded.draft_description,draft_noindex=excluded.draft_noindex`).run(sku,title,description,noindex==='on'?1:0);
       db.prepare('UPDATE listings SET version=? WHERE id=?').run(version,id);
     } else if(action==='care-profile'||action==='apply-care-template'){
-      const draft=action==='apply-care-template'?careTemplateForCopy(db,form.get('template')):readCareProfile(form);
+      const draft=action==='apply-care-template'?selectedCareTemplate(db,form.get('template')).profile:readCareProfile(form);
       if(action==='apply-care-template'&&careProfile(db,id,true)&&form.get('replace')!=='on')
         throw fail(422,'Confirm that you want to replace the saved growing requirements draft.');
-      freezeListing(db,listing);
-      db.prepare(`INSERT INTO listing_care_profiles(listing_id,draft) VALUES(?,?)
-        ON CONFLICT(listing_id) DO UPDATE SET draft=excluded.draft`).run(id,JSON.stringify(draft));
-      db.prepare('UPDATE listings SET version=? WHERE id=?').run(version,id);
+      writeGrowingDraft(db,listing,draft,version);
     } else {
       freezeListing(db,listing);
       const v=variantFields(form);

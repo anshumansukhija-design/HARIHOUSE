@@ -27,7 +27,7 @@ import {backupPanel,currentCatalogueSkus,exportCatalogue} from './catalogue-back
 import {catalogueCareReview,cataloguePhotoReview,catalogueSetup,catalogueWeightReview,launchPanel,parcelWeightBatchAction,parcelWeightBatchPage,parcelWeightBatchPath,pilotPanel} from './launch.mjs';
 import {changeHelp,helpPage,helpPanel} from './help.mjs';
 import {seoEditor} from './product-seo.mjs';
-import {careDetails,careEditor,careTemplatesPath,careTemplatePanel} from './plant-care.mjs';
+import {careBatchAction,careBatchPage,careBatchPath,careDetails,careEditor,careTemplatesPath,careTemplatePanel} from './plant-care.mjs';
 import {adminOrderSummary} from './order-summary.mjs';
 import {reportPanel,reportDownload} from './reports.mjs';
 import {checkoutOtpPanel,saveCheckoutOtp} from './checkout-otp.mjs';
@@ -247,6 +247,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       if(path===packagingPresetsPath+'/create'||packagingPresetRoute?.[2]){
         const id=changePackagingPreset(db,user,packagingPresetRoute?.[1],form,packagingPresetRoute?.[2]??'create');
         return redirect(packagingPresetsPath+'/'+id);
+      }
+      if(path===careBatchPath){
+        const result=careBatchAction(db,user,form,now());
+        return reply(200,screen(result.saved?'Growing requirements saved':'Review care template batch',result.html));
       }
       if(path===careTemplatesPath+'/create'||careTemplateRoute?.[2]){
         const id=editCareTemplate(db,user,careTemplateRoute?.[1],form,careTemplateRoute?.[2]??'create');
@@ -569,6 +573,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         db.prepare('SELECT id,parcel_g AS weight,shipping FROM products WHERE id=?').get(from):null;
       return reply(200,screen('Packaging presets',packagingPresetPanel(db,user,packagingPresetRoute?.[1]??null,source)));
     }
+    if(path===careBatchPath)return reply(200,screen('Apply a care template to multiple listings',careBatchPage(db,req,user)));
     if(path===careTemplatesPath||careTemplateRoute&&!careTemplateRoute[2]){
       const row=careTemplateRoute?careTemplate(db,careTemplateRoute[1]):null;
       if(row?.archived&&user.role!=='owner')throw fail(404,'Care template not found.');
