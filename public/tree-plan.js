@@ -1,11 +1,12 @@
 import {spaceBrowsePath} from './catalogue-browse.mjs';
-import {MAX_SPOTS,spaces,stages,validIdeaSku,MAX_SPOT_IDEAS} from './tree-plan-store.mjs';
+import {MAX_SPOTS,spaces,stages,validIdeaSku,MAX_SPOT_IDEAS,ideasAcrossSpots} from './tree-plan-store.mjs';
 
 const form=document.getElementById('plan-form'),list=document.getElementById('plan-list');
 const summary=document.getElementById('plan-summary'),notice=document.getElementById('plan-notice');
 const label=form.elements.namedItem('label'),cancel=document.getElementById('cancel-plan-edit'),submit=form.querySelector('button[type="submit"]');
 const ideaPanel=document.getElementById('plan-idea'),ideaMessage=document.getElementById('plan-idea-message');
 const ideaDone=document.getElementById('plan-idea-done');
+const overview=document.getElementById('plan-ideas-overview'),overviewTitle=document.getElementById('plan-ideas-title'),overviewList=document.getElementById('plan-ideas-all');
 const accessStatus=document.getElementById('plan-access'),signIn=document.getElementById('plan-signin');
 const endpoint='/api/account/planting-plan';
 let rows=[],csrf=null,changing=false,loading=false;
@@ -71,19 +72,38 @@ async function changeIdea(row,sku,save){
  }catch(error){notice.textContent=error.message;render();}
 }
 
+function ideaProduct(sku){
+ const name=catalogue?.get(sku),item=document.createElement(name?'a':'span');
+ if(name)item.href='/products/'+encodeURIComponent(sku);
+ item.textContent=name??(catalogue?'No longer listed ('+sku+')':'Saved product ('+sku+')');
+ return item;
+}
+function renderIdeasOverview(){
+ overviewList.replaceChildren();
+ const ideas=csrf?ideasAcrossSpots(rows):[];
+ overview.hidden=!ideas.length;
+ if(!ideas.length){
+  overview.open=false;overviewTitle.textContent='Product ideas across your plan';return;
+ }
+ overviewTitle.textContent='Product ideas across your plan ('+ideas.length+')';
+ for(const {sku,spots} of ideas){
+  const item=document.createElement('li'),where=document.createElement('div');
+  where.className='plan-actions';
+  for(const spot of spots){
+   const label=spot.label;
+   where.append(control(label,'Go to planting spot '+label,()=>document.getElementById('spot-'+spot.id)?.focus()));
+  }
+  item.append(ideaProduct(sku),where);
+  overviewList.append(item);
+ }
+}
 function showSavedIdeas(item,row){
  if(!row.productIdeas?.length)return;
  const title=document.createElement('h4');title.textContent='Product ideas';
  const ideas=document.createElement('ul');ideas.className='plan-idea-list';
  for(const id of row.productIdeas){
   const li=document.createElement('li'),name=catalogue?.get(id);
-  if(name){
-   const link=document.createElement('a');link.href='/products/'+encodeURIComponent(id);link.textContent=name;li.append(link);
-  }else{
-   const text=document.createElement('span');
-   text.textContent=catalogue?'No longer listed ('+id+')':'Saved product ('+id+')';
-   li.append(text);
-  }
+  li.append(ideaProduct(id));
   li.append(control('Remove idea','Remove idea '+(name??id)+' from '+row.label,()=>changeIdea(row,id,false)));
   ideas.append(li);
  }
@@ -103,6 +123,7 @@ function control(name,aria,action){
 }
 function render(){
  form.hidden=!csrf;
+ renderIdeasOverview();
  if(!csrf){list.replaceChildren();summary.textContent='';notice.textContent='';ideaPanel.hidden=true;return;}
  const idea=requestedIdea(),product=idea?catalogue?.get(idea):null;
  ideaPanel.hidden=!idea;

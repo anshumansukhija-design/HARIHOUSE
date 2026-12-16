@@ -72,3 +72,15 @@ export function changeSpotIdea(storage,id,revision,sku,save){
  write(storage,rows);
  return next;
 }
+
+export function ideasAcrossSpots(spots){
+ const grouped=new Map();
+ for(const spot of spots){
+  for(const sku of new Set(spot.productIdeas??[])){
+   if(!validIdeaSku(sku))continue;
+   if(!grouped.has(sku))grouped.set(sku,[]);
+   grouped.get(sku).push({id:spot.id,label:spot.label});
+  }
+ }
+ return [...grouped].map(([sku,spots])=>({sku,spots}));
+}

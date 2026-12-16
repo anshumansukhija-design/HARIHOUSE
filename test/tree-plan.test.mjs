@@ -63,3 +63,19 @@ test('spot ideas are bounded, unique, revision-checked, and separate from cart a
  assert.equal(memory.get('sprig-soil-cart'),'{"pot":1}');
  assert.equal(memory.get('hari-house-saved-items-v1'),'["basil"]');
 });
+
+test('planting plan overview groups the same product across spots without treating it as a quantity',async()=>{
+ const {ideasAcrossSpots}=await import('../public/tree-plan-store.mjs');
+ const plan=[
+  {id:'yard',label:'Front yard',note:'Not needed here',productIdeas:['basil','pot','basil']},
+  {id:'terrace',label:'Terrace bed',productIdeas:['basil','withdrawn-sku','../private']},
+  {id:'shared',label:'Shared garden',productIdeas:[]}
+ ];
+ assert.deepEqual(ideasAcrossSpots(plan),[
+  {sku:'basil',spots:[{id:'yard',label:'Front yard'},{id:'terrace',label:'Terrace bed'}]},
+  {sku:'pot',spots:[{id:'yard',label:'Front yard'}]},
+  {sku:'withdrawn-sku',spots:[{id:'terrace',label:'Terrace bed'}]}
+ ]);
+ assert.deepEqual(ideasAcrossSpots([]),[]);
+ assert.equal(plan[0].productIdeas.length,3);
+});
