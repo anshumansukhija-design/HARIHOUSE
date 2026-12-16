@@ -278,4 +278,4 @@ body[data-home-preview] .purchase button{opacity:.5;cursor:not-allowed}
  .planting-print-spots > li { break-inside:avoid; }
 }
 
-.coupon-comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 1rem; }
+.comparison-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 1rem; }
