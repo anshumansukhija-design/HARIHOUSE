@@ -180,6 +180,18 @@ test('demo coupon limits, saved prices and discount-aware return previews',async
  const march2='?from=2030-03-02&to=2030-03-02';
  const reportVersion=()=>db.prepare('PRAGMA data_version').get().data_version;
  const versionBeforeReport=reportVersion();
+ const downloadPath=reportPath+'/download';
+ assert.equal((await get(downloadPath)).status,401);
+ assert.equal((await get(downloadPath+march1,staff)).status,403);
+ assert.equal((await get(downloadPath+'?from=2030-02-30&to=2030-03-01',owner)).status,422);
+ const csv=await get(downloadPath+march1+'&code=spring10&page=77',owner);
+ assert.equal(csv.status,200);
+ assert.match(csv.headers.get('content-disposition'),/attachment; filename="hari-house-demo-coupon-redemptions-2030-03-01-to-2030-03-01.csv"/);
+ assert.match(csv.headers.get('content-type'),/text\/csv/);
+ assert.match(csv.headers.get('cache-control'),/no-store/);
+ assert.equal(await csv.text(),'"Coupon code","Redemptions","Currency","Original discounts"\r\n"SPRING10","1","INR","49.80"\r\n');
+ const csvNoRows=await get(downloadPath+march2,owner);
+ assert.equal(await csvNoRows.text(),'"Coupon code","Redemptions","Currency","Original discounts"\r\n');
  const reportResponse=await report(march1+'&code=spring10');
  assert.equal(reportResponse.status,200);
  assert.match(reportResponse.headers.get('cache-control'),/no-store/);
@@ -188,6 +200,7 @@ test('demo coupon limits, saved prices and discount-aware return previews',async
  assert.match(snapshot,/Redemptions<\/dt><dd>1<\/dd>/);
  assert.match(snapshot,/Original discounts<\/dt><dd>₹49.80<\/dd>/);
  assert.match(snapshot,/href="\/admin\/coupons\/SPRING10"/);
+ assert.match(snapshot,/href="\/admin\/reports\/coupons\/download\?from=2030-03-01&amp;to=2030-03-01&amp;code=SPRING10"/);
  assert.ok(!snapshot.includes(order.id));
  assert.ok(!snapshot.includes(order.id.slice(0,8).toUpperCase()));
  assert.match(await (await report(march1+'&code=FLAT50')).text(),/No redemptions match/);
@@ -247,5 +260,18 @@ test('demo coupon limits, saved prices and discount-aware return previews',async
  const retry=await api('/api/demo-orders',basket,winner);
  assert.equal(retry.status,200);
  assert.deepEqual(await retry.json(),order);
+ // Export is independent of the current UI page, verified with 27 distinct coupon codes.
+ const seedOrder=db.prepare("INSERT INTO orders(id,request_key,cart_json,currency,subtotal_minor) VALUES(?,?,'[]','INR',1000)");
+ const seedUse=db.prepare('INSERT INTO demo_coupon_uses VALUES(?,?,?,?)');
+ for(let i=1;i<=26;i++){
+  const id='synthetic-report-order-'+i,code='PAGE'+String(i).padStart(2,'0');
+  seedOrder.run(id,id);seedUse.run(id,code,101,Date.parse('2030-03-01T12:00:00Z'));
+ }
+ assert.match(await (await report(march1+'&page=2')).text(),/Page 2 of 2/);
+ const allCodes=await (await get(downloadPath+march1+'&page=2',owner)).text();
+ assert.equal(allCodes.trim().split('\r\n').length,28);
+ assert.match(allCodes,/"PAGE01","1","INR","1.01"/);
+ assert.match(allCodes,/"SPRING10","1","INR","49.80"/);
+ assert.doesNotMatch(allCodes,/synthetic-report-order/);
  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
 });

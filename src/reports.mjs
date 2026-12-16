@@ -42,7 +42,7 @@ const decimal=(n,separator='')=>{
  return (separator?inr.format(whole):String(whole))+'.'+String(n%100n).padStart(2,'0');
 };
 const money=n=>n===null?'Not saved':'₹'+decimal(n,',');
-export {money as reportMoney};
+export {money as reportMoney,decimal as reportDecimal};
 const reference=id=>id.slice(0,8).toUpperCase();
 const prepared=(db,sql)=>{
  const statement=db.prepare(sql);

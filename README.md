@@ -219,6 +219,8 @@ coupon; **Save demo coupon** remains a separate action.
 The owner’s **Coupon redemption report** shows recorded redemptions and
 original discounts by code over an inclusive India-time date range. It
 includes orders later cancelled or returned; it is not a net sales report.
+The CSV download includes up to 5,000 matching coupon codes across all
+report pages. It contains only coupon codes, counts, currency and amounts.
 No payments, real refunds, or external promotion messages are sent.
 
 ## Order-message drafts and local SMTP capture

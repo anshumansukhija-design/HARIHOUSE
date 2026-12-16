@@ -7,7 +7,7 @@ import {csvReceiptPage,readReceiptUpload} from './receipt-csv.mjs';
 import {csvReceiptPath,receiptPath,receiptPage,receiptAction} from './receipt-batch.mjs';
 import {openingCsvPage,openingCsvPath,openingBatchPath,openingBatchPage,openingBatchAction} from './opening-batch.mjs';
 import {cancellationReport} from './cancellation-report.mjs';
-import {couponReport,couponReportPath} from './coupon-report.mjs';
+import {couponReport,couponReportDownload,couponReportPath} from './coupon-report.mjs';
 import {decideItem} from './item-cancellation.mjs';
 import {packagingPresetsPath,packagingPresetPanel,packagingPresetPicker,availablePackagingPresets,changePackagingPreset} from './packaging-presets.mjs';
 import {batchPackedPath,batchStartPath,batchPackedPanel,batchPackedReview,batchPackedResult} from './batch-packed.mjs';
@@ -481,6 +481,11 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(path===receiptHistoryPath)return reply(200,screen('Incoming stock receipt history',receiptHistory(db,req,user,now())));
     if(path===receiptHistoryPath+'/download'){
       const file=receiptHistory(db,req,user,now(),true);
+      return res.writeHead(200,{...headers,'Content-Type':'text/csv; charset=utf-8',
+        'Content-Disposition':'attachment; filename="'+file.filename+'"','X-Robots-Tag':'noindex, nofollow'}).end(file.csv);
+    }
+    if(path===couponReportPath+'/download'){
+      const file=couponReportDownload(db,req,user,now());
       return res.writeHead(200,{...headers,'Content-Type':'text/csv; charset=utf-8',
         'Content-Disposition':'attachment; filename="'+file.filename+'"','X-Robots-Tag':'noindex, nofollow'}).end(file.csv);
     }
