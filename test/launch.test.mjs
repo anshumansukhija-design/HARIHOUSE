@@ -147,7 +147,7 @@ test('launch readiness is private, read-only, current, and never reports demo se
  assert.match(html,/Local customer OTP mode: off/);
  assert.match(html,/Required before launch/);
  assert.match(html,/8 visible variant\(s\) without a recorded stock count/);
- assert.match(html,/Delivery: not published · Privacy: not published · Returns: not published/);
+ assert.match(html,/Delivery policy: no wording saved · Returns policy: no wording saved · Privacy policy: no wording saved/);
  assert.match(html,/0 demo order\(s\) with a pending cancellation request/);
  for(const route of ['/admin/policies','/admin/operations-backup','/admin/returns?state=pending','/admin/orders?pending=1','/admin/inventory?view=opening']){
   assert.ok(html.includes('href="'+route+'"'));
@@ -176,7 +176,7 @@ test('launch readiness is private, read-only, current, and never reports demo se
  assert.equal((await post('/admin/policies/delivery/save',{version:1,body:'Private demonstration wording'},owner)).status,303);
  const draft=await read(path,owner);
  assert.match(draft,/7 visible variant\(s\) without a recorded stock count/);
- assert.match(draft,/Delivery: not published \(unpublished draft\)/);
+ assert.match(draft,/Delivery policy: unpublished draft/);
  assert.doesNotMatch(draft,/Private demonstration wording/);
  assert.equal((await post('/admin/policies/delivery/publish',{version:2,reviewed:'on'},owner)).status,303);
  assert.equal((await post('/admin/pot/unpublish',{version:1},owner)).status,303);
@@ -187,7 +187,7 @@ test('launch readiness is private, read-only, current, and never reports demo se
  assert.doesNotMatch(await read(opening,owner),/href="\/admin\/inventory\/pot"/);
  const after=await read(path,owner);
  assert.match(after,/7 visible variant/);
- assert.match(after,/Delivery: published/);
+ assert.match(after,/Delivery policy: published, draft matches/);
  assert.doesNotMatch(after,/Private demonstration wording/);
  assert.match(after,/Contact details published/);
  assert.match(after,/Current XML available/);

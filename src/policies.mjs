@@ -133,15 +133,42 @@ export function policyHistory(db,user,slug,query){
  ${page<pages?`<a href="?page=${page+1}">Older versions</a>`:''}</nav>`:''}`;
 }
 
+const statusLabels={
+ empty:'No wording saved',
+ draft:'Unpublished draft',
+ revised:'Published, changes awaiting review',
+ cleared:'Published, saved draft is empty',
+ current:'Published, draft matches'
+};
+function policyStatus(row){
+ if(row.published===null)return row.draft?'draft':'empty';
+ if(!row.draft)return 'cleared';
+ return row.draft===row.published?'current':'revised';
+}
+export function policyReviewSummary(db){
+ const rows=db.prepare('SELECT slug,draft,published FROM store_policies').all();
+ const bySlug=new Map(rows.map(row=>[row.slug,row]));
+ return Object.entries(labels).map(([slug,label])=>{
+  const status=policyStatus(bySlug.get(slug));
+  return {slug,label,status,description:statusLabels[status]};
+ });
+}
+
 export function policyPanel(db,user,slug=null){
- if(slug===null)return `<p>Add your own reviewed policy wording. No sample policy or legal language is published automatically.</p>
- ${user.role==='owner'?'<p><a href="/admin/policies/backup">Download a private policy backup</a></p>':''}
- <ul>${Object.entries(labels).map(([id,label])=>`<li><a href="${admin}/${id}">${h(label)}</a> ·
- ${lookup(db,id).published===null?'Not published':'Published'}</li>`).join('')}</ul>`;
+ if(slug===null){
+  const rows=policyReviewSummary(db);
+  const visible=rows.filter(r=>['current','revised','cleared'].includes(r.status)).length;
+  const review=rows.filter(r=>['draft','revised'].includes(r.status)).length;
+  return `<p>Add your own reviewed policy wording. No sample policy or legal language is published automatically.</p>
+  <p>${visible} of ${rows.length} policies visible to shoppers · ${review} saved change${review===1?'':'s'} to review. Status does not confirm legal approval.</p>
+  <ul>${rows.map(({slug,label,description,status})=>`<li><a href="${admin}/${slug}">${h(label)}</a> · <strong>${description}</strong>
+  ${['draft','revised'].includes(status)?` · <a href="${admin}/${slug}/compare">Review ${h(label.toLowerCase())}</a>`:''}</li>`).join('')}</ul>
+  ${user.role==='owner'?'<p><a href="/admin/policies/backup">Download a private policy backup</a></p>':''}`;
+ }
  const row=lookup(db,slug),owner=user.role==='owner',target=admin+'/'+slug;
  const hidden=policyFields(user,row.version);
  return `<p><a href="${admin}">All store policies</a></p><h2>${h(labels[slug])}</h2>
- <p>${row.published===null?'Not published':'Published'} · Revision ${row.version}. Saving does not change the public page.</p>
+ <p>${statusLabels[policyStatus(row)]} · Revision ${row.version}. Saving does not change the public page.</p>
  <form method="post" action="${target}/save">${hidden}
  <label>Policy wording<textarea name="body" maxlength="${max}" rows="8">${h(row.draft)}</textarea></label><button>Save policy draft</button></form>
  ${row.draft?`<p><a href="${target}/preview">Preview private policy draft</a></p>`:''}

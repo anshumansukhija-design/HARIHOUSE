@@ -3,6 +3,7 @@ import {launchGaps,launchPreparationPath} from './launch-preparation.mjs';
 import {publishedStockCounts} from './inventory.mjs';
 import {deliveryState} from './delivery.mjs';
 import {makeReview,readReview} from './stock-review.mjs';
+import {policyReviewSummary} from './policies.mjs';
 import {sitemapReadiness} from './sitemap.mjs';
 import {batchStartPath} from './batch-packed.mjs';
 import {dispatchQueuePath,labels,recordedOrderProgress,requestStatus} from './orders.mjs';
@@ -17,8 +18,7 @@ function snapshot(db,{origin,smtpCapturePort,customerOtpEnabled}){
    draft<>published AS pending FROM help_content WHERE id=1`).get();
  const rules=deliveryState(db).published.length;
  const sitemap=sitemapReadiness(db,origin);
- const policies=db.prepare(`SELECT slug,published IS NOT NULL AS published,
-   draft<>coalesce(published,'') AS pending FROM store_policies ORDER BY slug`).all();
+ const policies=policyReviewSummary(db);
  const reviews=db.prepare(`SELECT
   (SELECT count(*) FROM (SELECT order_id FROM buyer_cancel_requests WHERE status='pending'
     UNION SELECT order_id FROM demo_item_requests WHERE status='pending')) AS cancellations,
@@ -37,14 +37,13 @@ function cards(rows){
 export function launchPanel(db,user,context){
  if(user.role!=='owner')throw fail(403,'Only the owner can view launch readiness.');
  const s=snapshot(db,context);
- const policyLabel={delivery:'Delivery',returns:'Returns',privacy:'Privacy'};
  const local=[
   ['Catalogue',s.catalogue.variants?'Sample catalogue available':'No published products',
     `${s.catalogue.variants} visible variant(s) and ${s.catalogue.drafts} listing(s) with private or unpublished revisions. Counts do not confirm real products or stock.`,'/admin/catalogue-setup','Catalogue setup'],
   ['Inventory tracking',s.catalogue.untracked?'Demo stock counts missing':s.catalogue.variants?'All visible variants tracked':'No visible variants to count',
     `${s.catalogue.untracked} visible variant(s) without a recorded stock count. This is not verification of real stock.`,'/admin/inventory?view=opening','Find SKUs needing an opening count'],
   ['Store policies','Publication only',
-    s.policies.map(p=>`${policyLabel[p.slug]??'Policy'}: ${p.published?'published':'not published'}${p.pending?' (unpublished draft)':''}`).join(' · ')+'. Published text has not been reviewed by this check.',
+    s.policies.map(p=>`${p.label}: ${p.description.toLowerCase()}`).join(' · ')+'. Published text has not been reviewed by this check.',
     '/admin/policies','Review store policies'],
   ['Order review',s.reviews.cancellations?'Cancellation requests pending':'No pending demo cancellations',
     `${s.reviews.cancellations} demo order(s) with a pending cancellation request.`,'/admin/orders?pending=1','Review pending cancellations'],
