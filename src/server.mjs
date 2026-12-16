@@ -11,6 +11,7 @@ import {skuCancellationRule} from './product-cancellation.mjs';
 import {accountCheckout,migrateAccountCheckout} from './account-checkout.mjs';
 import {accountCart,migrateAccountCart,migratePreviewCart} from './account-cart.mjs';
 import {accountSaved,migrateAccountSaved} from './account-saved-items.mjs';
+import {plantingIdeasCart,plantingIdeasCartPath} from './planting-ideas-cart.mjs';
 import {accountPlan,migrateAccountPlan,printablePlantingPlan} from './account-planting-plan.mjs';
 import {migrateStaffAccess} from './staff-access.mjs';
 import {migrateOwnerAccess} from './owner-access.mjs';
@@ -207,6 +208,7 @@ export function createApp({dbPath,now=Date.now,origin=process.env.HARI_PUBLIC_OR
     const feature=path.endsWith('/cart')?accountCart:path.endsWith('/saved-items')?accountSaved:accountPlan;
     return json(res,200,feature(db,req,now,customerOtpEnabled,req.method==='POST'?await body(req):null));
    }
+   if(path===plantingIdeasCartPath)return await plantingIdeasCart(db,req,res,headers,now,customerOtpEnabled);
    if(path==='/account/planting-plan/print')return printablePlantingPlan(db,req,res,headers,now,customerOtpEnabled);
    if(path==='/account/orders'||path.startsWith('/account/orders/'))return await accountOrders(db,req,res,path,headers,now,customerOtpEnabled);
    if(path==='/account'||path.startsWith('/account/'))return await customerDemo(db,req,res,path,headers,{enabled:customerOtpEnabled,port:smtpCapturePort,now});
