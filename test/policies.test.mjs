@@ -25,7 +25,10 @@ test('policy drafts stay private; owner publication updates links and XML, and w
  };
  const owner=await login('policy-owner','owner'),staff=await login('policy-staff','staff');
  const delivery='/policies/delivery',admin='/admin/policies/delivery';
- assert.match(await read('/admin/policies',owner),/Privacy policy/);
+ const list=()=>read('/admin/policies',owner);
+ const missing=await list();
+ assert.match(missing,/Privacy policy/);
+ assert.equal((missing.match(/No wording saved/g)??[]).length,3);
  assert.equal((await get(admin)).status,401);
  const compare=admin+'/compare',history=admin+'/history';
  assert.equal((await get(history)).status,401);
@@ -46,6 +49,10 @@ test('policy drafts stay private; owner publication updates links and XML, and w
  const draft='Demo wording & notes\n\nSecond paragraph';
  assert.equal((await post(admin+'/save',{version:1,body:'x'.repeat(3001)},staff)).status,422);
  assert.equal((await post(admin+'/save',{version:1,body:draft},staff)).status,303);
+ const firstDraft=await list();
+ assert.match(firstDraft,/Unpublished draft/);
+ assert.match(firstDraft,/href="\/admin\/policies\/delivery\/compare">Review delivery policy/);
+ assert.doesNotMatch(firstDraft,/Demo wording/);
  assert.equal((await post(admin+'/save',{version:1,body:'Stale copy'},staff)).status,409);
  assert.equal((await get(admin+'/preview')).status,401);
  const privatePage=await get(admin+'/preview',staff);
@@ -68,6 +75,7 @@ test('policy drafts stay private; owner publication updates links and XML, and w
  assert.equal((await post(admin+'/publish',{version:2},owner)).status,422);
  assert.equal((await post(admin+'/publish',{version:2,reviewed:'on'},owner)).status,303);
  assert.match(await read(delivery),/No live orders are accepted/);
+ assert.match(await list(),/Published, draft matches/);
  assert.match(await read(delivery),/Demo wording &amp; notes/);
  assert.match(await read('/'),/href="\/policies\/delivery"/);
  assert.match(await read('/help'),/href="\/policies\/delivery"/);
@@ -79,6 +87,10 @@ test('policy drafts stay private; owner publication updates links and XML, and w
  assert.equal((await get('/policies/private-payout')).status,404);
 
  assert.equal((await post(admin+'/save',{version:3,body:'New private wording'},staff)).status,303);
+ const newDraft=await list();
+ assert.match(newDraft,/Published, changes awaiting review/);
+ assert.match(newDraft,/1 of 3 policies visible to shoppers · 1 saved change to review/);
+ assert.doesNotMatch(newDraft,/New private wording/);
  assert.doesNotMatch(await read(delivery),/New private wording/);
  assert.match(await read(delivery),/Demo wording &amp; notes/);
  const beforeRead=db.prepare('PRAGMA data_version').get().data_version;
@@ -158,6 +170,10 @@ test('policy drafts stay private; owner publication updates links and XML, and w
  db.exec('UPDATE recent_owner_auth SET until_ms=0');
  assert.match(await read(backup,owner),/Sign in again as owner/);
  assert.equal((await post(backup,{},owner)).status,403);
+ assert.equal((await post(admin+'/save',{version:8,body:''},staff)).status,303);
+ assert.match(await list(),/Published, saved draft is empty/);
+ assert.match(await list(),/1 of 3 policies visible to shoppers · 0 saved changes to review/);
+ assert.equal(await read(delivery),publicBefore);
 });
 
 test('policy history keeps only the current published wording as an idempotent baseline',t=>{
