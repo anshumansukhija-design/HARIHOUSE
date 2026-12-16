@@ -158,8 +158,8 @@ function catalogueReviewControls(path,q){
  return `<form method="get" action="${path}"><label>Find by SKU or product name <input name="q" maxlength="80" value="${h(q)}"></label><button>Search</button></form>
  ${q?`<p><a href="${path}">Clear search</a></p>`:''}`;
 }
-function catalogueReviewNavigation(path,q,{page,pages},label){
- const url=n=>path+'?'+new URLSearchParams({...(q?{q}:{}),page:String(n)});
+function catalogueReviewNavigation(path,q,{page,pages},label,extra={}){
+ const url=n=>path+'?'+new URLSearchParams({...(q?{q}:{}),...extra,page:String(n)});
  return pages>1?`<nav aria-label="${h(label)}">${page>1?`<a href="${h(url(page-1))}">Previous page</a> · `:''}Page ${page} of ${pages}${page<pages?` · <a href="${h(url(page+1))}">Next page</a>`:''}</nav>`:'';
 }
 const catalogueReviewMatch="(?='' OR instr(lower(v.id),lower(?))>0 OR instr(lower(v.name),lower(?))>0)";
@@ -302,11 +302,68 @@ export function parcelWeightBatchAction(db,user,form,now){
   ${weightBatchList(saved)}<p><a href="${parcelWeightBatchPath}">Enter another batch</a> · <a href="/admin/publish-updates">Review saved listing updates</a></p>${weightBatchBack}`};
 }
 
+export const catalogueChecksPath='/admin/catalogue-setup/checks';
+const checklistCareApplies=`v.category IN ('${types.seeds}','${types.sapling}')`;
+const checklistCareFields=growingFields.map(([key])=>`(${growingMissing('published',key)}) AS ${key}_missing`).join(', ');
+const checklistAnyMissingCare=growingFields.map(([key])=>`${key}_missing`).join(' OR ');
+const checklistCandidates=`WITH candidates AS (
+ SELECT v.id,v.name,v.listing_id,
+  ph.published IS NOT NULL AS published_photo,ph.draft IS NOT NULL AS draft_photo,
+  ${publishedParcelWeightSql} AS published_weight,p.parcel_g AS draft_weight,
+  (SELECT m.balance FROM stock_movements m WHERE m.sku=v.id ORDER BY m.revision DESC LIMIT 1) AS on_hand,
+  ${checklistCareApplies} AS care_applies,${checklistCareFields}
+ ${publishedDeliveryVariantFromSql}
+ LEFT JOIN product_photos ph ON ph.sku=v.id LEFT JOIN listing_care_profiles c ON c.listing_id=v.listing_id
+ WHERE ${catalogueReviewMatch}
+ )`;
+const checklistGaps=`WHERE published_photo=0 OR draft_photo=0 OR published_weight IS NULL OR draft_weight IS NULL
+ OR on_hand IS NULL OR on_hand=0 OR (care_applies AND (${checklistAnyMissingCare}))`;
+
+function catalogueCheckRow(row){
+ const sku=h(row.id),listing='/admin/listing/'+h(row.listing_id);
+ const photo=row.published_photo?
+  (row.draft_photo?'Published photo available':'Removal saved in draft; published photo still visible'):
+  (row.draft_photo?'Photo saved in draft; storefront uses an illustration':'No photo yet; storefront uses an illustration');
+ const stock=row.on_hand===null?'Opening count not recorded':
+  row.on_hand===0?'0 units on hand (recorded count)':row.on_hand+' units on hand';
+ const weight=row.published_weight===null?'No published weight':row.published_weight+' g published';
+ const weightDraft=row.draft_weight===row.published_weight?'':row.draft_weight===null?
+  '; removal saved in draft':'; '+row.draft_weight+' g saved in draft';
+ const careMissing=growingFields.filter(([key])=>row[key+'_missing']).map(([,label])=>label);
+ const care=!row.care_applies?'Not checked for this product type':careMissing.length?
+  'Missing: '+careMissing.join(', '):'All four fields published';
+ return `<li><h2><a href="${listing}">${h(row.name)}</a></h2><p>SKU ${sku}</p><ul>
+  <li><strong>Photo:</strong> ${h(photo)}. <a href="${listing}#photo-${sku}">Photo editor</a></li>
+  <li><strong>Stock:</strong> ${h(stock)}. <a href="/admin/inventory/${sku}">SKU inventory</a></li>
+  <li><strong>Parcel weight:</strong> ${h(weight+weightDraft)}. <a href="${listing}#parcel-weight-${sku}">Weight editor</a></li>
+  <li><strong>Growing requirements:</strong> ${h(care)}.${row.care_applies?` <a href="${listing}#growing-requirements">Care editor</a>`:''}</li>
+ </ul></li>`;
+}
+export function catalogueChecksPanel(db,req,user){
+ if(user.role!=='owner')throw fail(403,'Only the owner can view catalogue preparation checks.');
+ const {q,requested}=catalogueReviewSearch(req),args=[q,q,q],base=catalogueChecksPath;
+ const gaps=new URL(req.url,'http://localhost').searchParams.get('gaps')==='1';
+ const where=gaps?checklistGaps:'';
+ const {total}=db.prepare(`${checklistCandidates} SELECT count(*) AS total FROM candidates ${where}`).get(...args);
+ const pager=catalogueReviewPage(total,requested);
+ const rows=db.prepare(`${checklistCandidates} SELECT * FROM candidates ${where} ORDER BY id LIMIT ? OFFSET ?`)
+  .all(...args,catalogueReviewPageSize,pager.offset);
+ return `<p><a href="/admin/catalogue-setup">Back to Catalogue setup</a></p>
+ <p>Check what is published, what is still a draft, and which SKUs have no recorded stock. Stock means physical units on hand, before checkout holds. These demo checks do not verify real stock or approve a launch.</p>
+ <form method="get" action="${base}"><label>Find by SKU or product name <input name="q" maxlength="80" value="${h(q)}"></label>
+  <label><input type="checkbox" name="gaps" value="1"${gaps?' checked':''}> Show only SKUs with gaps</label><button>Search catalogue checks</button></form>
+ ${q||gaps?`<p><a href="${base}">Clear search and filters</a></p>`:''}
+ <p><strong>${total}</strong> published SKU(s)${gaps?' with gaps':''}${q?' matching this search':''}.</p>
+ ${rows.length?`<ul class="launch-cards">${rows.map(catalogueCheckRow).join('')}</ul>`:'<p>No published SKUs match this view.</p>'}
+ ${catalogueReviewNavigation(base,q,pager,'Catalogue check pages',gaps?{gaps:'1'}:{})}`;
+}
+
 export function catalogueSetup(db,user){
  if(user.role!=='owner')throw fail(403,'Only the owner can view catalogue setup.');
  const {drafts}=db.prepare("SELECT count(*) AS drafts FROM listings WHERE status='draft' AND retired=0").get();
  const {missing,tracked,zero}=publishedStockCounts(db);
  return `<p>Set up products for the demo storefront. Import creates private drafts. Publication makes the selected SKUs visible. Recording stock sets their first balances. Completing setup does not enable live selling.</p>
+ <p><a href="${catalogueChecksPath}">Check photos, stock, weights and care per SKU</a>.</p>
  <ol>
  <li><h2>Import private drafts</h2><p>Create one private listing per new product row. <a href="/admin/bulk-products">Import draft products</a>.</p></li>
  <li><h2>Review and publish</h2><p><strong>${drafts}</strong> private, non-retired listings await publication. Each listing can contain several SKUs. <a href="/admin/publish-drafts">Review draft listings</a> and confirm which variants to show in the demo storefront. For items already shown, <a href="/admin/publish-updates">review saved listing updates</a>.</p></li>

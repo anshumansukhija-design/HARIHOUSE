@@ -26,7 +26,7 @@ import {bulkFormBytes,bulkCreate,bulkPreview,importPanel} from './bulk-products.
 import {adminRehearsal} from './admin-rehearsal.mjs';
 import {exportProductPhotos} from './photo-backup.mjs';
 import {backupPanel,currentCatalogueSkus,exportCatalogue} from './catalogue-backup.mjs';
-import {catalogueCareReview,cataloguePhotoReview,catalogueSetup,catalogueWeightReview,launchPanel,parcelWeightBatchAction,parcelWeightBatchPage,parcelWeightBatchPath,pilotPanel} from './launch.mjs';
+import {catalogueCareReview,catalogueChecksPanel,catalogueChecksPath,cataloguePhotoReview,catalogueSetup,catalogueWeightReview,launchPanel,parcelWeightBatchAction,parcelWeightBatchPage,parcelWeightBatchPath,pilotPanel} from './launch.mjs';
 import {changeHelp,helpPage,helpPanel} from './help.mjs';
 import {seoEditor} from './product-seo.mjs';
 import {careBatchAction,careBatchPage,careBatchPath,careDetails,careEditor,careTemplatesPath,careTemplatePanel} from './plant-care.mjs';
@@ -502,6 +502,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(path==='/admin/bulk-products')return reply(200,screen('Bulk draft products',importPanel(user)));
     if(path==='/admin/catalogue-backup')return reply(200,screen('Catalogue backup',backupPanel(user)));
     if(path==='/admin/launch/pilot')return reply(200,screen('Demo pilot walkthrough',pilotPanel(db,req,user,{customerOtpEnabled,smtpCapturePort})));
+    if(path===catalogueChecksPath)return reply(200,screen('Catalogue preparation checks',catalogueChecksPanel(db,req,user)));
     if(path==='/admin/catalogue-setup/growing-requirements')return reply(200,screen('Review growing requirements',catalogueCareReview(db,req,user)));
     if(path===parcelWeightBatchPath)return reply(200,screen('Enter missing parcel weights',parcelWeightBatchPage(db,req,user)));
     if(path==='/admin/catalogue-setup/parcel-weights')return reply(200,screen('Review parcel weights',catalogueWeightReview(db,req,user)));

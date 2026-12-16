@@ -44,6 +44,21 @@ test('owner catalogue setup follows draft, publication and opening-stock transit
   assert.doesNotMatch(html,/<form/);
   assert.equal(version(),before);
  }
+ const checks=path+'/checks';
+ assert.equal((await get(checks)).status,401);
+ assert.equal((await get(checks,staff)).status,403);
+ const baselineVersion=db.prepare('PRAGMA data_version').get().data_version;
+ assert.match(await read(path,owner),/href="\/admin\/catalogue-setup\/checks"/);
+ const originalCheck=await get(checks+'?q=basil',owner);
+ assert.match(originalCheck.headers.get('cache-control'),/no-store/);
+ assert.match(originalCheck.headers.get('x-robots-tag'),/noindex/);
+ const originalHtml=await originalCheck.text();
+ assert.match(originalHtml,/No photo yet; storefront uses an illustration/);
+ assert.match(originalHtml,/Opening count not recorded/);
+ assert.match(originalHtml,/No published weight/);
+ assert.match(originalHtml,/Missing: Light, Watering, Where to grow it, Space when mature/);
+ assert.doesNotMatch(originalHtml,/Terracotta Grow Pot/);
+ assert.equal(db.prepare('PRAGMA data_version').get().data_version,baselineVersion);
  await counts(0,8,0,0);
  const hidden=(html,key)=>html.match(new RegExp('name="'+key+'" value="([^"]+)"'))[1];
  const csv='sku,type,name,pack,price,shipping,weight,note,care\nsetup-pot,pots,Pilot pot,One pot,200,standard,,,';
@@ -68,8 +83,29 @@ test('owner catalogue setup follows draft, publication and opening-stock transit
  assert.equal(saved.status,200);
  assert.ok((await saved.text()).includes('href="'+path+'"'));
  await counts(0,7,2,1);
+ const zeroCheck=await read(checks+'?q=setup-pot&gaps=1',owner);
+ assert.match(zeroCheck,/0 units on hand \(recorded count\)/);
+ assert.match(zeroCheck,/Not checked for this product type/);
+ const editBasil=await post('/admin/basil/edit',{version:1,sku:'basil',type:'seeds',name:'Sweet Basil Seeds',
+  pack:'One packet',price:8900,shipping:'standard',weight:30},staff);
+ assert.equal(editBasil.status,303);
+ assert.equal((await post('/admin/basil/care-profile',{version:2,light:'sun',water:'Sample watering',
+  placement:'Sample spot',space:'Sample spacing'},staff)).status,303);
+ const pending=await read(checks+'?q=basil',owner);
+ assert.match(pending,/4 units on hand/);
+ assert.match(pending,/No published weight; 30 g saved in draft/);
+ assert.match(pending,/Missing: Light, Watering/);
+ assert.equal((await post('/admin/basil/publish',{version:3},owner)).status,303);
+ db.exec("INSERT INTO product_photos(sku,draft,draft_alt,published,published_alt) VALUES('basil',x'01','Synthetic test',x'01','Synthetic test')");
+ const prepared=await read(checks+'?q=basil',owner);
+ assert.match(prepared,/Published photo available/);
+ assert.match(prepared,/30 g published/);
+ assert.match(prepared,/All four fields published/);
+ assert.match(await read(checks+'?q=basil&gaps=1',owner),/No published SKUs match this view/);
+
  assert.equal((await post('/admin/setup-pot/unpublish',{version:2},owner)).status,303);
  await counts(0,7,1,0);
  assert.doesNotMatch(await read(photos,owner),/SKU setup-pot/);
+ assert.match(await read(checks+'?q=setup-pot',owner),/No published SKUs match this view/);
  assert.equal((await post(path,{action:'publish'},owner)).status,404);
 });
