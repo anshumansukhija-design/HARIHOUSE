@@ -1,6 +1,6 @@
 import {audit,fail,transaction} from './catalogue.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
-import {basketPicker,deliveryLines,quoteDelivery,quoteSummary,testBasket} from './delivery.mjs';
+import {basketPicker,deliveryBasketsPath,deliveryLines,listSavedDeliveryTestBaskets,loadDeliveryTestBasket,quoteDelivery,quoteSummary,testBasket} from './delivery.mjs';
 
 const codePattern=/^[A-Z0-9][A-Z0-9-]{2,23}$/;
 const skuPattern=/^[a-z][a-z0-9-]{0,39}$/;
@@ -139,9 +139,26 @@ export function savedCouponUse(db,id){
 
 export const couponPreviewPath='/admin/coupons/preview';
 const previewMoney=n=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(n/100);
-export function couponPreviewPanel(db,user,form,now,run=false){
+export function openCouponPreview(db,user,query,now){
+ const id=query.get('basket');
+ if(id===null)return couponPreviewPanel(db,user,query,now);
+ const {form,name}=loadDeliveryTestBasket(db,user,id);
+ form.set('code',query.get('code')??'');
+ return couponPreviewPanel(db,user,form,now,false,{name,id});
+}
+export function couponPreviewPanel(db,user,form,now,run=false,loaded=null){
  if(user.role!=='owner')throw fail(403,'Only the owner can preview demo coupons.');
  const pin=(form.get('pin')??'000000').slice(0,6),raw=(form.get('code')??'').slice(0,32);
+ const baskets=listSavedDeliveryTestBaskets(db,user);
+ const savedPicker=`<section><h2>Start with a saved test basket</h2>
+ ${baskets.length?`<form method="get" action="${couponPreviewPath}">
+ <input type="hidden" name="code" value="${h(raw)}">
+ <label>Saved delivery test basket<select name="basket" required>
+ <option value="">Choose a basket</option>${baskets.map(b=>`<option value="${b.id}"${String(b.id)===loaded?.id?' selected':''}>${h(b.name)}</option>`).join('')}
+ </select></label><button>Load saved basket</button></form>
+ <p>Loading replaces the basket and PIN in this preview. Changes here don’t edit the saved basket.</p>`:'<p>No delivery test baskets saved yet.</p>'}
+ <p><a href="${deliveryBasketsPath}">Manage saved delivery test baskets</a></p>
+ ${loaded?`<p role="status">Loaded <strong>${h(loaded.name)}</strong>. Preview the coupon when ready.</p>`:''}</section>`;
  let result='';
  if(run){
   try{
@@ -167,6 +184,7 @@ export function couponPreviewPanel(db,user,form,now,run=false){
  }
  return `<p><a href="/admin/coupons">Back to Demo coupons</a></p>
  <p>Use saved coupon settings, published prices and published demo delivery rules. This preview doesn’t check available stock, reserve items, place an order, or count as a redemption.</p>
+ ${savedPicker}
  ${result}<form method="post" action="${couponPreviewPath}/quote">
  <input type="hidden" name="csrf" value="${h(user.csrf)}">
  <label>Demo coupon code<input name="code" maxlength="24" value="${h(raw)}" required></label>

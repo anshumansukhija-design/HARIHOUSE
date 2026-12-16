@@ -35,7 +35,7 @@ import {reportPanel,reportDownload} from './reports.mjs';
 import {checkoutOtpPanel,saveCheckoutOtp} from './checkout-otp.mjs';
 import {changeIntegration,integrationPanel} from './integrations.mjs';
 import {messagesPanel,saveMessage,testMessage} from './messages.mjs';
-import {couponPreviewPanel,couponPreviewPath,couponsPanel,saveCoupon} from './coupons.mjs';
+import {couponPreviewPanel,couponPreviewPath,couponsPanel,openCouponPreview,saveCoupon} from './coupons.mjs';
 import {editGuide,guideEditor,guidePage,guidesQueue} from './guides.mjs';
 import {adminSitemapDownload,generateAdminSitemap,saveSitemapSettings,sitemapPanel} from './sitemap.mjs';
 import {changeStorefront,renderHome,storefrontPanel} from './storefront.mjs';
@@ -528,7 +528,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(integrationRoute&&!integrationRoute[2])return reply(200,screen('Integration settings',integrationPanel(db,user,integrationRoute[1],integrationContext)));
     if(path==='/admin/messages')return reply(200,screen('Order-message templates',messagesPanel(db,user,null,smtpCapturePort)));
     if(messageRoute&&!messageRoute[2])return reply(200,screen('Demo message template',messagesPanel(db,user,messageRoute[1],smtpCapturePort)));
-    if(path===couponPreviewPath)return reply(200,screen('Preview a demo coupon',couponPreviewPanel(db,user,query,now())));
+    if(path===couponPreviewPath)return reply(200,screen('Preview a demo coupon',openCouponPreview(db,user,query,now())));
     if(path==='/admin/coupons')return reply(200,screen('Demo coupons',couponsPanel(db,user)));
     const couponRoute=/^\/admin\/coupons\/([A-Z0-9][A-Z0-9-]{2,23})$/.exec(path);
     if(couponRoute)return reply(200,screen('Demo coupon',couponsPanel(db,user,couponRoute[1])));
