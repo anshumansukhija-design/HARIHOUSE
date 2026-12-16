@@ -1,4 +1,4 @@
-import {launchPreparationPanel,launchPreparationPath,saveLaunchPreparation} from './launch-preparation.mjs';
+import {launchChecklistPage,launchChecklistPath,launchPreparationPanel,launchPreparationPath,saveLaunchPreparation} from './launch-preparation.mjs';
 import {adminCatalogueListings,catalogueReturnHref,listingCatalogueContext} from './admin-catalogue.mjs';
 import {worksheetPath,stocktakeWorksheet} from './stocktake-worksheet.mjs';
 import {countPath,csvCountPath,countAction} from './counted-stock.mjs';
@@ -529,6 +529,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(path==='/admin/catalogue-setup/parcel-weights')return reply(200,screen('Review parcel weights',catalogueWeightReview(db,req,user)));
     if(path==='/admin/catalogue-setup/photos')return reply(200,screen('Review product photos',cataloguePhotoReview(db,req,user)));
     if(path==='/admin/catalogue-setup')return reply(200,screen('Catalogue setup',catalogueSetup(db,user)));
+    if(path===launchChecklistPath)return reply(200,launchChecklistPage(db,user,now()));
     if(path===launchPreparationPath)return reply(200,screen('Launch preparation notes',launchPreparationPanel(db,user)));
     if(path==='/admin/launch')return reply(200,screen('Launch readiness',launchPanel(db,user,{origin,smtpCapturePort,customerOtpEnabled})));
     if(path===policyBackupPath)return reply(200,screen('Private store policy backup',policyBackupPanel(db,user,digest(cookie[1]))));
