@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createApp,openDatabase} from '../src/server.mjs';
 import {issueTicket} from '../src/access.mjs';
-import {physicalStock} from '../src/reservations.mjs';
+import {availableStock,physicalStock} from '../src/reservations.mjs';
 import {openCapture} from '../test-support/smtp-capture.mjs';
 
 async function pilot(t){
@@ -787,4 +787,68 @@ test('the dispatch queue prioritizes when orders were packed, not when they were
  assert.match(queue,/Packed time not recorded/);
  assert.deepEqual(rows(await read('?state=packed&sort=oldest')),ids);
  assert.doesNotMatch(await read('?state=placed&sort=packed-oldest'),/Longest waiting since packed/);
+});
+
+test('shopper takes selected planting ideas through demo checkout without losing the plan',async t=>{
+ const {request,get,form,json,admin,shopper,csrf,cart,db,signIn}=await pilot(t);
+ const plan='/api/account/planting-plan',ideaCart='/account/planting-plan/cart',checkout='/api/account/checkout';
+ await admin('/admin/inventory/pot',{kind:'opening',revision:0,units:3,reason:'Synthetic planter shelf'});
+ await admin('/admin/inventory/basil',{kind:'opening',revision:0,units:2,reason:'Synthetic seed shelf'});
+ const physical=()=>['pot','basil'].map(id=>physicalStock(db,id).balance);
+ const available=()=>['pot','basil'].map(id=>availableStock(db,id,Date.now()));
+ assert.deepEqual(physical(),[3,2]);
+
+ const setupSpot=async(label,space,ideas)=>{
+  const initial=await (await json(plan,{action:'create',label,space,stage:'check',note:'Demo planner check'},shopper,csrf,200)).json();
+  let row=initial.spots.find(s=>s.id===initial.changedId);
+  for(const sku of ideas){
+   const updated=await (await json(plan,{action:'add-idea',id:row.id,revision:row.revision,sku},shopper,csrf,200)).json();
+   row=updated.spots.find(s=>s.id===row.id);
+  }
+  return row;
+ };
+ const front=await setupSpot('Front garden','ground',['basil','pot']);
+ const terrace=await setupSpot('Terrace bed','terrace',['basil']);
+ const start=await (await get(ideaCart,shopper)).text();
+ assert.equal((start.match(/name="qty:basil"/g)??[]).length,1);
+ assert.match(start,/Saved for: Front garden, Terrace bed/);
+ const preview=await (await form(ideaCart,{csrf,action:'review','qty:basil':1,'qty:pot':2},shopper,200)).text();
+ const proof=preview.match(/name="review" value="([^"]+)"/)[1];
+ assert.match(preview,/Items being added: ₹587\.00/);
+ assert.deepEqual((await (await get(cart,shopper)).json()).items,[]);
+ await form(ideaCart,{csrf,action:'confirm',review:proof},shopper,200);
+ await form(ideaCart,{csrf,action:'confirm',review:proof},shopper,409);
+ const selected=await (await get(cart,shopper)).json();
+ assert.deepEqual(selected.items.map(i=>[i.id,i.quantity]),[['basil',1],['pot',2]]);
+ assert.deepEqual(physical(),[3,2]);
+ assert.deepEqual(available(),[3,2]);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM demo_holds').get().n,0);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM orders').get().n,0);
+
+ const signedInAgain=await signIn('sample-gardener'),other=await signIn('sample-balcony');
+ const resumed=await (await get(cart,signedInAgain)).json();
+ const otherCart=await (await get(cart,other)).json();
+ assert.deepEqual(resumed.items,selected.items);
+ assert.deepEqual(otherCart.items,[]);
+ const {review}=await (await json(checkout,{action:'review',pin:'000000',cartRevision:resumed.revision},signedInAgain,resumed.csrf,201)).json();
+ assert.equal(review.totalMinor,63600);
+ assert.deepEqual(physical(),[3,2]);
+ assert.deepEqual(available(),[1,1]);
+ const confirmation={action:'confirm',reviewVersion:review.version};
+ await json(checkout,confirmation,other,otherCart.csrf,409);
+ const placed=await (await json(checkout,confirmation,signedInAgain,resumed.csrf,201)).json();
+ const repeat=await (await json(checkout,confirmation,signedInAgain,resumed.csrf,200)).json();
+ assert.equal(repeat.order.id,placed.order.id);
+ assert.deepEqual(placed.cart.items,[]);
+ assert.deepEqual(physical(),[1,1]);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM orders').get().n,1);
+ const route='/account/orders/'+placed.order.id;
+ assert.ok((await (await get('/account/orders',signedInAgain)).text()).includes(route));
+ const receipt=await (await get(route+'/print',signedInAgain)).text();
+ assert.match(receipt,/SKU basil · 1 × ₹89\.00/);
+ assert.match(receipt,/SKU pot · 2 × ₹249\.00/);
+ assert.match(receipt,/₹636\.00/);
+ await request(route,{headers:{cookie:other}},404);
+ assert.deepEqual((await (await get(plan,signedInAgain)).json()).spots,[front,terrace]);
+ assert.deepEqual((await (await get(plan,other)).json()).spots,[]);
 });
