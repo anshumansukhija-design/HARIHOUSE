@@ -85,6 +85,26 @@ export function plantingMilestoneText(spot){
  return `Planted on ${format(spot.plantedOn)}. One-year check date: ${format(date)}.`+
   (observed?' Latest follow-up was on or after the one-year date.':'');
 }
+export const checkGroupLabels=Object.freeze({due:'Due now',upcoming:'Upcoming',completed:'Completed',undated:'Planting date not recorded'});
+export function plantingCheckGroups(spots,today){
+ const groups={due:[],upcoming:[],completed:[],undated:[]};
+ if(!validPlanDate(today))return groups;
+ for(const spot of spots){
+  if(spot.stage!=='planted')continue;
+  const due=oneYearPlantingCheckDate(spot.plantedOn);
+  const check=growingCheckFields(spot.growingCheck).growingCheck;
+  const checkedOn=check&&check.date<=today?check.date:null;
+  const state=!due?'undated':checkedOn&&checkedOn>=due?'completed':due<=today?'due':'upcoming';
+  groups[state].push({id:spot.id,label:spot.label,due,checkedOn});
+ }
+ groups.due.sort((a,b)=>a.due.localeCompare(b.due)||a.label.localeCompare(b.label));
+ groups.upcoming.sort((a,b)=>a.due.localeCompare(b.due)||a.label.localeCompare(b.label));
+ groups.completed.sort((a,b)=>b.checkedOn.localeCompare(a.checkedOn)||a.label.localeCompare(b.label));
+ return groups;
+}
+export function plantingCheckDateLabel(date){
+ return validPlanDate(date)?dateFormatter.format(new Date(date+'T00:00:00Z')):'';
+}
 function growingCheckFields(value){
  if(!value||!validPlanDate(value.date)||!validTreeCount(value.plantedAtCheck)||
     !Number.isInteger(value.stillGrowing)||value.stillGrowing<0||value.stillGrowing>value.plantedAtCheck)return {};
