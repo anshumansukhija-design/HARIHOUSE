@@ -216,6 +216,9 @@ saved basket or using a redemption. The preview uses current published prices
 and delivery rules. From the coupon editor, **Compare before saving** runs
 the saved and proposed settings on one saved basket without changing the
 coupon; **Save demo coupon** remains a separate action.
+The owner’s **Coupon redemption report** shows recorded redemptions and
+original discounts by code over an inclusive India-time date range. It
+includes orders later cancelled or returned; it is not a net sales report.
 No payments, real refunds, or external promotion messages are sent.
 
 ## Order-message drafts and local SMTP capture

@@ -16,7 +16,8 @@ export function reportRange(req,now,user){
  const from=query.get('from')??date(today-29*day), to=query.get('to')??date(today);
  const first=dayStart(from), last=dayStart(to);
  if(last<first||last-first>=366*day)throw fail(422,'Choose an ordered date range of up to 366 days.');
- return {query,from,to,args:[dbTime(first-india),dbTime(last+day-india)]};
+ const msArgs=[first-india,last+day-india];
+ return {query,from,to,msArgs,args:msArgs.map(dbTime)};
 }
 
 function filters(req,now,user){
@@ -41,6 +42,7 @@ const decimal=(n,separator='')=>{
  return (separator?inr.format(whole):String(whole))+'.'+String(n%100n).padStart(2,'0');
 };
 const money=n=>n===null?'Not saved':'₹'+decimal(n,',');
+export {money as reportMoney};
 const reference=id=>id.slice(0,8).toUpperCase();
 const prepared=(db,sql)=>{
  const statement=db.prepare(sql);
@@ -56,7 +58,7 @@ export function reportPanel(db,req,user,now){
    sum(o.subtotal_minor-coalesce(c.discount_minor,0)+d.shipping_minor) AS total ${where}`).get(...f.args);
  const recent=prepared(db,`SELECT ${columns} ${where} ORDER BY o.created_at DESC,o.id DESC LIMIT 20`).all(...f.args);
  const query=new URLSearchParams({from:f.from,to:f.to,state:f.state,payment:f.payment}).toString();
- return `<p><a href="/admin/reports/cancellations">Cancellation report</a></p><p>Demo orders only. These are original order amounts, not revenue, money received or refunds.
+ return `<p><a href="/admin/reports/cancellations">Cancellation report</a> · <a href="/admin/reports/coupons">Coupon redemption report</a></p><p>Demo orders only. These are original order amounts, not revenue, money received or refunds.
   Amounts include cancelled orders when they match the filters.</p>
  <form method="get" action="${path}">
  <label>From date (IST)<input type="date" name="from" required value="${h(f.from)}" min="2000-01-01" max="2099-12-31"></label>

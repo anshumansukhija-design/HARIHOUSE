@@ -7,6 +7,7 @@ import {csvReceiptPage,readReceiptUpload} from './receipt-csv.mjs';
 import {csvReceiptPath,receiptPath,receiptPage,receiptAction} from './receipt-batch.mjs';
 import {openingCsvPage,openingCsvPath,openingBatchPath,openingBatchPage,openingBatchAction} from './opening-batch.mjs';
 import {cancellationReport} from './cancellation-report.mjs';
+import {couponReport,couponReportPath} from './coupon-report.mjs';
 import {decideItem} from './item-cancellation.mjs';
 import {packagingPresetsPath,packagingPresetPanel,packagingPresetPicker,availablePackagingPresets,changePackagingPreset} from './packaging-presets.mjs';
 import {batchPackedPath,batchStartPath,batchPackedPanel,batchPackedReview,batchPackedResult} from './batch-packed.mjs';
@@ -483,6 +484,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       return res.writeHead(200,{...headers,'Content-Type':'text/csv; charset=utf-8',
         'Content-Disposition':'attachment; filename="'+file.filename+'"','X-Robots-Tag':'noindex, nofollow'}).end(file.csv);
     }
+    if(path===couponReportPath)return reply(200,screen('Demo coupon redemption report',couponReport(db,req,user,now())));
     if(path==='/admin/reports/cancellations')return reply(200,screen('Demo cancellation report',cancellationReport(db,req,user,now())));
     if(path==='/admin/reports/orders/download'||path==='/admin/reports/cancellations/download'){
       const file=path==='/admin/reports/orders/download'?reportDownload(db,req,user,now()):cancellationReport(db,req,user,now(),true);
