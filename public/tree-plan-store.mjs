@@ -51,6 +51,24 @@ export function plantedSpotCountText(spot){
   `${spot.plantedCount} tree${spot.plantedCount===1?'':'s'} recorded as planted.`:'Tree count not recorded.';
 }
 
+function validCheckDate(value){
+ if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value)||value<'1900-01-01')return false;
+ const ms=Date.parse(value+'T00:00:00Z');
+ return Number.isFinite(ms)&&new Date(ms).toISOString().slice(0,10)===value;
+}
+function growingCheckFields(value){
+ if(!value||!validCheckDate(value.date)||!validTreeCount(value.plantedAtCheck)||
+    !Number.isInteger(value.stillGrowing)||value.stillGrowing<0||value.stillGrowing>value.plantedAtCheck)return {};
+ const {date,stillGrowing,plantedAtCheck}=value;
+ return {growingCheck:{date,stillGrowing,plantedAtCheck}};
+}
+const dateFormatter=new Intl.DateTimeFormat('en-IN',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+export function growingCheckText(spot){
+ const check=growingCheckFields(spot.growingCheck).growingCheck;
+ if(!check)return '';
+ return `Latest check, ${dateFormatter.format(new Date(check.date+'T00:00:00Z'))}: ${check.stillGrowing} of ${check.plantedAtCheck} then-recorded trees still growing.`;
+}
+
 export function readSpots(storage){
  const raw=storage.getItem(PLAN_KEY);
  if(!raw||raw.length>16000)return [];
@@ -60,7 +78,7 @@ export function readSpots(storage){
  const seen=new Set(),result=[];
  for(const row of rows){
   if(!row||typeof row.id!=='string'||!uuid.test(row.id)||seen.has(row.id)||!Number.isSafeInteger(row.revision)||row.revision<1)continue;
-  try{result.push({id:row.id,revision:row.revision,...fields(row),...(row.stage==='planted'&&validTreeCount(row.plantedCount)?{plantedCount:row.plantedCount}:{}),...ideasOf(row.productIdeas)});seen.add(row.id)}catch{}
+  try{result.push({id:row.id,revision:row.revision,...fields(row),...(row.stage==='planted'&&validTreeCount(row.plantedCount)?{plantedCount:row.plantedCount}:{}),...ideasOf(row.productIdeas),...growingCheckFields(row.growingCheck)});seen.add(row.id)}catch{}
   if(result.length===MAX_SPOTS)break;
  }
  return result;
@@ -75,7 +93,7 @@ export function saveSpot(storage,id,revision,values){
  const rows=readSpots(storage),index=rows.findIndex(r=>r.id===id),current=rows[index];
  if((current?.revision??0)!==revision)throw Error('This spot changed in another tab. Reopen it before editing.');
  if(index===-1&&rows.length>=MAX_SPOTS)throw Error('You can save up to 12 spots in this planting plan.');
- const saved={id,revision:revision+1,...fields(values),...plantedFields(values,current),...ideasOf(current?.productIdeas)};
+ const saved={id,revision:revision+1,...fields(values),...plantedFields(values,current),...ideasOf(current?.productIdeas),...growingCheckFields(current?.growingCheck)};
  if(index===-1)rows.push(saved);
  else rows[index]=saved;
  write(storage,rows);
@@ -97,6 +115,22 @@ export function changeSpotIdea(storage,id,revision,sku,save){
  if(save&&ids.length>=MAX_SPOT_IDEAS)throw Error('You can save up to four product ideas per spot.');
  const {productIdeas,...spot}=current;
  const next={...spot,revision:revision+1,...ideasOf(save?[...ids,sku]:ids.filter(value=>value!==sku))};
+ rows[index]=next;
+ write(storage,rows);
+ return next;
+}
+
+export function recordGrowingCheck(storage,id,revision,values,today){
+ const rows=readSpots(storage),index=rows.findIndex(r=>r.id===id),current=rows[index];
+ if(!current||current.revision!==revision)throw Error('This spot changed. Reopen it before editing.');
+ if(current.stage!=='planted'||!validTreeCount(current.plantedCount))throw Error('Record how many trees were planted before adding a follow-up check.');
+ const {date}=values,raw=values.stillGrowing;
+ if(!validCheckDate(date)||!validCheckDate(today)||date>today)throw Error('Enter a valid check date no later than today in India.');
+ if(current.growingCheck&&date<current.growingCheck.date)throw Error('Enter a date on or after the latest check.');
+ const stillGrowing=typeof raw==='string'&&/^(0|[1-9][0-9]{0,3})$/.test(raw)?Number(raw):raw;
+ if(!Number.isInteger(stillGrowing)||stillGrowing<0||stillGrowing>current.plantedCount)
+  throw Error('Enter a whole number from 0 to '+current.plantedCount+' trees.');
+ const next={...current,revision:revision+1,growingCheck:{date,stillGrowing,plantedAtCheck:current.plantedCount}};
  rows[index]=next;
  write(storage,rows);
  return next;

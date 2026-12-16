@@ -1,5 +1,5 @@
 import {spaceBrowsePath} from './catalogue-browse.mjs';
-import {MAX_SPOTS,spaces,stages,validIdeaSku,MAX_SPOT_IDEAS,ideasAcrossSpots,plantedTreeSummary,plantedSpotCountText,MAX_TREES_PER_SPOT} from './tree-plan-store.mjs';
+import {MAX_SPOTS,spaces,stages,validIdeaSku,MAX_SPOT_IDEAS,ideasAcrossSpots,plantedTreeSummary,plantedSpotCountText,MAX_TREES_PER_SPOT,growingCheckText} from './tree-plan-store.mjs';
 
 const form=document.getElementById('plan-form'),list=document.getElementById('plan-list');
 const summary=document.getElementById('plan-summary'),notice=document.getElementById('plan-notice');
@@ -129,6 +129,34 @@ function control(name,aria,action){
  button.textContent=name;button.setAttribute('aria-label',aria);button.addEventListener('click',action);
  return button;
 }
+function showGrowingCheck(item,row){
+ const recorded=growingCheckText(row);
+ if(recorded)line(item,recorded);
+ if(row.stage!=='planted'||row.plantedCount===undefined)return;
+ const section=document.createElement('details'),heading=document.createElement('summary');
+ heading.textContent='Record a follow-up check';
+ const checkForm=document.createElement('form');
+ const date=document.createElement('input'),survivors=document.createElement('input');
+ date.type='date';date.name='date';date.required=true;if(row.growingCheck)date.min=row.growingCheck.date;
+ survivors.type='number';survivors.inputMode='numeric';survivors.name='stillGrowing';
+ survivors.min=0;survivors.max=row.plantedCount;survivors.step=1;survivors.required=true;
+ const dateLabel=document.createElement('label'),survivorLabel=document.createElement('label');
+ dateLabel.append('Date checked',date);
+ survivorLabel.append('Trees still growing',survivors);
+ const button=document.createElement('button');button.type='submit';button.className='pill';button.textContent='Save latest check';
+ line(checkForm,'Enter what you observed, including zero if none are still growing. This replaces the latest check for this spot.');
+ checkForm.append(dateLabel,survivorLabel,button);
+ checkForm.addEventListener('submit',async event=>{
+  event.preventDefault();
+  try{
+   await updatePlan({action:'record-check',id:row.id,revision:row.revision,date:date.value,stillGrowing:survivors.value});
+   if(editing?.id===row.id&&editing.revision===row.revision)editing=rows.find(r=>r.id===row.id);
+   render();notice.textContent='Saved the follow-up check for '+row.label+'.';
+   document.getElementById('spot-'+row.id)?.focus();
+  }catch(error){notice.textContent=error.message;}
+ });
+ section.append(heading,checkForm);item.append(section);
+}
 function render(){
  form.hidden=!csrf;printLink.hidden=!csrf;
  renderIdeasOverview();
@@ -178,6 +206,7 @@ function render(){
   }
   item.append(controls);
   showSavedIdeas(item,row);
+  showGrowingCheck(item,row);
   list.append(item);
  }
 }

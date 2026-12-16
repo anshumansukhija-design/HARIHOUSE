@@ -105,6 +105,18 @@ test('planting spots and ideas follow the demo shopper account, not the browser 
  assert.match(countedHtml,/1 planted spot has no count yet/);
  assert.match(countedHtml,/Older planted spot/);
  assert.doesNotMatch(await (await printGet(bob.token)).text(),/3 trees recorded|Older planted spot/);
+ const observation={action:'record-check',id:row.id,revision:counted.revision,date:'2020-02-29',stillGrowing:'2',plantedAtCheck:999};
+ assert.equal((await post(observation,bob.token,bob.csrf)).status,409);
+ assert.equal((await post(observation,aliceAgain.token,'bad')).status,403);
+ assert.equal((await post({...observation,date:'9999-01-01'},aliceAgain.token,aliceAgain.csrf)).status,422);
+ const recorded=await post(observation,aliceAgain.token,aliceAgain.csrf);
+ assert.equal(recorded.status,200);
+ assert.deepEqual((await recorded.json()).spots.find(x=>x.id===row.id).growingCheck,
+  {date:'2020-02-29',stillGrowing:2,plantedAtCheck:3});
+ assert.equal((await post(observation,aliceAgain.token,aliceAgain.csrf)).status,409);
+ const latest=await (await printGet(aliceAgain.token)).text();
+ assert.match(latest,/Latest check, 29 Feb 2020: 2 of 3 then-recorded trees still growing/);
+ assert.doesNotMatch(await (await printGet(bob.token)).text(),/then-recorded trees/);
  assert.equal(db.prepare('SELECT profile_id FROM demo_account_planting_plans').get().profile_id,'sample-gardener');
  assert.equal(db.prepare('SELECT count(*) AS n FROM orders').get().n,0);
  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
