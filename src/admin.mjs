@@ -35,7 +35,7 @@ import {reportPanel,reportDownload} from './reports.mjs';
 import {checkoutOtpPanel,saveCheckoutOtp} from './checkout-otp.mjs';
 import {changeIntegration,integrationPanel} from './integrations.mjs';
 import {messagesPanel,saveMessage,testMessage} from './messages.mjs';
-import {couponPreviewPanel,couponPreviewPath,couponsPanel,openCouponPreview,saveCoupon} from './coupons.mjs';
+import {compareCouponDraft,couponComparisonPath,couponPreviewPanel,couponPreviewPath,couponsPanel,openCouponPreview,saveCoupon} from './coupons.mjs';
 import {editGuide,guideEditor,guidePage,guidesQueue} from './guides.mjs';
 import {adminSitemapDownload,generateAdminSitemap,saveSitemapSettings,sitemapPanel} from './sitemap.mjs';
 import {changeStorefront,renderHome,storefrontPanel} from './storefront.mjs';
@@ -388,6 +388,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       }
       if([couponPreviewPath+'/quote',couponPreviewPath+'/search'].includes(path))
         return reply(200,screen('Preview a demo coupon',couponPreviewPanel(db,user,form,now(),path.endsWith('/quote'))));
+      if(path===couponComparisonPath)return reply(200,screen('Compare demo coupon edits',compareCouponDraft(db,user,form,now())));
       if(path==='/admin/coupons/save'){
         const code=saveCoupon(db,user,form);
         return redirect('/admin/coupons/'+encodeURIComponent(code));

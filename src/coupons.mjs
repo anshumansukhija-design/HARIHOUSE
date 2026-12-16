@@ -70,39 +70,48 @@ function skuList(db,field){
  return items.sort();
 }
 
-export function saveCoupon(db,user,form){
+function couponEditContext(db,user,form){
  if(user.role!=='owner')throw fail(403,'Only the owner can edit demo coupons.');
  const code=normalizeCoupon(form.get('code')??'');
  if(!code)throw fail(422,'Enter a coupon code.');
+ const previous=db.prepare('SELECT * FROM demo_coupons WHERE code=?').get(code);
+ if(form.get('revision')!==String(previous?.revision??0))throw fail(409,'This coupon changed or already exists. Reopen the editor.');
+ return {code,previous,uses:countUses(db,code)};
+}
+function couponDraft(form,db,{code,previous,uses}){
+ const label=(form.get('label')??'').trim();
+ if(!label||label.length>90||/[\x00-\x1f]/.test(label))throw fail(422,'Enter an internal coupon label up to 90 characters.');
+ const kind=form.get('kind');
+ if(!['fixed','percent'].includes(kind))throw fail(422,'Choose fixed amount or percentage.');
+ const value=int(form.get('value'),kind==='percent'?100:100000000,'the discount',1);
+ const min=int(form.get('min'),100000000,'minimum eligible spend');
+ const start=datetime(form.get('starts')),end=datetime(form.get('ends'));
+ if(start!==null&&end!==null&&end<=start)throw fail(422,'The end time must be after the start time.');
+ const limit=form.get('limit')?int(form.get('limit'),1000000,'maximum redemptions',1):null;
+ if(limit!==null&&limit<uses)throw fail(422,'Limit cannot be below completed redemptions.');
+ const include=skuList(db,form.get('include')),exclude=skuList(db,form.get('exclude'));
+ if(include.some(s=>exclude.includes(s)))throw fail(422,'A SKU cannot be in both lists.');
+ const revision=(previous?.revision??0)+1;
+ return {code,revision,label,kind,value,min_minor:min,starts_ms:start,ends_ms:end,usage_limit:limit,
+  included_skus:JSON.stringify(include),excluded_skus:JSON.stringify(exclude),enabled:Number(form.get('enabled')==='on')};
+}
+
+export function saveCoupon(db,user,form){
+ if(user.role!=='owner')throw fail(403,'Only the owner can edit demo coupons.');
  return transaction(db,()=>{
-  const previous=db.prepare('SELECT revision FROM demo_coupons WHERE code=?').get(code);
-  if(form.get('revision')!==String(previous?.revision??0))throw fail(409,'This coupon changed or already exists. Reopen the editor.');
-  const label=(form.get('label')??'').trim();
-  if(!label||label.length>90||/[\x00-\x1f]/.test(label))throw fail(422,'Enter an internal coupon label up to 90 characters.');
-  const kind=form.get('kind');
-  if(!['fixed','percent'].includes(kind))throw fail(422,'Choose fixed amount or percentage.');
-  const value=int(form.get('value'),kind==='percent'?100:100000000,'the discount',1);
-  const min=int(form.get('min'),100000000,'minimum eligible spend');
-  const start=datetime(form.get('starts')),end=datetime(form.get('ends'));
-  if(start!==null&&end!==null&&end<=start)throw fail(422,'The end time must be after the start time.');
-  const limit=form.get('limit')?int(form.get('limit'),1000000,'maximum redemptions',1):null;
-  if(limit!==null&&limit<countUses(db,code))throw fail(422,'Limit cannot be below completed redemptions.');
-  const include=skuList(db,form.get('include')),exclude=skuList(db,form.get('exclude'));
-  if(include.some(s=>exclude.includes(s)))throw fail(422,'A SKU cannot be in both lists.');
-  const revision=(previous?.revision??0)+1;
+  const r=couponDraft(form,db,couponEditContext(db,user,form));
   db.prepare(`INSERT INTO demo_coupons VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET
     revision=excluded.revision,label=excluded.label,kind=excluded.kind,value=excluded.value,min_minor=excluded.min_minor,
     starts_ms=excluded.starts_ms,ends_ms=excluded.ends_ms,usage_limit=excluded.usage_limit,included_skus=excluded.included_skus,
-    excluded_skus=excluded.excluded_skus,enabled=excluded.enabled`).run(code,revision,label,kind,value,min,start,end,limit,JSON.stringify(include),JSON.stringify(exclude),Number(form.get('enabled')==='on'));
-  audit(db,user.name,'demo-coupon-save',code,revision);
-  return code;
+    excluded_skus=excluded.excluded_skus,enabled=excluded.enabled`).run(r.code,r.revision,r.label,r.kind,r.value,r.min_minor,r.starts_ms,r.ends_ms,r.usage_limit,r.included_skus,r.excluded_skus,r.enabled);
+  audit(db,user.name,'demo-coupon-save',r.code,r.revision);
+  return r.code;
  });
 }
 
-function proposal(db,code,lines,now){
- const r=db.prepare('SELECT * FROM demo_coupons WHERE code=?').get(code);
+function proposal(r,lines,now,uses){
  if(!r||!r.enabled||(r.starts_ms!==null&&now<r.starts_ms)||(r.ends_ms!==null&&now>=r.ends_ms)||
-  (r.usage_limit!==null&&countUses(db,code)>=r.usage_limit))throw fail(422,'This demo coupon is unavailable or expired.');
+  (r.usage_limit!==null&&uses>=r.usage_limit))throw fail(422,'This demo coupon is unavailable or expired.');
  const include=JSON.parse(r.included_skus),exclude=JSON.parse(r.excluded_skus);
  const scoped=lines.filter(l=>(!include.length||include.includes(l.id))&&!exclude.includes(l.id)&&l.unitMinor>0);
  const eligible=scoped.reduce((sum,l)=>sum+l.unitMinor*l.quantity,0);
@@ -116,14 +125,15 @@ function proposal(db,code,lines,now){
  const remaining=discountMinor-shares.reduce((sum,l)=>sum+l.discountMinor,0);
  for(let i=0;i<remaining;i++)shares[i].discountMinor++;
  const allocations=shares.filter(l=>l.discountMinor>0).map(({sku,discountMinor})=>({sku,discountMinor}));
- return {code,revision:r.revision,discountMinor,allocations};
+ return {code:r.code,revision:r.revision,discountMinor,allocations};
 }
 export function quoteDemoCheckout(db,pin,items,rawCoupon,now){
  const lines=deliveryLines(db,items);
  const quote=quoteDelivery(db,pin,lines);
  const code=normalizeCoupon(rawCoupon);
  if(!code||!quote.allEligible)return quote;
- const coupon=proposal(db,code,lines,now);
+ const saved=db.prepare('SELECT * FROM demo_coupons WHERE code=?').get(code);
+ const coupon=proposal(saved,lines,now,saved?.usage_limit!=null?countUses(db,code):0);
  return {...quote,coupon,totalMinor:quote.totalMinor-coupon.discountMinor};
 }
 
@@ -193,29 +203,69 @@ export function couponPreviewPanel(db,user,form,now,run=false,loaded=null){
  <button>Preview coupon on basket</button></form>`;
 }
 
-export function couponsPanel(db,user,code=null){
+export const couponComparisonPath='/admin/coupons/compare';
+export function compareCouponDraft(db,user,form,now){
+ const context=couponEditContext(db,user,form);
+ const draft=couponDraft(form,db,context);
+ const basket=form.get('basket')??'';
+ const saved=loadDeliveryTestBasket(db,user,basket);
+ const lines=deliveryLines(db,testBasket(saved.form));
+ const base=quoteDelivery(db,saved.form.get('pin'),lines);
+ const result=(title,settings)=>{
+  let outcome;
+  if(!settings)outcome='No saved coupon with this code.';
+  else if(!base.allEligible)outcome='Not evaluated: this basket has demo delivery restrictions.';
+  else{
+   try{
+    const discount=proposal(settings,lines,now,context.uses).discountMinor;
+    return `<section><h3>${title}</h3><p>Discount: <strong>${previewMoney(discount)}</strong></p>
+    <p>Total: <strong>${previewMoney(base.totalMinor-discount)}</strong></p></section>`;
+   }catch(error){
+    if(error.status!==422)throw error;
+    outcome=error.message;
+   }
+  }
+  return `<section><h3>${title}</h3><p>${h(outcome)}</p>${base.allEligible?`<p>Total without coupon: <strong>${previewMoney(base.totalMinor)}</strong></p>`:''}</section>`;
+ };
+ const comparison=`<section id="coupon-comparison"><h2>Saved versus proposed coupon</h2>
+ <p>Nothing was saved. Both results use <strong>${h(saved.name)}</strong>, the same published prices, and the same demo delivery rules.</p>
+ ${quoteSummary(base,'Basket before coupon')}
+ <div class="coupon-comparison">${result('Saved settings',context.previous)}${result('Proposed settings',draft)}</div></section>`;
+ return couponsPanel(db,user,context.previous?.code??null,{draft,basket,comparison});
+}
+
+export function couponsPanel(db,user,code=null,review=null){
  const list=db.prepare('SELECT code,label,enabled FROM demo_coupons ORDER BY code LIMIT 100').all();
  const r=code&&db.prepare('SELECT * FROM demo_coupons WHERE code=?').get(code);
  if(code&&!r)throw fail(404,'Demo coupon not found.');
  const owner=user.role==='owner';
  if(!owner&&r)return `<a href="/admin/coupons">Back to coupons</a><p>${h(r.code)} · ${h(r.label)} · ${r.enabled?'Enabled':'Off'} · ${countUses(db,r.code)} redemptions</p>`;
+ const edit=review?.draft??r;
+ const baskets=owner?listSavedDeliveryTestBaskets(db,user):[];
  const input=(name,label,value,extra='')=>`<label>${label}<input name="${name}" value="${h(value??'')}" ${extra}></label>`;
  const asTime=ms=>ms==null?'':new Date(ms).toISOString().slice(0,16);
  return `<p>Demo only. One code per order. Discounts apply to eligible items, not delivery. Times are UTC.</p>
  ${list.length?`<ul>${list.map(c=>`<li><a href="/admin/coupons/${h(c.code)}">${h(c.code)} · ${h(c.label)}</a> · ${c.enabled?'Enabled':'Off'}</li>`).join('')}</ul>`:'<p>No demo coupons.</p>'}
  ${owner?`<p><a href="${couponPreviewPath}${r?'?code='+encodeURIComponent(r.code):''}">Preview a coupon on a demo basket</a></p><h2>${r?'Edit demo coupon':'Create demo coupon'}</h2>${r?`<p>${countUses(db,r.code)} completed redemptions · <a href="/admin/coupons">Create another</a></p>`:''}
+ ${review?.comparison??''}
  <form method="post" action="/admin/coupons/save">
- <input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="revision" value="${r?.revision??0}">
- ${input('code','Coupon code',r?.code,r?'readonly':'required maxlength="24"')}
- ${input('label','Internal label',r?.label,'required maxlength="90"')}
- <label>Discount type<select name="kind"><option value="fixed">Fixed amount in paise</option><option value="percent" ${r?.kind==='percent'?'selected':''}>Whole percent</option></select></label>
- ${input('value','Discount value',r?.value,'type="number" required min="1" step="1"')}
- ${input('min','Minimum eligible item subtotal (paise)',r?.min_minor??0,'type="number" required min="0" step="1"')}
- ${input('starts','Starts at (UTC, optional)',asTime(r?.starts_ms),'type="datetime-local"')}
- ${input('ends','Ends at (UTC, optional)',asTime(r?.ends_ms),'type="datetime-local"')}
- ${input('limit','Maximum total redemptions (optional)',r?.usage_limit,'type="number" min="1" step="1"')}
- ${input('include','Include only these SKUs (comma-separated, optional)',r?JSON.parse(r.included_skus).join(', '):'')}
- ${input('exclude','Exclude SKUs (comma-separated, optional)',r?JSON.parse(r.excluded_skus).join(', '):'')}
- <label><input type="checkbox" name="enabled" ${r?.enabled?'checked':''}> Enable demo coupon</label>
- <button>Save demo coupon</button></form>`:''}`;
+ <input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="revision" value="${review?review.draft.revision-1:r?.revision??0}">
+ ${input('code','Coupon code',edit?.code,r?'readonly':'required maxlength="24"')}
+ ${input('label','Internal label',edit?.label,'required maxlength="90"')}
+ <label>Discount type<select name="kind"><option value="fixed">Fixed amount in paise</option><option value="percent" ${edit?.kind==='percent'?'selected':''}>Whole percent</option></select></label>
+ ${input('value','Discount value',edit?.value,'type="number" required min="1" step="1"')}
+ ${input('min','Minimum eligible item subtotal (paise)',edit?.min_minor??0,'type="number" required min="0" step="1"')}
+ ${input('starts','Starts at (UTC, optional)',asTime(edit?.starts_ms),'type="datetime-local"')}
+ ${input('ends','Ends at (UTC, optional)',asTime(edit?.ends_ms),'type="datetime-local"')}
+ ${input('limit','Maximum total redemptions (optional)',edit?.usage_limit,'type="number" min="1" step="1"')}
+ ${input('include','Include only these SKUs (comma-separated, optional)',edit?JSON.parse(edit.included_skus).join(', '):'')}
+ ${input('exclude','Exclude SKUs (comma-separated, optional)',edit?JSON.parse(edit.excluded_skus).join(', '):'')}
+ <label><input type="checkbox" name="enabled" ${edit?.enabled?'checked':''}> Enable demo coupon</label>
+ <button>Save demo coupon</button>
+ <fieldset><legend>Compare before saving</legend>
+ <p>Try these edits on a saved delivery test basket. This won’t save the coupon or use a redemption.</p>
+ ${baskets.length?`<label>Saved delivery test basket<select name="basket">
+ <option value="">Choose a basket</option>${baskets.map(b=>`<option value="${b.id}"${String(b.id)===review?.basket?' selected':''}>${h(b.name)}</option>`).join('')}
+ </select></label><button formaction="${couponComparisonPath}#coupon-comparison">Compare saved and proposed settings</button>`:'<p>No test baskets saved yet.</p>'}
+ <p><a href="${deliveryBasketsPath}">Manage saved delivery test baskets</a></p></fieldset></form>`:''}`;
 }
