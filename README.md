@@ -212,7 +212,9 @@ In **Admin → Demo coupons → Preview a coupon on a demo basket**, load a
 named saved delivery test basket to reuse its synthetic PIN and quantities.
 Loading it doesn’t run a quote. You can edit the preview without changing the
 saved basket or using a redemption. The preview uses current published prices
-and delivery rules.
+and delivery rules. From the coupon editor, **Compare before saving** runs
+the saved and proposed settings on one saved basket without changing the
+coupon; **Save demo coupon** remains a separate action.
 No payments, real refunds, or external promotion messages are sent.
 
 ## Order-message drafts and local SMTP capture

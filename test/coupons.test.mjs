@@ -71,6 +71,28 @@ test('demo coupon limits, saved prices and discount-aware return previews',async
  assert.match(loadedHtml,/name="q-basil"[^>]*value="1"/);
  assert.doesNotMatch(loadedHtml,/Total with coupon/);
  const dataVersion=db.prepare('PRAGMA data_version').get().data_version;
+ const comparePath='/admin/coupons/compare';
+ const proposed={...fields,revision:1,value:20,basket:savedId};
+ assert.equal((await post(comparePath,proposed,staff)).status,403);
+ assert.equal((await post(comparePath,{...proposed,csrf:'wrong'},owner)).status,403);
+ assert.equal((await post(comparePath,{...proposed,revision:0},owner)).status,409);
+ assert.equal((await post(comparePath,{...proposed,value:101},owner)).status,422);
+ assert.equal((await post(comparePath,{...proposed,basket:''},owner)).status,422);
+ const comparison=await post(comparePath,proposed,owner);
+ assert.equal(comparison.status,200);
+ const compared=await comparison.text();
+ assert.match(compared,/Saved settings<\/h3>[\s\S]*?₹49.80[\s\S]*?₹586.20/);
+ assert.match(compared,/Proposed settings<\/h3>[\s\S]*?₹99.60[\s\S]*?₹536.40/);
+ assert.match(compared,/name="value" value="20"/);
+ assert.match(compared,/name="revision" value="1"/);
+ assert.match(compared,/action="\/admin\/coupons\/save"/);
+ const disabled=await (await post(comparePath,{...proposed,enabled:''},owner)).text();
+ assert.match(disabled,/Proposed settings<\/h3>[\s\S]*?coupon is unavailable or expired[\s\S]*?₹636.00/);
+ const newCoupon=await (await post(comparePath,{...proposed,code:'NEWTWENTY',revision:0},owner)).text();
+ assert.match(newCoupon,/No saved coupon with this code/);
+ assert.match(newCoupon,/Proposed settings<\/h3>[\s\S]*?₹99.60/);
+ assert.equal(db.prepare("SELECT 1 FROM demo_coupons WHERE code='NEWTWENTY'").get(),undefined);
+ assert.equal(db.prepare("SELECT value FROM demo_coupons WHERE code='SPRING10'").get().value,10);
  const searched=await post(previewPath+'/search',{...previewValues,search:'basil'},owner);
  assert.equal(searched.status,200);
  const searchHtml=await searched.text();
@@ -95,6 +117,7 @@ test('demo coupon limits, saved prices and discount-aware return previews',async
  assert.equal(db.prepare('PRAGMA data_version').get().data_version,dataVersion);
  assert.equal((await post(basketPath+'/remove',{basket:savedId,confirm:'on'},owner)).status,303);
  assert.equal((await get(savedUrl,owner)).status,404);
+ assert.equal((await post(comparePath,proposed,owner)).status,404);
  for(const table of ['orders','stock_movements','demo_holds','demo_coupon_uses']){
   assert.equal(db.prepare('SELECT count(*) n FROM '+table).get().n,0);
  }
