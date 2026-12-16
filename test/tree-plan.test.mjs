@@ -104,3 +104,29 @@ test('only explicit, valid counts for planted spots contribute to the account pl
  assert.equal(readSpots(storage).length,3);
  assert.deepEqual(plantedTreeCounts(readSpots(storage)),{recordedTrees:0,countedSpots:0,uncountedSpots:2});
 });
+
+test('dated growing checks allow a zero observation and preserve the planted baseline',async()=>{
+ const {recordGrowingCheck,growingCheckText}=await import('../public/tree-plan-store.mjs');
+ const memory=new Map(),storage={getItem:k=>memory.get(k),setItem:(k,v)=>memory.set(k,v),removeItem:k=>memory.delete(k)};
+ const vals={label:'Back garden',space:'ground',stage:'planted'};
+ const known=randomUUID(),unknown=randomUUID(),asOf='2026-12-16';
+ saveSpot(storage,known,0,{...vals,plantedCount:8});
+ saveSpot(storage,unknown,0,vals);
+ assert.throws(()=>recordGrowingCheck(storage,unknown,1,{date:asOf,stillGrowing:0},asOf),/record how many trees/i);
+ for(const date of ['2026-12-17','2026-02-29','2026-11-31','2026-12-1']){
+  assert.throws(()=>recordGrowingCheck(storage,known,1,{date,stillGrowing:0},asOf),/valid check date/);
+ }
+ for(const stillGrowing of [9,-1,1.5,'','2e0']){
+  assert.throws(()=>recordGrowingCheck(storage,known,1,{date:asOf,stillGrowing},asOf),/whole number/);
+ }
+ const check=recordGrowingCheck(storage,known,1,{date:'2026-12-15',stillGrowing:'0',plantedAtCheck:1000},asOf);
+ assert.deepEqual(check.growingCheck,{date:'2026-12-15',stillGrowing:0,plantedAtCheck:8});
+ assert.throws(()=>recordGrowingCheck(storage,known,1,{date:asOf,stillGrowing:2},asOf),/changed/);
+ assert.throws(()=>recordGrowingCheck(storage,known,2,{date:'2026-12-14',stillGrowing:2},asOf),/after the latest check/);
+ const edited=saveSpot(storage,known,2,{...vals,plantedCount:9});
+ assert.deepEqual(edited.growingCheck,check.growingCheck);
+ assert.match(growingCheckText(readSpots(storage)[0]),/0 of 8 then-recorded trees still growing/);
+ const later=recordGrowingCheck(storage,known,3,{date:asOf,stillGrowing:5},asOf);
+ assert.deepEqual(later.growingCheck,{date:asOf,stillGrowing:5,plantedAtCheck:9});
+ assert.deepEqual(changeSpotIdea(storage,known,4,'pot',true).growingCheck,later.growingCheck);
+});
