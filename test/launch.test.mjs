@@ -76,6 +76,7 @@ test('launch readiness is private, read-only, current, and never reports demo se
   assert.equal((await get(prep,staff)).status,403);
   const baseline=await read(path,owner);
   assert.match(baseline,/href="\/admin\/launch\/preparation">Track launch preparation/);
+  assert.equal((baseline.match(/Preparation: <strong>Not started/g)??[]).length,6);
   const item={requirement:'delivery',revision:0,progress:'review',note:'Request packed dimensions <sample>'};
   assert.equal((await post(prep,item,staff)).status,403);
   assert.equal((await post(prep,{...item,csrf:'bad'},owner)).status,403);
@@ -99,7 +100,18 @@ test('launch readiness is private, read-only, current, and never reports demo se
   assert.equal(db.prepare("SELECT revision FROM launch_preparation_notes WHERE requirement='delivery'").get().revision,1);
   const audit=db.prepare("SELECT actor,target,version FROM audit WHERE action='launch-preparation-note'").all();
   assert.deepEqual(audit.map(r=>({...r})),[{actor:'launch-owner',target:'delivery',version:1}]);
-  assert.equal(await read(path,owner),baseline);
+  const readCount=db.prepare('PRAGMA data_version').get().data_version;
+  const updated=await read(path,owner);
+  assert.equal((updated.match(/class="launch-status">Outstanding/g)??[]).length,6);
+  assert.equal((updated.match(/Preparation: <strong>Not started/g)??[]).length,5);
+  assert.match(updated,/Live delivery and returns<\/h3>[\s\S]*?Preparation: <strong>Ready for owner review<\/strong>/);
+  assert.ok(updated.includes('href="'+prep+'#prep-delivery" aria-label="Edit preparation for Live delivery and returns"'));
+  assert.doesNotMatch(updated,/Request packed dimensions/);
+  assert.match(updated,/Not ready for real orders/);
+  assert.equal(db.prepare('PRAGMA data_version').get().data_version,readCount);
+  const staffRead=await get(path,staff);
+  assert.equal(staffRead.status,403);
+  assert.doesNotMatch(await staffRead.text(),/Ready for owner review/);
   const backup=await post('/admin/operations-backup',{},owner);
   assert.equal(backup.status,200);
   assert.doesNotMatch(await backup.text(),/Request packed dimensions|launch_preparation_notes/);

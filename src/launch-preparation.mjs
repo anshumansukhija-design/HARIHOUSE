@@ -26,6 +26,12 @@ export function migrateLaunchPreparation(db){
   note TEXT NOT NULL CHECK(length(note)<=500), updated_at INTEGER NOT NULL
  ) STRICT;`);
 }
+export function launchPreparationProgress(db,user){
+ owner(user);
+ const saved=new Map(db.prepare('SELECT requirement,progress FROM launch_preparation_notes').all().map(row=>[row.requirement,row.progress]));
+ const labels=new Map(states);
+ return new Map(validKeys.map(key=>[key,labels.get(saved.get(key)??'not-started')]));
+}
 export function launchPreparationPanel(db,user){
  owner(user);
  const saved=new Map(db.prepare('SELECT * FROM launch_preparation_notes').all().map(row=>[row.requirement,row]));
