@@ -73,6 +73,19 @@ export function launchPanel(db,user,context){
  <h2>Required before launch</h2>${cards(launchGaps.map(([title,desc,path,link])=>[title,'Outstanding',desc,path,link]))}`;
 }
 
+const pilotMoney=new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'});
+const pilotReturnState={pending:'Awaiting owner review',approved:'Approved in demo',rejected:'Declined in demo'};
+function pilotAftercare(db,id){
+ const record=db.prepare(`SELECT c.id,r.state,r.amount_minor-r.coupon_deduction_minor AS estimate
+  FROM support_cases c JOIN demo_return_reviews r ON r.case_id=c.id AND r.order_id=c.order_id AND r.sku=c.sku
+  WHERE c.order_id=? AND EXISTS(SELECT 1 FROM support_events e WHERE e.case_id=c.id AND trim(e.reply)<>'')
+  ORDER BY r.proposed_at DESC,c.id DESC LIMIT 1`).get(id);
+ if(!record)return '<p>Aftercare: No support case has both a shopper-visible reply and a saved return estimate.</p>';
+ return `<p>Aftercare: Shopper-visible reply and saved return estimate recorded on the same case.
+  Item-only estimate: ${pilotMoney.format(record.estimate/100)} · ${h(pilotReturnState[record.state])}. No money moved.
+  <a href="/admin/support/${h(record.id)}">Open support case</a> · <a href="/admin/returns/${h(record.id)}">Open return review</a></p>`;
+}
+
 function pilotOrderCheck(db,req){
  const fields=[['first','First fulfilment order'],['second','Second fulfilment order'],['cancel','Cancellation order']];
  const params=new URL(req.url,'http://localhost').searchParams;
@@ -93,10 +106,11 @@ function pilotOrderCheck(db,req){
   const result=index===2?(expected?'Approved whole-order cancellation recorded.':status==='pending'?'Whole-order cancellation still pending.':'Approved whole-order cancellation not recorded.')
    :(expected?'Full fulfilment history recorded.':'Full fulfilment history not yet recorded.');
   return `<li><strong><a href="/admin/orders/${h(order.id)}">${ref}</a> · ${h(labels[order.state])}</strong>
-   <p>${h(result)} History: ${events.map(e=>h(e.label)).join(' → ')}.</p></li>`;
+   <p>${h(result)} History: ${events.map(e=>h(e.label)).join(' → ')}.</p>
+   ${index!==2&&order.state==='delivered'?pilotAftercare(db,order.id):''}</li>`;
  };
  return `<section aria-labelledby="pilot-order-check"><h2 id="pilot-order-check">Check your three demo order records</h2>
- <p>Use the eight-character references from My Orders. This checks saved history only. It does not prove the orders were packed together or approve a launch.</p>
+ <p>Use the eight-character references from My Orders. This checks saved history only. For aftercare, look for a reply and return estimate on the same support case on either delivered order. It does not prove the orders were packed together or approve a launch.</p>
  <form action="/admin/launch/pilot#pilot-order-check" method="get">
  ${fields.map(([key,label],i)=>`<label>${label}<input name="${key}" value="${h(refs[i].slice(0,8))}" maxlength="8" pattern="[A-Fa-f0-9]{8}" required spellcheck="false" autocomplete="off"></label>`).join('')}
  <button>Check demo order records</button></form>
