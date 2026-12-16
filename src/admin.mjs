@@ -40,7 +40,7 @@ import {changeStorefront,renderHome,storefrontPanel} from './storefront.mjs';
 import {returnDecision,returnPanel,returnsQueue} from './returns.mjs';
 import {supportDetail,supportQueue,updateSupport} from './support.mjs';
 import {advanceOrder,addDemoParcel,correctDemoParcel,cancelOrder,declineRequest,dispatchQueueQuery,orderDetails,ordersPanel,reviewPackedBatch,markBatchPacked} from './orders.mjs';
-import {compareDeliveryTestBaskets,deliveryBasketsPanel,deliveryBasketsPath,deleteDeliveryTestBasket,loadDeliveryTestBasket,saveDeliveryTestBasket,deliveryHistory,restoreDeliveryDraft,deliveryPublicationReview,deliveryPreview,testBasket,deliveryPanel,deliveryLines,quoteDelivery,updateDelivery} from './delivery.mjs';
+import {compareDeliveryTestBaskets,deliveryBasketsPanel,deliveryBasketsPath,deleteDeliveryTestBasket,loadDeliveryTestBasket,saveDeliveryBasketExpectation,saveDeliveryTestBasket,deliveryHistory,restoreDeliveryDraft,deliveryPublicationReview,deliveryPreview,testBasket,deliveryPanel,deliveryLines,quoteDelivery,updateDelivery} from './delivery.mjs';
 import {recordMovement,inventoryOverview,stockDetail,saveReorderLevel,restockDownload} from './inventory.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 import {careTemplates,careTemplate,editCareTemplate,draftCopySource,copyProductDraft,digest,transaction,fail,save,careProfile,productSeo,variantPhotoInfo,saveVariantPhoto,listingState,types,shippingClasses} from './catalogue.mjs';
@@ -435,6 +435,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         return reply(200,screen('Demo delivery',deliveryPanel(db,user,quoteDelivery(db,form.get('pin'),deliveryLines(db,items),{draft:true}),form)));
       }
       if(path===deliveryBasketsPath+'/compare')return reply(200,screen('Compare saved delivery baskets',compareDeliveryTestBaskets(db,user,form)));
+      if(path===deliveryBasketsPath+'/expectation'){
+        saveDeliveryBasketExpectation(db,user,form);
+        return redirect(deliveryBasketsPath);
+      }
       if(path===deliveryBasketsPath+'/save'){
         const id=saveDeliveryTestBasket(db,user,form);
         return redirect('/admin/delivery-review?basket='+id+'#saved-basket');
@@ -606,7 +610,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       ${user.role==='owner'?actions.map(action=>`<form method="post" action="/admin/${h(l.id)}/${action}">${hidden('csrf',user.csrf)}${hidden('version',l.version)}<button>${actionLabel[action]}</button></form>`).join(''):''}`));
   }catch(error){
     if(!error.status)throw error;
-    const recovery=path===deliveryBasketsPath+'/compare'&&error.status===409?
+    const recovery=[deliveryBasketsPath+'/compare',deliveryBasketsPath+'/expectation'].includes(path)&&error.status===409?
       '<a href="/admin/delivery-baskets">Reopen saved test baskets</a>':path==='/admin/delivery-restore'&&error.status===409?
       '<a href="/admin/delivery-history">Reopen published rule history</a>':['/admin/delivery-publish','/admin/delivery-review-compare','/admin/delivery-review-search'].includes(path)&&error.status===409?
       '<a href="/admin/delivery-review">Review the current delivery changes</a>':'<a href="/admin">Reopen catalogue</a>';
