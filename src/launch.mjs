@@ -3,7 +3,7 @@ import {publishedStockCounts} from './inventory.mjs';
 import {deliveryState} from './delivery.mjs';
 import {sitemapReadiness} from './sitemap.mjs';
 import {batchStartPath} from './batch-packed.mjs';
-import {dispatchQueuePath} from './orders.mjs';
+import {dispatchQueuePath,labels,recordedOrderProgress,requestStatus} from './orders.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 
 const launchGaps=[
@@ -73,7 +73,38 @@ export function launchPanel(db,user,context){
  <h2>Required before launch</h2>${cards(launchGaps.map(([title,desc,path,link])=>[title,'Outstanding',desc,path,link]))}`;
 }
 
-export function pilotPanel(user,{customerOtpEnabled,smtpCapturePort}){
+function pilotOrderCheck(db,req){
+ const fields=[['first','First fulfilment order'],['second','Second fulfilment order'],['cancel','Cancellation order']];
+ const params=new URL(req.url,'http://localhost').searchParams;
+ const refs=fields.map(([key])=>(params.get(key)??'').trim().toUpperCase());
+ const attempted=fields.some(([key])=>params.has(key));
+ const valid=refs.every(ref=>/^[0-9A-F]{8}$/.test(ref))&&new Set(refs).size===refs.length&&fields.every(([key])=>params.getAll(key).length===1);
+ const find=ref=>db.prepare(`SELECT a.order_id AS id,o.created_at,p.state FROM demo_account_orders a
+  JOIN orders o ON o.id=a.order_id JOIN demo_order_states p ON p.order_id=o.id
+  WHERE substr(a.order_id,1,8)=? ORDER BY a.order_id LIMIT 2`).all(ref.toLowerCase());
+ const row=(ref,index)=>{
+  const [order,duplicate]=find(ref);
+  if(!order||duplicate)return `<li><strong>${ref}</strong>: ${duplicate?'More than one sample order matches.':'No signed-in demo order matches.'}</li>`;
+  const events=recordedOrderProgress(db,order.id,order.created_at);
+  const status=requestStatus(db,order.id);
+  const expected=index===2
+   ? order.state==='cancelled'&&status==='approved'
+   : order.state==='delivered'&&events.map(e=>e.state).join(',')==='placed,packing,packed,dispatched,delivered';
+  const result=index===2?(expected?'Approved whole-order cancellation recorded.':status==='pending'?'Whole-order cancellation still pending.':'Approved whole-order cancellation not recorded.')
+   :(expected?'Full fulfilment history recorded.':'Full fulfilment history not yet recorded.');
+  return `<li><strong><a href="/admin/orders/${h(order.id)}">${ref}</a> · ${h(labels[order.state])}</strong>
+   <p>${h(result)} History: ${events.map(e=>h(e.label)).join(' → ')}.</p></li>`;
+ };
+ return `<section aria-labelledby="pilot-order-check"><h2 id="pilot-order-check">Check your three demo order records</h2>
+ <p>Use the eight-character references from My Orders. This checks saved history only. It does not prove the orders were packed together or approve a launch.</p>
+ <form action="/admin/launch/pilot#pilot-order-check" method="get">
+ ${fields.map(([key,label],i)=>`<label>${label}<input name="${key}" value="${h(refs[i].slice(0,8))}" maxlength="8" pattern="[A-Fa-f0-9]{8}" required spellcheck="false" autocomplete="off"></label>`).join('')}
+ <button>Check demo order records</button></form>
+ ${attempted?(valid?`<ul>${refs.map(row).join('')}</ul>`:'<p role="alert">Enter three different eight-character order references.</p>'):''}
+ </section>`;
+}
+
+export function pilotPanel(db,req,user,{customerOtpEnabled,smtpCapturePort}){
  if(user.role!=='owner')throw fail(403,'Only the owner can view the demo pilot walkthrough.');
  const shopperReady=customerOtpEnabled&&smtpCapturePort!==null;
  return `<p><a href="/admin/launch">Back to Launch readiness</a></p>
@@ -94,7 +125,7 @@ export function pilotPanel(user,{customerOtpEnabled,smtpCapturePort}){
  <li><h2>Review the third order’s cancellation</h2><p>Find the third reference under <a href="/admin/orders?pending=1">Pending cancellation requests</a>. Verify it is still Placed before approving. Check that it leaves the pending list, My Orders shows Cancelled, and only the cancelled tracked unit is credited in SKU inventory.</p></li>
  <li><h2>Review a support case and return estimate</h2><p>On one delivered order in My Orders, open a damaged-item case for one unit using a synthetic description. In <a href="/admin/support">Order support</a>, start review, add a shopper-visible reply and propose a return for the eligible unit. Inspect the proposal in <a href="/admin/returns">Return reviews</a> and compare the item, quantity and saved estimate with the order. Check the public reply in My Orders. This preview moves no money.</p></li>
  <li><h2>Rehearse a private backup</h2><p>After a fresh owner sign-in, open <a href="/admin/operations-backup">Demo operations backup</a>. Download the synthetic backup, keep it offline, select that file and check it. Run the local recovery rehearsal and inspect its record summary. The rehearsal rebuilds temporary records and leaves the current store in place. It excludes accounts and photos.</p></li>
- </ol><p>The pilot can demonstrate local workflows only. Real identity, message delivery, carrier service, payments, refunds and full production recovery require separate verification. Review the outstanding items in Launch readiness.</p>`;
+ </ol>${pilotOrderCheck(db,req)}<p>The pilot can demonstrate local workflows only. Real identity, message delivery, carrier service, payments, refunds and full production recovery require separate verification. Review the outstanding items in Launch readiness.</p>`;
 }
 
 export function catalogueSetup(db,user){

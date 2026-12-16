@@ -692,6 +692,19 @@ test('starting packing in a batch protects pending cancellations and reviewed qu
  assert.deepEqual(ledger(),before);
  await admin(adminOrder(b)+'/approve-request',{version:state(b).version});
  assert.equal(state(b).state,'cancelled');
+ const refs=new URLSearchParams({first:c.slice(0,8),second:a.slice(0,8),cancel:b.slice(0,8)});
+ const evidencePath='/admin/launch/pilot?'+refs;
+ const recordVersion=db.prepare('PRAGMA data_version').get().data_version;
+ const evidence=await (await get(evidencePath,owner)).text();
+ assert.match(evidence,/Full fulfilment history recorded/);
+ assert.match(evidence,/Full fulfilment history not yet recorded/);
+ assert.match(evidence,/Approved whole-order cancellation recorded/);
+ assert.doesNotMatch(evidence,/PILOT-BATCH|batch-start-staff/);
+ await request(evidencePath,{headers:{cookie}},403);
+ const duplicate=await (await get(evidencePath+'&first='+a.slice(0,8),owner)).text();
+ assert.match(duplicate,/Enter three different eight-character order references/);
+ assert.doesNotMatch(duplicate,/Full fulfilment history recorded/);
+ assert.equal(db.prepare('PRAGMA data_version').get().data_version,recordVersion);
 });
 
 test('dispatch keeps the packed queue filters and page before and after an order update',async t=>{
