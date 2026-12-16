@@ -234,8 +234,56 @@ export function compareCouponDraft(db,user,form,now){
  return couponsPanel(db,user,context.previous?.code??null,{draft,basket,comparison});
 }
 
-export function couponsPanel(db,user,code=null,review=null){
- const list=db.prepare('SELECT code,label,enabled FROM demo_coupons ORDER BY code LIMIT 100').all();
+const couponStatuses={active:'Active',scheduled:'Scheduled',expired:'Expired',exhausted:'Limit reached',disabled:'Disabled'};
+const couponPageSize=25;
+export function browseCoupons(db,query,now){
+ const q=(query.get('q')??'').trim(),status=query.get('status')??'',pageText=query.get('page')??'1';
+ if(q.length>90||/[\x00-\x1f\x7f]/.test(q))throw fail(422,'Search using up to 90 characters.');
+ if(status&&!Object.hasOwn(couponStatuses,status))throw fail(422,'Choose a coupon status.');
+ if(!/^[1-9][0-9]{0,8}$/.test(pageText))throw fail(422,'Choose a valid results page.');
+ const classified=`WITH coupon_rows AS (
+  SELECT c.code,c.label,c.usage_limit,
+  (SELECT count(*) FROM demo_coupon_uses u WHERE u.code=c.code) AS uses,
+  c.enabled,c.starts_ms,c.ends_ms FROM demo_coupons c
+  WHERE instr(lower(c.code),lower(?))>0 OR instr(lower(c.label),lower(?))>0
+ ), classified AS (
+  SELECT *,CASE
+   WHEN enabled=0 THEN 'disabled'
+   WHEN ends_ms IS NOT NULL AND ends_ms<=? THEN 'expired'
+   WHEN usage_limit IS NOT NULL AND uses>=usage_limit THEN 'exhausted'
+   WHEN starts_ms IS NOT NULL AND starts_ms>? THEN 'scheduled'
+   ELSE 'active' END AS status FROM coupon_rows
+ )`;
+ const args=[q,q,now,now,status,status];
+ const where=" FROM classified WHERE (?='' OR status=?)";
+ const count=db.prepare(classified+' SELECT count(*) AS n'+where).get(...args).n;
+ const pages=Math.max(1,Math.ceil(count/couponPageSize)),page=Math.min(Number(pageText),pages);
+ const rows=db.prepare(classified+' SELECT code,label,uses,usage_limit,status'+where+' ORDER BY code LIMIT ? OFFSET ?')
+  .all(...args,couponPageSize,(page-1)*couponPageSize);
+ const pageHref=n=>{
+  const params=new URLSearchParams();
+  if(q)params.set('q',q);
+  if(status)params.set('status',status);
+  if(n!==1)params.set('page',n);
+  return '/admin/coupons'+(params.size?'?'+params:'');
+ };
+ return `<section aria-labelledby="coupon-results-title">
+ <h2 id="coupon-results-title">Find demo coupons</h2>
+ <form method="get" action="/admin/coupons">
+ <label>Search by code or label<input type="search" name="q" value="${h(q)}" maxlength="90"></label>
+ <label>Coupon status<select name="status"><option value="">All statuses</option>
+ ${Object.entries(couponStatuses).map(([key,label])=>`<option value="${key}"${key===status?' selected':''}>${label}</option>`).join('')}
+ </select></label><button>Filter coupons</button> ${q||status?'<a href="/admin/coupons">Clear filters</a>':''}
+ </form>
+ <p>Active means enabled, within its redemption dates, and below its cap. Basket rules still apply.</p>
+ <p>${count} matching coupon(s)${count?` · Page ${page} of ${pages}`:''}</p>
+ ${rows.length?`<ul>${rows.map(c=>`<li><a href="/admin/coupons/${h(c.code)}">${h(c.code)} · ${h(c.label)}</a> ·
+ <strong>${couponStatuses[c.status]}</strong> · ${c.uses}${c.usage_limit===null?'':' of '+c.usage_limit} redeemed</li>`).join('')}</ul>`
+ :'<p>No coupons match these filters.</p>'}
+ ${pages>1?`<nav aria-label="Coupon results pages">${page>1?`<a href="${h(pageHref(page-1))}">Previous page</a>`:''}
+ ${page<pages?`<a href="${h(pageHref(page+1))}">Next page</a>`:''}</nav>`:''}</section>`;
+}
+export function couponsPanel(db,user,code=null,review=null,results=''){
  const r=code&&db.prepare('SELECT * FROM demo_coupons WHERE code=?').get(code);
  if(code&&!r)throw fail(404,'Demo coupon not found.');
  const owner=user.role==='owner';
@@ -245,7 +293,7 @@ export function couponsPanel(db,user,code=null,review=null){
  const input=(name,label,value,extra='')=>`<label>${label}<input name="${name}" value="${h(value??'')}" ${extra}></label>`;
  const asTime=ms=>ms==null?'':new Date(ms).toISOString().slice(0,16);
  return `<p>Demo only. One code per order. Discounts apply to eligible items, not delivery. Times are UTC.</p>
- ${list.length?`<ul>${list.map(c=>`<li><a href="/admin/coupons/${h(c.code)}">${h(c.code)} · ${h(c.label)}</a> · ${c.enabled?'Enabled':'Off'}</li>`).join('')}</ul>`:'<p>No demo coupons.</p>'}
+  ${results||'<p><a href="/admin/coupons">Back to all demo coupons</a></p>'}
  ${owner?`<p><a href="${couponPreviewPath}${r?'?code='+encodeURIComponent(r.code):''}">Preview a coupon on a demo basket</a></p><h2>${r?'Edit demo coupon':'Create demo coupon'}</h2>${r?`<p>${countUses(db,r.code)} completed redemptions · <a href="/admin/coupons">Create another</a></p>`:''}
  ${review?.comparison??''}
  <form method="post" action="/admin/coupons/save">

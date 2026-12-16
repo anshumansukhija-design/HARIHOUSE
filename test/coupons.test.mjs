@@ -37,6 +37,26 @@ test('demo coupon limits, saved prices and discount-aware return previews',async
  assert.equal((await manage(fields)).status,409);
  assert.equal((await manage({...fields,code:'LATER10',starts:'2030-03-01T12:30'})).status,303);
  assert.equal((await manage({...fields,code:'FLAT50',kind:'fixed',value:5000,min:0,include:'',exclude:'',limit:10})).status,303);
+ const browse=async(query='',user=owner)=>(await get('/admin/coupons'+query,user)).text();
+ assert.equal((await manage({...fields,code:'OFF10',enabled:''})).status,303);
+ assert.match(await browse('?q=spring10&status=active'),/SPRING10[\s\S]*?<strong>Active<\/strong>/);
+ assert.match(await browse('?q=sYnThEtIc&status=scheduled',staff),/LATER10[\s\S]*?<strong>Scheduled<\/strong>/);
+ assert.doesNotMatch(await browse('?status=scheduled'),/href="\/admin\/coupons\/SPRING10"/);
+ assert.match(await browse('?status=disabled'),/OFF10[\s\S]*?<strong>Disabled<\/strong>/);
+ assert.match(await browse('?q=%25'),/No coupons match these filters/);
+ assert.equal((await get('/admin/coupons?status=constructor',owner)).status,422);
+ assert.equal((await get('/admin/coupons?page=0',owner)).status,422);
+ const addPageFixture=db.prepare(`INSERT INTO demo_coupons
+  SELECT ?,revision,'Page seasonal fixture',kind,value,min_minor,starts_ms,ends_ms,usage_limit,included_skus,excluded_skus,enabled
+  FROM demo_coupons WHERE code='SPRING10'`);
+ for(let i=1;i<=26;i++)addPageFixture.run('PAGE'+String(i).padStart(2,'0'));
+ const p1=await browse('?q=page+seasonal&status=active');
+ assert.match(p1,/26 matching coupon\(s\) · Page 1 of 2/);
+ assert.match(p1,/href="\/admin\/coupons\?q=page\+seasonal&amp;status=active&amp;page=2">Next page/);
+ assert.doesNotMatch(p1,/href="\/admin\/coupons\/PAGE26"/);
+ const p2=await browse('?q=page+seasonal&status=active&page=2');
+ assert.match(p2,/href="\/admin\/coupons\/PAGE26"/);
+ assert.doesNotMatch(p2,/href="\/admin\/coupons\/PAGE01"/);
  const previewPath='/admin/coupons/preview';
  const previewValues={code:'spring10',pin:'000000','q-basil':1,'q-pot':2};
  const runPreview=(fields=previewValues,user=owner)=>post(previewPath+'/quote',fields,user);
@@ -147,6 +167,7 @@ test('demo coupon limits, saved prices and discount-aware return previews',async
  assert.equal(order.totalMinor,58620);
  assert.equal((await api('/api/demo-orders',{...basket,coupon:''},winner)).status,409);
  assert.equal(db.prepare('SELECT count(*) n FROM demo_coupon_uses').get().n,1);
+ assert.match(await browse('?status=exhausted'),/SPRING10[\s\S]*?<strong>Limit reached<\/strong> · 1 of 1 redeemed/);
  const exhaustedPreview=await (await runPreview()).text();
  assert.match(exhaustedPreview,/This demo coupon is unavailable or expired/);
  assert.doesNotMatch(exhaustedPreview,/Total with coupon/);
@@ -187,6 +208,7 @@ test('demo coupon limits, saved prices and discount-aware return previews',async
  const support=await (await api('/api/demo-support',{token})).json();
  assert.equal(support.cases[0].returnReview.previewMinor,22410);
  clock=Date.parse('2030-03-01T13:00:00Z');
+ assert.match(await browse('?q=SPRING10&status=expired'),/SPRING10[\s\S]*?<strong>Expired<\/strong>/);
  assert.equal((await api('/api/demo-delivery')).status,422);
  const retry=await api('/api/demo-orders',basket,winner);
  assert.equal(retry.status,200);
