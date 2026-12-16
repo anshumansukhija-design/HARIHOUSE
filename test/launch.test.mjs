@@ -36,7 +36,8 @@ test('launch readiness is private, read-only, current, and never reports demo se
   assert.match(result.headers.get('x-robots-tag'),/noindex/);
   const guide=await result.text();
   assert.match(guide,/Skip the order-dependent steps/);
-  assert.doesNotMatch(guide,/<form|href="\/account/);
+  assert.doesNotMatch(guide,/method="post"|href="\/account/);
+  assert.match(guide,/Check your three demo order records/);
   assert.equal((guide.match(/<li><h2>/g)??[]).length,8);
   assert.match(guide,/Place three separate demo orders/);
   assert.match(guide,/Start packing in batches/);
