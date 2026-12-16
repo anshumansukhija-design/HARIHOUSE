@@ -1,0 +1,63 @@
+import {audit,fail,transaction} from './catalogue.mjs';
+import {escapeHtml as h} from '../public/html.mjs';
+
+export const launchGaps=[
+ ['catalogue','Real catalogue and stock','Replace sample data with approved product descriptions, images, prices and opening stock.','/admin','Open catalogue'],
+ ['payments','Live payments and refunds','No real payment, cash on delivery, refund or reconciliation is implemented in this build.','/admin/integrations/payments','Open payment setup'],
+ ['delivery','Live delivery and returns','Only synthetic PIN rules exist. Real service areas, carrier fulfilment and return operations are not verified.','/admin/delivery','Open demo delivery rules'],
+ ['identity','Customer sign-in and notifications','Local OTP and SMTP capture are not live customer authentication, email or SMS.','/admin/integrations','Open integrations'],
+ ['policies','Store policies and support','Review and approve real delivery, returns and privacy wording and verify the support contact. A published demo page does not confirm approval.','/admin/policies','Review store policies'],
+ ['hosting','Hosting and recovery','Verify production hosting, domain, staff access, monitoring, and a tested backup and restore before opening. The local backup rehearsal is not a production restore.','/admin/operations-backup','Open demo operations backup']
+];
+
+
+export const launchPreparationPath='/admin/launch/preparation';
+const states=[['not-started','Not started'],['collecting','Collecting information'],['review','Ready for owner review']];
+const validKeys=launchGaps.map(([key])=>key);
+const dateFormat=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'});
+const hidden=(name,value)=>`<input type="hidden" name="${h(name)}" value="${h(value)}">`;
+function owner(user){
+ if(user.role!=='owner')throw fail(403,'Only the owner can view or edit launch preparation notes.');
+}
+export function migrateLaunchPreparation(db){
+ db.exec(`CREATE TABLE IF NOT EXISTS launch_preparation_notes (
+  requirement TEXT PRIMARY KEY, revision INTEGER NOT NULL CHECK(revision>=1),
+  progress TEXT NOT NULL CHECK(progress IN ('not-started','collecting','review')),
+  note TEXT NOT NULL CHECK(length(note)<=500), updated_at INTEGER NOT NULL
+ ) STRICT;`);
+}
+export function launchPreparationPanel(db,user){
+ owner(user);
+ const saved=new Map(db.prepare('SELECT * FROM launch_preparation_notes').all().map(row=>[row.requirement,row]));
+ return `<p><a href="/admin/launch">Back to Launch readiness</a></p>
+ <p>Keep private notes on what you’ve collected and what still needs review. These notes do not verify a requirement, change launch blockers, or enable live selling. Don’t enter passwords, API keys, or customer details.</p>
+ <ul class="launch-cards">${launchGaps.map(([key,title,desc,path,link])=>{
+  const row=saved.get(key);
+  return `<li id="prep-${key}"><h2>${h(title)}</h2><p><strong>Launch requirement: Outstanding</strong></p><p>${h(desc)}</p>
+   <p><a href="${h(path)}">${h(link)}</a></p>
+   <form method="post" action="${launchPreparationPath}">${hidden('csrf',user.csrf)}${hidden('requirement',key)}${hidden('revision',row?.revision??0)}
+   <label>Preparation progress<select name="progress">${states.map(([id,label])=>`<option value="${id}"${(row?.progress??'not-started')===id?' selected':''}>${h(label)}</option>`).join('')}</select></label>
+   <label>Private note (optional)<textarea name="note" maxlength="500" rows="3">${h(row?.note??'')}</textarea></label>
+   <button>Save preparation note</button></form>
+   ${row?`<p>Last saved ${h(dateFormat.format(row.updated_at))} IST.</p>`:'<p>No saved note.</p>'}</li>`;
+ }).join('')}</ul>`;
+}
+export function saveLaunchPreparation(db,user,form,now){
+ owner(user);
+ const key=form.get('requirement'),revision=form.get('revision'),progress=form.get('progress');
+ const note=(form.get('note')??'').replace(/\r\n?/g,'\n').trim();
+ if(!validKeys.includes(key)||!states.some(([id])=>id===progress)||!/^(0|[1-9][0-9]{0,14})$/.test(revision??''))
+  throw fail(422,'Choose a listed launch requirement and preparation status.');
+ if(note.length>500||/[\x00-\x08\x0b-\x1f\x7f]/.test(note))throw fail(422,'Enter a plain-text note up to 500 characters.');
+ return transaction(db,()=>{
+  const row=db.prepare('SELECT revision,progress,note FROM launch_preparation_notes WHERE requirement=?').get(key);
+  const next=(row?.revision??0)+1;
+  if(String(next-1)!==revision)throw fail(409,'This preparation note changed. Reopen the notes before saving.');
+  if(row?.progress===progress&&row.note===note)return key;
+  db.prepare(`INSERT INTO launch_preparation_notes(requirement,revision,progress,note,updated_at) VALUES(?,?,?,?,?)
+   ON CONFLICT(requirement) DO UPDATE SET revision=excluded.revision,progress=excluded.progress,note=excluded.note,updated_at=excluded.updated_at`)
+   .run(key,next,progress,note,now);
+  audit(db,user.name,'launch-preparation-note',key,next);
+  return key;
+ });
+}

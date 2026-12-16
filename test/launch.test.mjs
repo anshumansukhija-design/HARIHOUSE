@@ -70,6 +70,40 @@ test('launch readiness is private, read-only, current, and never reports demo se
    assert.match(await (await fetch(origin+'/account')).text(),/Send sample code/);
   }finally{await new Promise(resolve=>enabled.close(resolve));}
  });
+ await t.test('owner preparation notes are private and never change launch readiness',async()=>{
+  const prep=path+'/preparation';
+  assert.equal((await get(prep)).status,401);
+  assert.equal((await get(prep,staff)).status,403);
+  const baseline=await read(path,owner);
+  assert.match(baseline,/href="\/admin\/launch\/preparation">Track launch preparation/);
+  const item={requirement:'delivery',revision:0,progress:'review',note:'Request packed dimensions <sample>'};
+  assert.equal((await post(prep,item,staff)).status,403);
+  assert.equal((await post(prep,{...item,csrf:'bad'},owner)).status,403);
+  assert.equal((await post(prep,{...item,requirement:'invented'},owner)).status,422);
+  assert.equal((await post(prep,{...item,progress:'ready-to-launch'},owner)).status,422);
+  assert.equal((await post(prep,{...item,note:'x'.repeat(501)},owner)).status,422);
+  const saved=await post(prep,item,owner);
+  assert.equal(saved.status,303);
+  assert.equal(saved.headers.get('location'),prep+'#prep-delivery');
+  const view=await get(prep,owner);
+  assert.match(view.headers.get('cache-control'),/no-store/);
+  assert.match(view.headers.get('x-robots-tag'),/noindex/);
+  const html=await view.text();
+  assert.match(html,/Request packed dimensions &lt;sample&gt;/);
+  assert.match(html,/<option value="review" selected>Ready for owner review/);
+  assert.equal((html.match(/Launch requirement: Outstanding/g)??[]).length,6);
+  const stale=await post(prep,{...item,note:'Wrong tab'},owner);
+  assert.equal(stale.status,409);
+  assert.match(await stale.text(),/This preparation note changed/);
+  assert.equal((await post(prep,{...item,revision:1},owner)).status,303);
+  assert.equal(db.prepare("SELECT revision FROM launch_preparation_notes WHERE requirement='delivery'").get().revision,1);
+  const audit=db.prepare("SELECT actor,target,version FROM audit WHERE action='launch-preparation-note'").all();
+  assert.deepEqual(audit.map(r=>({...r})),[{actor:'launch-owner',target:'delivery',version:1}]);
+  assert.equal(await read(path,owner),baseline);
+  const backup=await post('/admin/operations-backup',{},owner);
+  assert.equal(backup.status,200);
+  assert.doesNotMatch(await backup.text(),/Request packed dimensions|launch_preparation_notes/);
+ });
  await t.test('operations links open authorized GET screens for the signed-in role',async()=>{
   const hub='/admin/operations';
   assert.equal((await get(hub)).status,401);

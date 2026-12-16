@@ -1,4 +1,5 @@
 import {fail,maxParcelWeightBatch,missingParcelWeightSql,publishedDeliveryVariantFromSql,publishedParcelWeightSql,reviewParcelWeightBatch,types} from './catalogue.mjs';
+import {launchGaps,launchPreparationPath} from './launch-preparation.mjs';
 import {publishedStockCounts} from './inventory.mjs';
 import {deliveryState} from './delivery.mjs';
 import {makeReview,readReview} from './stock-review.mjs';
@@ -6,15 +7,6 @@ import {sitemapReadiness} from './sitemap.mjs';
 import {batchStartPath} from './batch-packed.mjs';
 import {dispatchQueuePath,labels,recordedOrderProgress,requestStatus} from './orders.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
-
-const launchGaps=[
- ['Real catalogue and stock','Replace sample data with approved product descriptions, images, prices and opening stock.','/admin','Open catalogue'],
- ['Live payments and refunds','No real payment, cash on delivery, refund or reconciliation is implemented in this build.','/admin/integrations/payments','Open payment setup'],
- ['Live delivery and returns','Only synthetic PIN rules exist. Real service areas, carrier fulfilment and return operations are not verified.','/admin/delivery','Open demo delivery rules'],
- ['Customer sign-in and notifications','Local OTP and SMTP capture are not live customer authentication, email or SMS.','/admin/integrations','Open integrations'],
- ['Store policies and support','Review and approve real delivery, returns and privacy wording and verify the support contact. A published demo page does not confirm approval.','/admin/policies','Review store policies'],
- ['Hosting and recovery','Verify production hosting, domain, staff access, monitoring, and a tested backup and restore before opening. The local backup rehearsal is not a production restore.','/admin/operations-backup','Open demo operations backup']
-];
 
 function snapshot(db,{origin,smtpCapturePort,customerOtpEnabled}){
  const catalogue=db.prepare(`SELECT (SELECT count(*) FROM public_variants) AS variants,
@@ -71,7 +63,7 @@ export function launchPanel(db,user,context){
  <p>A read-only snapshot of local settings. It does not contact providers, check the public internet or record approval.</p>
  <p><a href="/admin/launch/pilot">Demo pilot walkthrough</a> · Rehearse checkout, batch packing, dispatch and cancellation with sample orders.</p>
  <h2>What you can review now</h2>${cards(local)}
- <h2>Required before launch</h2>${cards(launchGaps.map(([title,desc,path,link])=>[title,'Outstanding',desc,path,link]))}`;
+ <h2>Required before launch</h2><p><a href="${launchPreparationPath}">Track launch preparation</a></p>${cards(launchGaps.map(([,title,desc,path,link])=>[title,'Outstanding',desc,path,link]))}`;
 }
 
 const pilotMoney=new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'});
