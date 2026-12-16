@@ -293,7 +293,8 @@ export function couponsPanel(db,user,code=null,review=null,results=''){
  const input=(name,label,value,extra='')=>`<label>${label}<input name="${name}" value="${h(value??'')}" ${extra}></label>`;
  const asTime=ms=>ms==null?'':new Date(ms).toISOString().slice(0,16);
  return `<p>Demo only. One code per order. Discounts apply to eligible items, not delivery. Times are UTC.</p>
-  ${results||'<p><a href="/admin/coupons">Back to all demo coupons</a></p>'}
+  ${owner?'<p><a href="/admin/reports/coupons">Coupon redemption report</a></p>':''}
+ ${results||'<p><a href="/admin/coupons">Back to all demo coupons</a></p>'}
  ${owner?`<p><a href="${couponPreviewPath}${r?'?code='+encodeURIComponent(r.code):''}">Preview a coupon on a demo basket</a></p><h2>${r?'Edit demo coupon':'Create demo coupon'}</h2>${r?`<p>${countUses(db,r.code)} completed redemptions · <a href="/admin/coupons">Create another</a></p>`:''}
  ${review?.comparison??''}
  <form method="post" action="/admin/coupons/save">
