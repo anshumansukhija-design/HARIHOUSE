@@ -865,6 +865,7 @@ test('owner demo walkthrough links to content checks without changing publicatio
  assert.match(section,/disposable local demo store only/i);
  assert.match(section,/keep the sitemap off/i);
  assert.match(section,/After withdrawal/);
+ assert.ok(section.includes("<strong>Unpublish policy</strong>"));
  assert.doesNotMatch(section,/<form|method="post"|href="mailto:/i);
  for(const href of ['/admin/help','/admin/help/compare','/help','/admin/policies','/','/admin/sitemap']){
   assert.ok(section.includes('href="'+href+'"'),href);
