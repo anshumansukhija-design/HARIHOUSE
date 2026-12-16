@@ -135,6 +135,7 @@ export function policyHistory(db,user,slug,query){
 
 export function policyPanel(db,user,slug=null){
  if(slug===null)return `<p>Add your own reviewed policy wording. No sample policy or legal language is published automatically.</p>
+ ${user.role==='owner'?'<p><a href="/admin/policies/backup">Download a private policy backup</a></p>':''}
  <ul>${Object.entries(labels).map(([id,label])=>`<li><a href="${admin}/${id}">${h(label)}</a> ·
  ${lookup(db,id).published===null?'Not published':'Published'}</li>`).join('')}</ul>`;
  const row=lookup(db,slug),owner=user.role==='owner',target=admin+'/'+slug;

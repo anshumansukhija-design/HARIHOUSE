@@ -489,7 +489,10 @@ see against the saved change. The owner can confirm publication there;
 opening the comparison doesn’t publish anything. **Published policy history**
 records new publications and retains the wording already published when
 history begins. Owners can copy any recorded version into the draft;
-republishing still requires a separate confirmation.
+republishing still requires a separate confirmation. From **Store policies**,
+a recently signed-in owner can download a private JSON copy of drafts,
+published wording and recorded history. Keep it offline; the backup is
+export-only, and wording can be copied back into drafts manually.
 
 ## Account cart
 

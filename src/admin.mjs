@@ -21,6 +21,7 @@ import {storeOperations} from './store-operations.mjs';
 import {photoBytes,photoPanel,receivePhoto} from './product-photo.mjs';
 import {packingList,pickListPanel} from './pick-list.mjs';
 import {demoPaymentPanel,saveDemoPaymentSettings} from './demo-payment.mjs';
+import {exportPolicyBackup,policyBackupPanel,policyBackupPath} from './policy-backup.mjs';
 import {changePolicy,comparePolicy,policyHistory,policyPage,policyPanel} from './policies.mjs';
 import {confirmDraftPublication,draftPublicationPanel,listingUpdatesPath,previewDraftPublication} from './publish-drafts.mjs';
 import {bulkFormBytes,bulkCreate,bulkPreview,importPanel} from './bulk-products.mjs';
@@ -428,6 +429,11 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         return res.writeHead(200,{...headers,'Content-Type':'application/json; charset=utf-8',
           'Content-Disposition':'attachment; filename="'+file.filename+'"','X-Robots-Tag':'noindex, nofollow'}).end(file.content);
       }
+      if(path===policyBackupPath){
+        const file=exportPolicyBackup(db,user,digest(cookie[1]),now());
+        return res.writeHead(200,{...headers,'Content-Type':'application/json; charset=utf-8','Content-Length':file.bytes,
+          'Content-Disposition':'attachment; filename="'+file.filename+'"','X-Robots-Tag':'noindex, nofollow'}).end(file.content);
+      }
       if(policyRoute&&['save','publish','unpublish','restore'].includes(policyRoute[2])){
         changePolicy(db,user,policyRoute[1],form,policyRoute[2]);
         return redirect('/admin/policies/'+policyRoute[1]);
@@ -525,6 +531,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(path==='/admin/catalogue-setup')return reply(200,screen('Catalogue setup',catalogueSetup(db,user)));
     if(path===launchPreparationPath)return reply(200,screen('Launch preparation notes',launchPreparationPanel(db,user)));
     if(path==='/admin/launch')return reply(200,screen('Launch readiness',launchPanel(db,user,{origin,smtpCapturePort,customerOtpEnabled})));
+    if(path===policyBackupPath)return reply(200,screen('Private store policy backup',policyBackupPanel(db,user,digest(cookie[1]))));
     if(path==='/admin/policies')return reply(200,screen('Store policies',policyPanel(db,user)));
     if(policyRoute?.[2]==='history')return reply(200,screen('Published policy history',policyHistory(db,user,policyRoute[1],query)));
     if(policyRoute?.[2]==='compare')return reply(200,screen('Compare store policy wording',comparePolicy(db,user,policyRoute[1])));
