@@ -23,6 +23,9 @@
 <label id="planted-count-field" hidden>Trees actually planted (optional)
 <input name="plantedCount" type="number" min="1" max="9999" step="1" inputmode="numeric" aria-describedby="planted-count-help" disabled>
 <span id="planted-count-help">Leave blank if you haven’t counted them. Switching away from Planted clears the saved count.</span></label>
+<label id="planted-date-field" hidden>Date planted (optional)
+<input name="plantedOn" type="date" min="1900-01-01" aria-describedby="planted-date-help" disabled>
+<span id="planted-date-help">Use a date for the trees you want to follow as a group, or leave it blank if you’re unsure.</span></label>
 <label>Notes (optional)<input name="note" maxlength="180" placeholder="e.g. Check mature width"></label>
 <div class="plan-actions"><button type="submit" class="pill">Add planting spot</button><button type="button" id="cancel-plan-edit" class="pill outline" hidden>Cancel edit</button></div>
 </form>

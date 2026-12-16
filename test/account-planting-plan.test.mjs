@@ -117,6 +117,13 @@ test('planting spots and ideas follow the demo shopper account, not the browser 
  const latest=await (await printGet(aliceAgain.token)).text();
  assert.match(latest,/Latest check, 29 Feb 2020: 2 of 3 then-recorded trees still growing/);
  assert.doesNotMatch(await (await printGet(bob.token)).text(),/then-recorded trees/);
+ const plantedEdit={...input,action:'edit',id:row.id,revision:counted.revision+1,stage:'planted',plantedCount:'3'};
+ assert.equal((await post({...plantedEdit,plantedOn:'9999-01-01'},aliceAgain.token,aliceAgain.csrf)).status,422);
+ assert.equal((await post({...plantedEdit,plantedOn:'2019-02-28'},aliceAgain.token,aliceAgain.csrf)).status,200);
+ const milestone=await (await printGet(aliceAgain.token)).text();
+ assert.match(milestone,/Planted on 28 Feb 2019. One-year check date: 28 Feb 2020/);
+ assert.match(milestone,/on or after the one-year date/);
+ assert.doesNotMatch(await (await printGet(bob.token)).text(),/One-year check date/);
  assert.equal(db.prepare('SELECT profile_id FROM demo_account_planting_plans').get().profile_id,'sample-gardener');
  assert.equal(db.prepare('SELECT count(*) AS n FROM orders').get().n,0);
  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);

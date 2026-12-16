@@ -2,7 +2,7 @@ import {escapeHtml as h} from '../public/html.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,transaction} from './catalogue.mjs';
 import {requireShopper,requireShopperWrite} from './shopper-data.mjs';
-import {PLAN_KEY,readSpots,saveSpot,removeSpot,changeSpotIdea,validIdeaSku,spaces,stages,plantedTreeSummary,plantedSpotCountText,growingCheckText,recordGrowingCheck} from '../public/tree-plan-store.mjs';
+import {PLAN_KEY,readSpots,saveSpot,removeSpot,changeSpotIdea,validIdeaSku,spaces,stages,plantedTreeSummary,plantedSpotCountText,growingCheckText,recordGrowingCheck,indiaPlanDate,plantingMilestoneText} from '../public/tree-plan-store.mjs';
 
 export function migrateAccountPlan(db){
  db.exec(`CREATE TABLE IF NOT EXISTS demo_account_planting_plans(
@@ -38,13 +38,9 @@ export function accountPlan(db,req,now,enabled,input){
    throw fail(422,'This product is no longer listed.');
   let changed;
   try{
-   if(action==='create')changed=saveSpot(storage,randomUUID(),0,input);
-   if(action==='edit')changed=saveSpot(storage,row.id,row.revision,input);
-   if(action==='record-check'){
-    const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now());
-    const date=Object.fromEntries(parts.map(({type,value})=>[type,value]));
-    changed=recordGrowingCheck(storage,row.id,row.revision,input,date.year+'-'+date.month+'-'+date.day);
-   }
+   if(action==='create')changed=saveSpot(storage,randomUUID(),0,input,indiaPlanDate(now()));
+   if(action==='edit')changed=saveSpot(storage,row.id,row.revision,input,indiaPlanDate(now()));
+   if(action==='record-check')changed=recordGrowingCheck(storage,row.id,row.revision,input,indiaPlanDate(now()));
    if(action==='remove')removeSpot(storage,row.id,row.revision);
    if(action==='add-idea'||action==='remove-idea')changed=changeSpotIdea(storage,row.id,row.revision,input.sku,action==='add-idea');
   }catch(error){if(error.code)throw error;throw fail(422,error.message);}
@@ -80,6 +76,7 @@ export function printablePlantingPlan(db,req,res,headers,now,enabled){
    <p>${h(spaces[spot.space])} · ${h(stages[spot.stage])}</p>
    ${spot.stage==='planted'?`<p>${h(plantedSpotCountText(spot))}</p>`:''}
    ${spot.growingCheck?`<p>${h(growingCheckText(spot))}</p>`:''}
+   ${spot.plantedOn?`<p>${h(plantingMilestoneText(spot))}</p>`:''}
    ${spot.note?`<p><strong>Note:</strong> ${h(spot.note)}</p>`:''}
    ${spot.productIdeas?.length?`<h3>Saved ideas</h3><ul>${spot.productIdeas.map(sku=>{
     const name=product.get(sku)?.name;
