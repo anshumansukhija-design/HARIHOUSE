@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createApp,openDatabase} from '../src/server.mjs';
 import {issueTicket} from '../src/access.mjs';
+import {migratePolicies} from '../src/policies.mjs';
 
 test('policy drafts stay private; owner publication updates links and XML, and withdrawal removes them',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'hari-policy-')),dbPath=join(dir,'demo.sqlite');
@@ -26,7 +27,10 @@ test('policy drafts stay private; owner publication updates links and XML, and w
  const delivery='/policies/delivery',admin='/admin/policies/delivery';
  assert.match(await read('/admin/policies',owner),/Privacy policy/);
  assert.equal((await get(admin)).status,401);
- const compare=admin+'/compare';
+ const compare=admin+'/compare',history=admin+'/history';
+ assert.equal((await get(history)).status,401);
+ assert.equal((await get(history,staff)).status,403);
+ assert.match(await read(history,owner),/No published versions recorded yet/);
  assert.equal((await get(compare)).status,401);
  const empty=await read(compare,owner);
  assert.match(empty,/No policy is visible to shoppers/);
@@ -92,4 +96,37 @@ test('policy drafts stay private; owner publication updates links and XML, and w
  assert.doesNotMatch(await read('/help'),/href="\/policies\/delivery"/);
  assert.doesNotMatch(await read('/sitemap.xml'),/\/policies\/delivery/);
  assert.match(await read(admin+'/preview',owner),/New private wording/);
+ const withdrawn=await read(history,owner);
+ assert.match(withdrawn,/Published revision 3/);
+ assert.doesNotMatch(withdrawn,/Currently published/);
+ assert.doesNotMatch(withdrawn,/New private wording/);
+ assert.equal((await post(admin+'/publish',{version:6,reviewed:'on'},owner)).status,303);
+ const reviewHistory=await get(history,owner);
+ assert.match(reviewHistory.headers.get('cache-control'),/no-store/);
+ assert.equal(reviewHistory.headers.get('x-robots-tag'),'noindex, nofollow');
+ const revisionList=await reviewHistory.text();
+ assert.match(revisionList,/Published revision 7[\s\S]*Currently published[\s\S]*New private wording[\s\S]*Published revision 3[\s\S]*Demo wording &amp; notes/);
+ const restore={version:7,publication:3,reviewed:'on'};
+ assert.equal((await post(admin+'/restore',restore,staff)).status,403);
+ assert.equal((await post(admin+'/restore',{...restore,csrf:'wrong'},owner)).status,403);
+ assert.equal((await post(admin+'/restore',{...restore,reviewed:''},owner)).status,422);
+ assert.equal((await post(admin+'/restore',{...restore,publication:99},owner)).status,404);
+ assert.equal((await post('/admin/policies/privacy/restore',{...restore,version:1},owner)).status,404);
+ const publicBefore=await read(delivery),sitemapBefore=await read('/sitemap.xml');
+ assert.equal((await post(admin+'/restore',restore,owner)).status,303);
+ assert.equal((await post(admin+'/restore',restore,owner)).status,409);
+ assert.equal(await read(delivery),publicBefore);
+ assert.equal(await read('/sitemap.xml'),sitemapBefore);
+ assert.match(await read(admin+'/preview',owner),/Demo wording &amp; notes/);
+ assert.match(await read(compare,owner),/Currently published[\s\S]*New private wording[\s\S]*Saved draft[\s\S]*Demo wording &amp; notes/);
+});
+
+test('policy history keeps only the current published wording as an idempotent baseline',t=>{
+ const db=openDatabase(':memory:');
+ t.after(()=>db.close());
+ db.exec(`UPDATE store_policies SET version=9,published='Existing published wording',
+  published_at='2030-03-01 04:30:00',draft='Unpublished draft' WHERE slug='returns'`);
+ migratePolicies(db);migratePolicies(db);
+ const rows=db.prepare('SELECT * FROM store_policy_publications').all();
+ assert.deepEqual(rows.map(x=>({...x})),[{slug:'returns',revision:0,wording:'Existing published wording',published_at:'2030-03-01 04:30:00'}]);
 });

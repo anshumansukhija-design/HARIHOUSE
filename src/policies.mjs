@@ -17,6 +17,19 @@ export function migratePolicies(db){
  ) STRICT`);
  const insert=db.prepare("INSERT OR IGNORE INTO store_policies VALUES(?,1,'',NULL,NULL)");
  for(const slug of Object.keys(labels))insert.run(slug);
+ db.exec(`CREATE TABLE IF NOT EXISTS store_policy_publications(
+  slug TEXT NOT NULL REFERENCES store_policies(slug),
+  revision INTEGER NOT NULL CHECK(revision>=0),
+  wording TEXT NOT NULL,
+  published_at TEXT,
+  PRIMARY KEY(slug,revision)
+ ) STRICT;
+ INSERT OR IGNORE INTO store_policy_publications(slug,revision,wording,published_at)
+ SELECT p.slug,0,p.published,p.published_at FROM store_policies p
+ WHERE p.published IS NOT NULL AND NOT EXISTS(
+  SELECT 1 FROM store_policy_publications v WHERE v.slug=p.slug
+ );`);
+
 }
 
 function lookup(db,slug){
@@ -32,7 +45,7 @@ function text(input){
 
 export function changePolicy(db,user,slug,form,action){
  if(!['owner','staff'].includes(user.role))throw fail(403,'Staff access required.');
- if(action!=='save'&&user.role!=='owner')throw fail(403,'Only the owner can publish or remove policies.');
+ if(action!=='save'&&user.role!=='owner')throw fail(403,'Only the owner can publish, remove or restore policies.');
  return transaction(db,()=>{
   const current=lookup(db,slug),version=current.version+1;
   if(form.get('version')!==String(current.version))throw fail(409,'This policy changed. Reopen it before making changes.');
@@ -42,6 +55,16 @@ export function changePolicy(db,user,slug,form,action){
    if(form.get('reviewed')!=='on')throw fail(422,'Confirm that you reviewed the draft before publishing.');
    if(!current.draft||current.published===current.draft)throw fail(422,'Save a nonempty change before publishing.');
    db.prepare('UPDATE store_policies SET version=?,published=draft,published_at=CURRENT_TIMESTAMP WHERE slug=?').run(version,slug);
+   db.prepare(`INSERT INTO store_policy_publications(slug,revision,wording,published_at)
+    SELECT slug,version,published,published_at FROM store_policies WHERE slug=?`).run(slug);
+  }else if(action==='restore'){
+   if(form.get('reviewed')!=='on')throw fail(422,'Confirm replacement of the saved draft.');
+   const raw=form.get('publication')??'';
+   if(!/^(0|[1-9][0-9]{0,14})$/.test(raw))throw fail(422,'Choose a saved publication.');
+   const saved=db.prepare('SELECT wording FROM store_policy_publications WHERE slug=? AND revision=?').get(slug,Number(raw));
+   if(!saved)throw fail(404,'Saved policy publication not found.');
+   if(saved.wording===current.draft)throw fail(422,'That wording already matches the saved draft.');
+   db.prepare('UPDATE store_policies SET version=?,draft=? WHERE slug=?').run(version,saved.wording,slug);
   }else if(action==='unpublish'){
    if(current.published===null)throw fail(409,'This policy is not currently published.');
    if(form.get('reviewed')!=='on')throw fail(422,'Confirm that you want to hide the published policy.');
@@ -85,6 +108,31 @@ export function comparePolicy(db,user,slug){
  ${reviewed('I reviewed this wording and want it visible to shoppers.')}<button>Publish policy</button></form>`:''}`;
 }
 
+export function policyHistory(db,user,slug,query){
+ if(user.role!=='owner')throw fail(403,'Only the owner can review policy publication history.');
+ const row=lookup(db,slug),target=admin+'/'+slug;
+ const raw=query.get('page')??'1',size=10;
+ if(!/^[1-9][0-9]{0,8}$/.test(raw))throw fail(422,'Choose a valid history page.');
+ const total=db.prepare('SELECT count(*) AS n,max(revision) AS latest FROM store_policy_publications WHERE slug=?').get(slug);
+ const pages=Math.max(1,Math.ceil(total.n/size)),page=Math.min(Number(raw),pages);
+ const versions=db.prepare(`SELECT revision,wording,datetime(published_at,'+330 minutes') AS ist
+   FROM store_policy_publications WHERE slug=? ORDER BY revision DESC LIMIT ? OFFSET ?`)
+  .all(slug,size,(page-1)*size);
+ return `<nav><a href="${target}">Back to policy editor</a> · <a href="${target}/compare">Compare current wording</a></nav>
+ <h2>${h(labels[slug])}</h2>
+ <p>Private history of published wording. The baseline, if shown, is what was published when history began; earlier versions were not recorded. Copying wording replaces the saved draft, not the public page.</p>
+ ${versions.length?`<p>Page ${page} of ${pages}</p>${versions.map(v=>`<details><summary>
+ ${v.revision?'Published revision '+v.revision:'Baseline publication'}${v.ist?' · '+h(v.ist)+' IST':''}
+ ${row.published!==null&&v.revision===total.latest?' · Currently published':''}</summary>
+ ${policyText(v.wording)}
+ ${v.wording===row.draft?'<p>This wording already matches the saved draft.</p>':`<form method="post" action="${target}/restore">
+ ${policyFields(user,row.version)}<input type="hidden" name="publication" value="${v.revision}">
+ ${reviewed('Replace the saved draft with this wording. This will not publish it.')}
+ <button>Copy to draft</button></form>`}</details>`).join('')}`:'<p>No published versions recorded yet.</p>'}
+ ${pages>1?`<nav aria-label="Policy history pages">${page>1?`<a href="?page=${page-1}">Newer versions</a>`:''}
+ ${page<pages?`<a href="?page=${page+1}">Older versions</a>`:''}</nav>`:''}`;
+}
+
 export function policyPanel(db,user,slug=null){
  if(slug===null)return `<p>Add your own reviewed policy wording. No sample policy or legal language is published automatically.</p>
  <ul>${Object.entries(labels).map(([id,label])=>`<li><a href="${admin}/${id}">${h(label)}</a> ·
@@ -98,6 +146,7 @@ export function policyPanel(db,user,slug=null){
  ${row.draft?`<p><a href="${target}/preview">Preview private policy draft</a></p>`:''}
  ${row.published!==null?`<p><a href="${routes(slug)}">Open published policy</a></p>`:''}
  <p><a href="${target}/compare">Compare published wording and saved draft</a></p>
+ ${owner?`<p><a href="${target}/history">Published policy history</a></p>`:''}
  ${owner&&row.published!==null?`<form method="post" action="${target}/unpublish">${hidden}
  ${reviewed('Hide this policy from shoppers and the sitemap.')}<button>Unpublish policy</button></form>`:''}`;
 }
