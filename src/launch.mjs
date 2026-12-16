@@ -1,4 +1,4 @@
-import {fail} from './catalogue.mjs';
+import {fail,types} from './catalogue.mjs';
 import {publishedStockCounts} from './inventory.mjs';
 import {deliveryState} from './delivery.mjs';
 import {sitemapReadiness} from './sitemap.mjs';
@@ -142,6 +142,26 @@ export function pilotPanel(db,req,user,{customerOtpEnabled,smtpCapturePort}){
  </ol>${pilotOrderCheck(db,req)}<p>The pilot can demonstrate local workflows only. Real identity, message delivery, carrier service, payments, refunds and full production recovery require separate verification. Review the outstanding items in Launch readiness.</p>`;
 }
 
+const catalogueReviewPageSize=25;
+function catalogueReviewSearch(req){
+ const params=new URL(req.url,'http://localhost').searchParams;
+ return {q:(params.get('q')??'').trim().slice(0,80),requested:params.get('page')??''};
+}
+function catalogueReviewPage(total,requested){
+ const pages=Math.max(1,Math.ceil(total/catalogueReviewPageSize));
+ const page=/^[1-9][0-9]{0,8}$/.test(requested)?Math.min(Number(requested),pages):1;
+ return {page,pages,offset:(page-1)*catalogueReviewPageSize};
+}
+function catalogueReviewControls(path,q){
+ return `<form method="get" action="${path}"><label>Find by SKU or product name <input name="q" maxlength="80" value="${h(q)}"></label><button>Search</button></form>
+ ${q?`<p><a href="${path}">Clear search</a></p>`:''}`;
+}
+function catalogueReviewNavigation(path,q,{page,pages},label){
+ const url=n=>path+'?'+new URLSearchParams({...(q?{q}:{}),page:String(n)});
+ return pages>1?`<nav aria-label="${h(label)}">${page>1?`<a href="${h(url(page-1))}">Previous page</a> · `:''}Page ${page} of ${pages}${page<pages?` · <a href="${h(url(page+1))}">Next page</a>`:''}</nav>`:'';
+}
+const catalogueReviewMatch="(?='' OR instr(lower(v.id),lower(?))>0 OR instr(lower(v.name),lower(?))>0)";
+
 const cataloguePhotosPath='/admin/catalogue-setup/photos';
 const photoReviewWhere='ph.published IS NULL OR ph.draft IS NULL';
 const photoReviewFrom='FROM public_variants v LEFT JOIN product_photos ph ON ph.sku=v.id';
@@ -151,30 +171,59 @@ function photoReviewCount(db){
 
 export function cataloguePhotoReview(db,req,user){
  if(user.role!=='owner')throw fail(403,'Only the owner can review catalogue photo coverage.');
- const params=new URL(req.url,'http://localhost').searchParams;
- const q=(params.get('q')??'').trim().slice(0,80);
- const requested=params.get('page')??'';
- const size=25;
- const where=`WHERE (${photoReviewWhere}) AND (?='' OR instr(lower(v.id),lower(?))>0 OR instr(lower(v.name),lower(?))>0)`;
- const args=[q,q,q];
+ const {q,requested}=catalogueReviewSearch(req),args=[q,q,q];
+ const where=`WHERE (${photoReviewWhere}) AND ${catalogueReviewMatch}`;
  const {total}=db.prepare(`SELECT count(*) AS total ${photoReviewFrom} ${where}`).get(...args);
- const pages=Math.max(1,Math.ceil(total/size));
- const page=/^[1-9][0-9]{0,8}$/.test(requested)?Math.min(Number(requested),pages):1;
+ const pager=catalogueReviewPage(total,requested);
  const rows=db.prepare(`SELECT v.id,v.listing_id,v.name,ph.published IS NOT NULL AS live_photo,
    ph.draft IS NOT NULL AS draft_photo ${photoReviewFrom} ${where} ORDER BY v.id LIMIT ? OFFSET ?`)
-   .all(...args,size,(page-1)*size);
- const url=n=>cataloguePhotosPath+'?'+new URLSearchParams({...(q?{q}:{}),page:String(n)});
+   .all(...args,catalogueReviewPageSize,pager.offset);
  return `<p><a href="/admin/catalogue-setup">Back to Catalogue setup</a></p>
  <p>Review published SKUs that are still using an illustration or have a photo removal saved in draft. A draft photo or removal never changes what shoppers see until you publish the listing.</p>
- <form method="get" action="${cataloguePhotosPath}"><label>Find by SKU or product name <input name="q" maxlength="80" value="${h(q)}"></label><button>Search</button></form>
- ${q?`<p><a href="${cataloguePhotosPath}">Clear search</a></p>`:''}
+ ${catalogueReviewControls(cataloguePhotosPath,q)}
  <p><strong>${total}</strong> SKU(s) to review${q?' matching this search':''}.</p>
  ${rows.length?`<ul>${rows.map(r=>`<li><strong>${h(r.name)}</strong> · SKU ${h(r.id)} ·
  ${r.live_photo?'Removal saved in draft; shoppers still see the photo':r.draft_photo?'Photo saved in draft; shoppers still see an illustration':'No photo yet; shoppers see an illustration'}.
  <a href="/admin/listing/${h(r.listing_id)}#photo-${h(r.id)}" aria-label="Open photo editor for ${h(r.id)}">Open photo editor</a> ·
  <a href="/products/${h(r.id)}" aria-label="See storefront for ${h(r.id)}">See storefront</a></li>`).join('')}</ul>`:
  '<p>No published SKUs to review here.</p>'}
- ${pages>1?`<nav aria-label="Photo review pages">${page>1?`<a href="${h(url(page-1))}">Previous page</a> · `:''}Page ${page} of ${pages}${page<pages?` · <a href="${h(url(page+1))}">Next page</a>`:''}</nav>`:''}`;
+ ${catalogueReviewNavigation(cataloguePhotosPath,q,pager,'Photo review pages')}`;
+}
+
+const catalogueCarePath='/admin/catalogue-setup/growing-requirements';
+const growingFields=[['light','Light'],['water','Watering'],['placement','Where to grow it'],['space','Space when mature']];
+const growingMissing=(column,key)=>`trim(coalesce(json_extract(c.${column},'$.${key}'),''))=''`;
+const growingReviewFilter=growingFields.map(([key])=>growingMissing('published',key)).join(' OR ');
+const growingCandidates=`WITH candidates AS (
+ SELECT v.listing_id,min(v.id) AS sku FROM public_variants v
+ WHERE v.category IN ('${types.seeds}','${types.sapling}') AND ${catalogueReviewMatch} GROUP BY v.listing_id
+ )`;
+const growingReviewFrom=`FROM candidates m LEFT JOIN listing_care_profiles c ON c.listing_id=m.listing_id`;
+function growingReviewCount(db,q=''){
+ return db.prepare(`${growingCandidates} SELECT count(*) AS total ${growingReviewFrom} WHERE ${growingReviewFilter}`).get(q,q,q).total;
+}
+export function catalogueCareReview(db,req,user){
+ if(user.role!=='owner')throw fail(403,'Only the owner can review catalogue growing requirements.');
+ const {q,requested}=catalogueReviewSearch(req);
+ const total=growingReviewCount(db,q),pager=catalogueReviewPage(total,requested);
+ const rows=db.prepare(`${growingCandidates} SELECT m.listing_id,m.sku,p.name,
+   ${growingFields.map(([key])=>growingMissing('published',key)+' AS '+key+'_missing').join(', ')},
+   ${growingFields.map(([key])=>'NOT ('+growingMissing('draft',key)+')').join(' AND ')} AS draft_complete,
+   c.draft IS NOT NULL AND c.draft IS NOT c.published AS draft_changed
+   ${growingReviewFrom} JOIN public_variants p ON p.id=m.sku
+   WHERE ${growingReviewFilter} ORDER BY m.listing_id LIMIT ? OFFSET ?`).all(q,q,q,catalogueReviewPageSize,pager.offset);
+ return `<p><a href="/admin/catalogue-setup">Back to Catalogue setup</a></p>
+ <p>Check the four structured growing fields on published seed and sapling listings. Variants share growing requirements, so each listing appears once. This checks for missing information, not whether the advice is correct, and does not block publication.</p>
+ <p>Use a <a href="/admin/care-templates">reusable care template</a> where appropriate. Shoppers continue to see the published version until you publish the listing.</p>
+ ${catalogueReviewControls(catalogueCarePath,q)}
+ <p><strong>${total}</strong> listing(s) to review${q?' matching this search':''}.</p>
+ ${rows.length?`<ul>${rows.map(r=>`<li><strong>${h(r.name)}</strong> · SKU ${h(r.sku)}<br>
+ Missing from the storefront: ${growingFields.filter(([key])=>r[key+'_missing']).map(([,label])=>h(label)).join(', ')}.
+ ${r.draft_changed?(r.draft_complete?'All four fields are filled in the draft.':'The draft still has missing fields.'):'No newer growing requirements draft.'}
+ <a href="/admin/listing/${h(r.listing_id)}#growing-requirements" aria-label="Edit growing requirements for ${h(r.name)}">Edit growing requirements</a> ·
+ <a href="/products/${h(r.sku)}" aria-label="See storefront for ${h(r.name)}">See storefront</a></li>`).join('')}</ul>`:
+ '<p>No published seed or sapling listings with missing growing requirements here.</p>'}
+ ${catalogueReviewNavigation(catalogueCarePath,q,pager,'Growing requirements review pages')}`;
 }
 
 export function catalogueSetup(db,user){
@@ -186,6 +235,7 @@ export function catalogueSetup(db,user){
  <li><h2>Import private drafts</h2><p>Create one private listing per new product row. <a href="/admin/bulk-products">Import draft products</a>.</p></li>
  <li><h2>Review and publish</h2><p><strong>${drafts}</strong> private, non-retired listings await publication. Each listing can contain several SKUs. <a href="/admin/publish-drafts">Review draft listings</a> and confirm which variants to show in the demo storefront.</p></li>
  <li><h2>Review storefront photos</h2><p><strong>${photoReviewCount(db)}</strong> published SKUs use an illustration or have a photo removal in draft. <a href="${cataloguePhotosPath}">Review product photos</a>.</p></li>
+ <li><h2>Review growing requirements</h2><p><strong>${growingReviewCount(db)}</strong> published seed or sapling listings have missing growing fields. <a href="${catalogueCarePath}">Review growing requirements</a>.</p></li>
  <li><h2>Record opening stock</h2><p><strong>${missing}</strong> published SKUs need an opening count. <a href="/admin/inventory?view=opening">Find SKUs needing an opening count</a> or <a href="/admin/inventory/batch/opening/csv">upload opening counts</a>.</p>
  <p><strong>${tracked}</strong> published SKUs have recorded stock, including <strong>${zero}</strong> with a current balance of zero. A counted zero is tracked. <a href="/admin/inventory">Inspect SKU balances</a>.</p></li>
  <li><h2>Check launch readiness</h2><p><a href="/admin/launch">Open Launch readiness</a> to review local settings and outstanding requirements for real orders.</p></li>

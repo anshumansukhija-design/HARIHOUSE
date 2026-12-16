@@ -29,6 +29,22 @@ test('care requirements share variant revisions and stay private until owner pub
  const spaces=async id=>(await products()).find(p=>p.id===id)?.spaces;
  const draft={version:1,light:'sun',growing_space:'terrace',water:'Water when topsoil is dry',placement:'Balcony & courtyard',space:'Allow room for a wider pot'};
  const publicPath='/products/basil',adminPath='/admin/basil',listing='/admin/listing/basil',care=adminPath+'/care-profile';
+ const reviewPath='/admin/catalogue-setup/growing-requirements';
+ const review=(q='basil')=>read(reviewPath+'?'+new URLSearchParams({q}),owner.cookie);
+ assert.equal((await get(reviewPath)).status,401);
+ assert.equal((await get(reviewPath,staff.cookie)).status,403);
+ assert.match(await read('/admin/catalogue-setup',owner.cookie),/href="\/admin\/catalogue-setup\/growing-requirements"/);
+ const before=db.prepare('PRAGMA data_version').get().data_version;
+ const queue=await get(reviewPath+'?q=basil',owner.cookie);
+ assert.match(queue.headers.get('cache-control'),/no-store/);
+ assert.match(queue.headers.get('x-robots-tag'),/noindex/);
+ const initial=await queue.text();
+ assert.match(initial,/Missing from the storefront: Light, Watering, Where to grow it, Space when mature/);
+ assert.match(initial,/href="\/admin\/listing\/basil#growing-requirements"/);
+ assert.match(initial,/<strong>1<\/strong> listing/);
+ assert.equal(db.prepare('PRAGMA data_version').get().data_version,before);
+ assert.match(await review('pot'),/<strong>0<\/strong> listing/);
+ assert.match(await review('<basil>'),/value="&lt;basil&gt;"/);
  assert.match(await read(listing,staff.cookie),/Save growing requirements draft/);
  assert.equal((await post(care,draft)).status,401);
  assert.equal((await post(care,draft,{...staff,csrf:'wrong'})).status,403);
@@ -38,6 +54,8 @@ test('care requirements share variant revisions and stay private until owner pub
  assert.doesNotMatch(await read(publicPath),/Growing requirements/);
  const save=await post(care,draft,staff);
  assert.equal(save.status,303);
+ assert.match(await review(),/All four fields are filled in the draft/);
+ assert.doesNotMatch(await review(),/Water when topsoil is dry/);
  assert.equal(save.headers.get('location'),listing+'#growing-requirements');
  assert.equal((await post(care,draft,staff)).status,409);
  assert.equal((await get('/admin/preview/basil')).status,401);
@@ -50,6 +68,7 @@ test('care requirements share variant revisions and stay private until owner pub
  assert.equal((await post(adminPath+'/publish',{version:2},staff)).status,403);
  assert.equal((await post(adminPath+'/publish',{version:2},owner)).status,303);
  assert.equal(await light('basil'),'sun');
+ assert.match(await review(),/<strong>0<\/strong> listing/);
  const first=await read(publicPath);
  assert.match(first,/Full sun/);
  assert.match(first,/Balcony or terrace/);
@@ -68,6 +87,11 @@ test('care requirements share variant revisions and stay private until owner pub
  assert.equal((await post(adminPath+'/publish',{version:5},owner)).status,303);
  assert.equal(await light('basil'),'mixed');
  assert.equal(await light('basil-large'),'mixed');
+ const partial=await review();
+ assert.match(partial,/<strong>1<\/strong> listing/);
+ assert.match(partial,/Missing from the storefront: Watering, Space when mature/);
+ assert.match(partial,/No newer growing requirements draft/);
+ assert.match(await review('Large basil packet'),/href="\/products\/basil-large"/);
  assert.deepEqual(await spaces('basil'),['ground']);
  assert.deepEqual(await spaces('basil-large'),['ground']);
  for(const path of [publicPath,'/products/basil-large']){
@@ -77,6 +101,7 @@ test('care requirements share variant revisions and stay private until owner pub
  }
  assert.equal((await post(adminPath+'/unpublish',{version:6},owner)).status,303);
  assert.equal((await get(publicPath)).status,404);
+ assert.match(await review(),/<strong>0<\/strong> listing/);
  assert.equal(await light('basil'),undefined);
  assert.match(await read('/admin/preview/basil',staff.cookie),/Partial sun or shade/);
  assert.equal((await post(care,{version:7,light:''},staff)).status,303);
