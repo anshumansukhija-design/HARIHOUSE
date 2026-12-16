@@ -40,6 +40,7 @@ test('owner catalogue setup follows draft, publication and opening-stock transit
   assert.ok(html.includes('<strong>'+missing+'</strong> published SKUs need'));
   assert.ok(html.includes('<strong>'+tracked+'</strong> published SKUs have'));
   assert.ok(html.includes('<strong>'+zero+'</strong> with a current balance of zero'));
+  assert.match(html,/href="\/admin\/catalogue-setup\/photos"/);
   assert.doesNotMatch(html,/<form/);
   assert.equal(version(),before);
  }
@@ -52,12 +53,15 @@ test('owner catalogue setup follows draft, publication and opening-stock transit
  assert.equal(imported.status,201);
  assert.match(await imported.text(),/href="\/admin\/publish-drafts"/);
  await counts(1,8,0,0);
+ const photos=path+'/photos?q=setup-pot';
+ assert.doesNotMatch(await read(photos,owner),/SKU setup-pot/);
  const publish='/admin/publish-drafts';
  const review=await (await post(publish+'/preview',{draft:'setup-pot'},owner)).text();
  const result=await post(publish+'/confirm',{selection:hidden(review,'selection'),expiry:hidden(review,'expiry'),signature:hidden(review,'signature'),confirm:'on'},owner);
  assert.equal(result.status,200);
  assert.match(await result.text(),/href="\/admin\/inventory\?view=opening"/);
  await counts(0,9,0,0);
+ assert.match(await read(photos,owner),/SKU setup-pot/);
  const batch='/admin/inventory/batch/opening';
  const proposed=await (await post(batch,{action:'review','qty:setup-pot:2':'0','qty:basil:1':'4',reason:'Synthetic opening'},owner)).text();
  const saved=await post(batch,{action:'confirm',review:hidden(proposed,'review'),reviewed:'on'},owner);
@@ -66,5 +70,6 @@ test('owner catalogue setup follows draft, publication and opening-stock transit
  await counts(0,7,2,1);
  assert.equal((await post('/admin/setup-pot/unpublish',{version:2},owner)).status,303);
  await counts(0,7,1,0);
+ assert.doesNotMatch(await read(photos,owner),/SKU setup-pot/);
  assert.equal((await post(path,{action:'publish'},owner)).status,404);
 });

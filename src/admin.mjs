@@ -24,7 +24,7 @@ import {bulkFormBytes,bulkCreate,bulkPreview,importPanel} from './bulk-products.
 import {adminRehearsal} from './admin-rehearsal.mjs';
 import {exportProductPhotos} from './photo-backup.mjs';
 import {backupPanel,currentCatalogueSkus,exportCatalogue} from './catalogue-backup.mjs';
-import {catalogueSetup,launchPanel,pilotPanel} from './launch.mjs';
+import {cataloguePhotoReview,catalogueSetup,launchPanel,pilotPanel} from './launch.mjs';
 import {changeHelp,helpPage,helpPanel} from './help.mjs';
 import {seoEditor} from './product-seo.mjs';
 import {careDetails,careEditor,careTemplatesPath,careTemplatePanel} from './plant-care.mjs';
@@ -467,6 +467,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(path==='/admin/bulk-products')return reply(200,screen('Bulk draft products',importPanel(user)));
     if(path==='/admin/catalogue-backup')return reply(200,screen('Catalogue backup',backupPanel(user)));
     if(path==='/admin/launch/pilot')return reply(200,screen('Demo pilot walkthrough',pilotPanel(db,req,user,{customerOtpEnabled,smtpCapturePort})));
+    if(path==='/admin/catalogue-setup/photos')return reply(200,screen('Review product photos',cataloguePhotoReview(db,req,user)));
     if(path==='/admin/catalogue-setup')return reply(200,screen('Catalogue setup',catalogueSetup(db,user)));
     if(path==='/admin/launch')return reply(200,screen('Launch readiness',launchPanel(db,user,{origin,smtpCapturePort,customerOtpEnabled})));
     if(path==='/admin/policies')return reply(200,screen('Store policies',policyPanel(db,user)));

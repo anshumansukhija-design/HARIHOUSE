@@ -142,6 +142,41 @@ export function pilotPanel(db,req,user,{customerOtpEnabled,smtpCapturePort}){
  </ol>${pilotOrderCheck(db,req)}<p>The pilot can demonstrate local workflows only. Real identity, message delivery, carrier service, payments, refunds and full production recovery require separate verification. Review the outstanding items in Launch readiness.</p>`;
 }
 
+const cataloguePhotosPath='/admin/catalogue-setup/photos';
+const photoReviewWhere='ph.published IS NULL OR ph.draft IS NULL';
+const photoReviewFrom='FROM public_variants v LEFT JOIN product_photos ph ON ph.sku=v.id';
+function photoReviewCount(db){
+ return db.prepare(`SELECT count(*) AS total ${photoReviewFrom} WHERE ${photoReviewWhere}`).get().total;
+}
+
+export function cataloguePhotoReview(db,req,user){
+ if(user.role!=='owner')throw fail(403,'Only the owner can review catalogue photo coverage.');
+ const params=new URL(req.url,'http://localhost').searchParams;
+ const q=(params.get('q')??'').trim().slice(0,80);
+ const requested=params.get('page')??'';
+ const size=25;
+ const where=`WHERE (${photoReviewWhere}) AND (?='' OR instr(lower(v.id),lower(?))>0 OR instr(lower(v.name),lower(?))>0)`;
+ const args=[q,q,q];
+ const {total}=db.prepare(`SELECT count(*) AS total ${photoReviewFrom} ${where}`).get(...args);
+ const pages=Math.max(1,Math.ceil(total/size));
+ const page=/^[1-9][0-9]{0,8}$/.test(requested)?Math.min(Number(requested),pages):1;
+ const rows=db.prepare(`SELECT v.id,v.listing_id,v.name,ph.published IS NOT NULL AS live_photo,
+   ph.draft IS NOT NULL AS draft_photo ${photoReviewFrom} ${where} ORDER BY v.id LIMIT ? OFFSET ?`)
+   .all(...args,size,(page-1)*size);
+ const url=n=>cataloguePhotosPath+'?'+new URLSearchParams({...(q?{q}:{}),page:String(n)});
+ return `<p><a href="/admin/catalogue-setup">Back to Catalogue setup</a></p>
+ <p>Review published SKUs that are still using an illustration or have a photo removal saved in draft. A draft photo or removal never changes what shoppers see until you publish the listing.</p>
+ <form method="get" action="${cataloguePhotosPath}"><label>Find by SKU or product name <input name="q" maxlength="80" value="${h(q)}"></label><button>Search</button></form>
+ ${q?`<p><a href="${cataloguePhotosPath}">Clear search</a></p>`:''}
+ <p><strong>${total}</strong> SKU(s) to review${q?' matching this search':''}.</p>
+ ${rows.length?`<ul>${rows.map(r=>`<li><strong>${h(r.name)}</strong> · SKU ${h(r.id)} ·
+ ${r.live_photo?'Removal saved in draft; shoppers still see the photo':r.draft_photo?'Photo saved in draft; shoppers still see an illustration':'No photo yet; shoppers see an illustration'}.
+ <a href="/admin/listing/${h(r.listing_id)}#photo-${h(r.id)}" aria-label="Open photo editor for ${h(r.id)}">Open photo editor</a> ·
+ <a href="/products/${h(r.id)}" aria-label="See storefront for ${h(r.id)}">See storefront</a></li>`).join('')}</ul>`:
+ '<p>No published SKUs to review here.</p>'}
+ ${pages>1?`<nav aria-label="Photo review pages">${page>1?`<a href="${h(url(page-1))}">Previous page</a> · `:''}Page ${page} of ${pages}${page<pages?` · <a href="${h(url(page+1))}">Next page</a>`:''}</nav>`:''}`;
+}
+
 export function catalogueSetup(db,user){
  if(user.role!=='owner')throw fail(403,'Only the owner can view catalogue setup.');
  const {drafts}=db.prepare("SELECT count(*) AS drafts FROM listings WHERE status='draft' AND retired=0").get();
@@ -150,6 +185,7 @@ export function catalogueSetup(db,user){
  <ol>
  <li><h2>Import private drafts</h2><p>Create one private listing per new product row. <a href="/admin/bulk-products">Import draft products</a>.</p></li>
  <li><h2>Review and publish</h2><p><strong>${drafts}</strong> private, non-retired listings await publication. Each listing can contain several SKUs. <a href="/admin/publish-drafts">Review draft listings</a> and confirm which variants to show in the demo storefront.</p></li>
+ <li><h2>Review storefront photos</h2><p><strong>${photoReviewCount(db)}</strong> published SKUs use an illustration or have a photo removal in draft. <a href="${cataloguePhotosPath}">Review product photos</a>.</p></li>
  <li><h2>Record opening stock</h2><p><strong>${missing}</strong> published SKUs need an opening count. <a href="/admin/inventory?view=opening">Find SKUs needing an opening count</a> or <a href="/admin/inventory/batch/opening/csv">upload opening counts</a>.</p>
  <p><strong>${tracked}</strong> published SKUs have recorded stock, including <strong>${zero}</strong> with a current balance of zero. A counted zero is tracked. <a href="/admin/inventory">Inspect SKU balances</a>.</p></li>
  <li><h2>Check launch readiness</h2><p><a href="/admin/launch">Open Launch readiness</a> to review local settings and outstanding requirements for real orders.</p></li>
