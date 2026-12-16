@@ -1,5 +1,5 @@
 import {makeReview,readReview} from './stock-review.mjs';
-import {audit,fail,publishedDeliveryVariantFromSql,publishedParcelWeightSql,shippingClasses,transaction} from './catalogue.mjs';
+import {audit,digest,fail,publishedDeliveryVariantFromSql,publishedParcelWeightSql,shippingClasses,transaction} from './catalogue.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 
 const sampleRule={prefix:'000000',label:'Illustrative local area',feeMinor:4900,classes:['standard','fragile'],maxG:null};
@@ -87,6 +87,12 @@ export function updateDelivery(db,user,form,action,now){
       catch(error){if(error.status!==409)throw error;throw fail(409,'Open Demo delivery rules and review the changes again.');}
       if(reviewed.version!==s.version||form.get('confirm')!=='on')throw fail(409,'Review the current delivery changes and confirm publication.');
       if(JSON.stringify(s.draft)===JSON.stringify(s.published))throw fail(422,'No pending changes to publish.');
+      const checks=publicationBasketChecks(db,s);
+      if(reviewed.basketStamp!==checks.stamp)
+       throw fail(409,'Saved delivery checks changed since review. Reopen Review changes before publishing.');
+      if(checks.failed.length&&form.get('acknowledge_mismatches')!=='on')
+       throw fail(409,'Review the mismatched delivery tests and explicitly confirm before publishing.');
+      if(checks.failed.length)audit(db,user.name,'delivery-expectations-acknowledged','demo-delivery',version);
       db.prepare('INSERT INTO delivery_rule_history(revision,rules,baseline) SELECT ?,draft,0 FROM delivery_rules WHERE id=1').run(version);
       db.prepare('UPDATE delivery_rules SET version=?,published_version=?,published=draft WHERE id=1').run(version,version);
     }else{
@@ -297,6 +303,26 @@ export function saveDeliveryBasketExpectation(db,user,form){
   audit(db,user.name,'delivery-test-expectation-'+action,String(id),row.expectation_version+1);
  });
 }
+function publicationBasketChecks(db,state){
+ const rows=db.prepare(basketOverviewSql+' WHERE e.eligible IS NOT NULL ORDER BY b.id').all();
+ const assessed=rows.map(row=>{
+  const lines=deliveryLines(db,JSON.parse(row.items));
+  const quote=evaluateDelivery(row.pin,lines,state.draft,'draft',state.version);
+  return {row,quote,expected:checkBasketExpectation(row,quote)};
+ });
+ const stamp=digest(JSON.stringify(assessed.map(({row,quote})=>[
+  row.id,row.expectation_version,quote.allEligible,quote.shippingMinor,quote.lines.map(({id,eligible,reason})=>[id,eligible,reason])
+ ])));
+ return {stamp,checked:assessed.length,failed:assessed.filter(r=>r.expected.mismatch)};
+}
+function publicationBasketSummary({checked,failed}){
+ const status=!checked?'No saved test baskets have an expected result yet.':
+  failed.length?`${failed.length} of ${checked} saved expectations do not match this draft.`:
+  `All ${checked} saved expectations match this draft.`;
+ return `<section><h2>Saved delivery checks</h2><p><strong>${status}</strong> These are synthetic tests, not live delivery verification.</p>
+  ${failed.length?`<ul>${failed.map(({row,expected})=>`<li><a href="/admin/delivery-review?basket=${row.id}#saved-basket">${h(row.name)}</a> · ${h(expected.line)}</li>`).join('')}</ul>`:''}
+  <p><a href="${deliveryBasketsPath}">Manage saved test baskets</a></p></section>`;
+}
 function expectationEditor(row,user){
  const exists=row.expected_eligible!==null;
  return `<details><summary>Edit expected result${exists?` · ${eligibleLabel(row.expected_eligible)}, ${rupee(row.expected_fee)} fee`:' (optional)'}</summary>
@@ -418,12 +444,14 @@ export function deliveryPublicationReview(db,user,now,form=null,compare=false,sa
  }
  const back='<p><a href="/admin/delivery">Back to demo delivery rules</a></p>';
  if(!rows.length)return back+'<p>No changes to publish. Save a draft rule edit to review it here.</p>'+tester;
+ const checks=publicationBasketChecks(db,state);
  return back+`<p>Published revision ${state.publishedVersion} compared with saved draft revision ${state.version}. Prefixes with more digits take priority.</p>
  ${draft.size?'':'<p><strong>Publishing this empty ruleset disables demo delivery for every test PIN.</strong></p>'}
- <ul>${rows.join('')}</ul>${tester}
+ <ul>${rows.join('')}</ul>${publicationBasketSummary(checks)}${tester}
  <form method="post" action="/admin/delivery-publish">${hidden('csrf',user.csrf)}${hidden('version',state.version)}
- ${hidden('review',makeReview(user,'delivery-publication',{version:state.version},now))}
+ ${hidden('review',makeReview(user,'delivery-publication',{version:state.version,basketStamp:checks.stamp},now))}
  <label class="policy-confirm"><input type="checkbox" name="confirm" required> I reviewed these delivery changes.</label>
+ ${checks.failed.length?'<label class="policy-confirm"><input type="checkbox" name="acknowledge_mismatches" required> I reviewed the mismatches and want to publish these demo rules anyway.</label>':''}
  <button>Publish reviewed demo rules</button></form>`;
 }
 
