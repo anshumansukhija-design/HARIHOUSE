@@ -852,3 +852,28 @@ test('shopper takes selected planting ideas through demo checkout without losing
  assert.deepEqual((await (await get(plan,signedInAgain)).json()).spots,[front,terrace]);
  assert.deepEqual((await (await get(plan,other)).json()).spots,[]);
 });
+
+test('owner demo walkthrough links to content checks without changing publication or indexing',async t=>{
+ const {request,get,form,owner,db}=await pilot(t);
+ const staff=(await form('/admin/login',{code:issueTicket(db,'pilot-content-staff','staff')})).headers.get('set-cookie').split(';')[0];
+ const version=()=>db.prepare('PRAGMA data_version').get().data_version;
+ const before=version();
+ const path='/admin/launch/pilot';
+ const page=await (await get(path,owner)).text();
+ const section=page.split('<details id="pilot-storefront-content">')[1]?.split('</details>')[0];
+ assert.ok(section);
+ assert.match(section,/disposable local demo store only/i);
+ assert.match(section,/keep the sitemap off/i);
+ assert.match(section,/After withdrawal/);
+ assert.ok(section.includes("<strong>Unpublish policy</strong>"));
+ assert.doesNotMatch(section,/<form|method="post"|href="mailto:/i);
+ for(const href of ['/admin/help','/admin/help/compare','/help','/admin/policies','/','/admin/sitemap']){
+  assert.ok(section.includes('href="'+href+'"'),href);
+  await request(href,{headers:href.startsWith('/admin/')?{cookie:owner}:{}},200);
+ }
+ await request("/sitemap.xml",{},404);
+ await request(path,{headers:{cookie:staff}},403);
+ await request(path,{},401);
+ assert.match(await (await get('/robots.txt')).text(),/^User-agent: \*\nDisallow: \/\n$/);
+ assert.equal(version(),before);
+});
