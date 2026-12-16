@@ -201,7 +201,8 @@ sitemap setting changed, so Admin never downloads an outdated file.
 ## Demo coupons
 
 Owners create or disable fixed-amount or percentage coupons in Admin →
-Coupons. Set an optional UTC start/end time, eligible merchandise minimum,
+Coupons. Search by code or label, or filter by active, scheduled, expired,
+limit reached or disabled. Set an optional UTC start/end time, eligible merchandise minimum,
 included/excluded SKUs and total redemption cap. No stacking, customer
 accounts or per-customer caps are enabled. The shopper can preview one code
 alongside the synthetic PIN quote. The server checks it again when confirming;
