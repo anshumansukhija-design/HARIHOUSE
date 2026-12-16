@@ -119,6 +119,45 @@ test('policy drafts stay private; owner publication updates links and XML, and w
  assert.equal(await read('/sitemap.xml'),sitemapBefore);
  assert.match(await read(admin+'/preview',owner),/Demo wording &amp; notes/);
  assert.match(await read(compare,owner),/Currently published[\s\S]*New private wording[\s\S]*Saved draft[\s\S]*Demo wording &amp; notes/);
+ const backup='/admin/policies/backup';
+ assert.equal((await get(backup)).status,401);
+ assert.equal((await get(backup,staff)).status,403);
+ assert.equal((await post(backup,{},staff)).status,403);
+ assert.equal((await post(backup,{csrf:'wrong'},owner)).status,403);
+ assert.match(await read('/admin/policies',owner),/href="\/admin\/policies\/backup"/);
+ assert.doesNotMatch(await read('/admin/policies',staff),/href="\/admin\/policies\/backup"/);
+ assert.match(await read(backup,owner),/Download policy backup<\/button>/);
+ const download=await post(backup,{},owner);
+ assert.equal(download.status,200);
+ assert.match(download.headers.get('content-disposition'),/attachment; filename="hari-house-demo-policies-\d{4}-\d{2}-\d{2}\.json"/);
+ assert.match(download.headers.get('content-type'),/application\/json/);
+ assert.match(download.headers.get('cache-control'),/no-store/);
+ assert.equal(download.headers.get('x-robots-tag'),'noindex, nofollow');
+ const raw=await download.text(),data=JSON.parse(raw);
+ assert.equal(Number(download.headers.get('content-length')),Buffer.byteLength(raw));
+ assert.deepEqual(Object.keys(data),['format','version','demo','generatedAt','policies','publications']);
+ assert.equal(data.format,'hari-house-demo-policy-backup');
+ assert.equal(data.version,1);
+ assert.equal(data.demo,true);
+ assert.equal(data.policies.length,3);
+ const copied=data.policies.find(r=>r.slug==='delivery');
+ assert.equal(copied.version,8);
+ assert.equal(copied.draft,draft);
+ assert.equal(copied.published,'New private wording');
+ assert.deepEqual(data.publications.map(r=>[r.slug,r.revision,r.wording]),[
+  ['delivery',3,draft],['delivery',7,'New private wording']
+ ]);
+ assert.equal(await read(delivery),publicBefore);
+ assert.equal(await read('/sitemap.xml'),sitemapBefore);
+ db.exec(`WITH RECURSIVE series(n) AS (SELECT 100 UNION ALL SELECT n+1 FROM series WHERE n<598)
+  INSERT INTO store_policy_publications(slug,revision,wording,published_at)
+  SELECT 'privacy',n,'Synthetic cap test',NULL FROM series`);
+ const overLimit=await post(backup,{},owner);
+ assert.equal(overLimit.status,413);
+ assert.equal(overLimit.headers.get('content-disposition'),null);
+ db.exec('UPDATE recent_owner_auth SET until_ms=0');
+ assert.match(await read(backup,owner),/Sign in again as owner/);
+ assert.equal((await post(backup,{},owner)).status,403);
 });
 
 test('policy history keeps only the current published wording as an idempotent baseline',t=>{
