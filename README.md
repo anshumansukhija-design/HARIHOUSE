@@ -486,7 +486,10 @@ escaped. No policy wording or legal terms are provided automatically,
 and publication does not enable live orders.
 Use **Compare published wording and saved draft** to check what shoppers
 see against the saved change. The owner can confirm publication there;
-opening the comparison doesn’t publish anything.
+opening the comparison doesn’t publish anything. **Published policy history**
+records new publications and retains the wording already published when
+history begins. Owners can copy any recorded version into the draft;
+republishing still requires a separate confirmation.
 
 ## Account cart
 
