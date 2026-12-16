@@ -1,5 +1,5 @@
 import {spaceBrowsePath} from './catalogue-browse.mjs';
-import {MAX_SPOTS,spaces,stages,validIdeaSku,MAX_SPOT_IDEAS,ideasAcrossSpots,plantedTreeSummary,plantedSpotCountText,MAX_TREES_PER_SPOT,growingCheckText,plantingMilestoneText} from './tree-plan-store.mjs';
+import {MAX_SPOTS,spaces,stages,validIdeaSku,MAX_SPOT_IDEAS,ideasAcrossSpots,plantedTreeSummary,plantedSpotCountText,MAX_TREES_PER_SPOT,growingCheckText,plantingMilestoneText,plantingCheckGroups,checkGroupLabels,plantingCheckDateLabel} from './tree-plan-store.mjs';
 
 const form=document.getElementById('plan-form'),list=document.getElementById('plan-list');
 const summary=document.getElementById('plan-summary'),notice=document.getElementById('plan-notice');
@@ -16,9 +16,10 @@ const label=form.elements.namedItem('label'),cancel=document.getElementById('can
 const ideaPanel=document.getElementById('plan-idea'),ideaMessage=document.getElementById('plan-idea-message');
 const ideaDone=document.getElementById('plan-idea-done'),printLink=document.getElementById('plan-print');
 const overview=document.getElementById('plan-ideas-overview'),overviewTitle=document.getElementById('plan-ideas-title'),overviewList=document.getElementById('plan-ideas-all');
+const checkOverview=document.getElementById('plan-checks-overview'),checkTitle=document.getElementById('plan-checks-title'),checkGroups=document.getElementById('plan-checks-groups');
 const accessStatus=document.getElementById('plan-access'),signIn=document.getElementById('plan-signin');
 const endpoint='/api/account/planting-plan';
-let rows=[],csrf=null,changing=false,loading=false;
+let rows=[],csrf=null,asOf=null,changing=false,loading=false;
 async function loadPlan(){
  if(loading||changing)return;
  loading=true;
@@ -33,7 +34,7 @@ async function loadPlan(){
   }
   const plan=await response.json();
   if(csrf&&csrf!==plan.csrf)reset();
-  csrf=plan.csrf;rows=plan.spots;signIn.hidden=true;accessStatus.textContent='Signed in as '+plan.profileLabel+'.';
+  csrf=plan.csrf;rows=plan.spots;asOf=plan.asOf;signIn.hidden=true;accessStatus.textContent='Signed in as '+plan.profileLabel+'.';
   render();
  }catch{csrf=null;rows=[];reset();render();signIn.hidden=true;accessStatus.textContent='Could not open your account plan. Refresh to try again.';}
  finally{loading=false;}
@@ -50,7 +51,7 @@ async function updatePlan(input){
    if([401,403,409].includes(response.status)){changing=false;reset();await loadPlan();}
    throw Error(message??'The plan was not updated.');
   }
-  rows=result.spots;
+  rows=result.spots;asOf=result.asOf;
   return result.changedId;
  }finally{changing=false;}
 }
@@ -158,9 +159,32 @@ function showGrowingCheck(item,row){
  });
  section.append(heading,checkForm);item.append(section);
 }
+function renderCheckOverview(){
+ checkGroups.replaceChildren();
+ const groups=plantingCheckGroups(csrf?rows:[],asOf);
+ checkOverview.hidden=!Object.values(groups).some(group=>group.length);
+ if(checkOverview.hidden){
+  checkOverview.open=false;checkTitle.textContent='One-year follow-ups';return;
+ }
+ checkTitle.textContent=`One-year follow-ups (${groups.due.length} due now)`;
+ for(const [name,spots] of Object.entries(groups)){
+  if(!spots.length)continue;
+  const title=document.createElement('h3'),list=document.createElement('ul');
+  title.textContent=checkGroupLabels[name]+' ('+spots.length+')';
+  for(const spot of spots){
+   const item=document.createElement('li');
+   item.append(control(spot.label,'Go to planting spot '+spot.label,()=>document.getElementById('spot-'+spot.id)?.focus()));
+   if(spot.due)line(item,'One-year date: '+plantingCheckDateLabel(spot.due)+(name==='completed'?' · Checked '+plantingCheckDateLabel(spot.checkedOn):''));
+   else line(item,'Add a planting date to see the one-year milestone.');
+   list.append(item);
+  }
+  checkGroups.append(title,list);
+ }
+}
 function render(){
  form.hidden=!csrf;printLink.hidden=!csrf;
  renderIdeasOverview();
+ renderCheckOverview();
  if(!csrf){list.replaceChildren();summary.textContent='';treeSummary.textContent='';notice.textContent='';ideaPanel.hidden=true;return;}
  const idea=requestedIdea(),product=idea?catalogue?.get(idea):null;
  ideaPanel.hidden=!idea;

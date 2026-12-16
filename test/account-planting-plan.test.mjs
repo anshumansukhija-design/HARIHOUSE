@@ -124,6 +124,10 @@ test('planting spots and ideas follow the demo shopper account, not the browser 
  assert.match(milestone,/Planted on 28 Feb 2019. One-year check date: 28 Feb 2020/);
  assert.match(milestone,/on or after the one-year date/);
  assert.doesNotMatch(await (await printGet(bob.token)).text(),/One-year check date/);
+ const privateModel=await (await get(aliceAgain.token)).json();
+ assert.equal(privateModel.asOf,new Date(clock+330*60_000).toISOString().slice(0,10));
+ assert.match(milestone,/0 due now, 0 upcoming, 1 completed, 1 without a planting date/);
+ assert.doesNotMatch(await (await printGet(bob.token)).text(),/One-year checks:/);
  assert.equal(db.prepare('SELECT profile_id FROM demo_account_planting_plans').get().profile_id,'sample-gardener');
  assert.equal(db.prepare('SELECT count(*) AS n FROM orders').get().n,0);
  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);

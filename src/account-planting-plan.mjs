@@ -2,7 +2,7 @@ import {escapeHtml as h} from '../public/html.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,transaction} from './catalogue.mjs';
 import {requireShopper,requireShopperWrite} from './shopper-data.mjs';
-import {PLAN_KEY,readSpots,saveSpot,removeSpot,changeSpotIdea,validIdeaSku,spaces,stages,plantedTreeSummary,plantedSpotCountText,growingCheckText,recordGrowingCheck,indiaPlanDate,plantingMilestoneText} from '../public/tree-plan-store.mjs';
+import {PLAN_KEY,readSpots,saveSpot,removeSpot,changeSpotIdea,validIdeaSku,spaces,stages,plantedTreeSummary,plantedSpotCountText,growingCheckText,recordGrowingCheck,indiaPlanDate,plantingMilestoneText,plantingCheckGroups} from '../public/tree-plan-store.mjs';
 
 export function migrateAccountPlan(db){
  db.exec(`CREATE TABLE IF NOT EXISTS demo_account_planting_plans(
@@ -24,7 +24,7 @@ export function accountPlan(db,req,now,enabled,input){
  const access=()=>requireShopper(db,req,now,enabled);
  if(req.method==='GET'){
   const shopper=access();
-  return {spots:readSpots(planStorage(db,shopper.id)),csrf:shopper.csrf,profileLabel:shopper.label};
+  return {spots:readSpots(planStorage(db,shopper.id)),csrf:shopper.csrf,profileLabel:shopper.label,asOf:indiaPlanDate(now())};
  }
  if(req.method!=='POST')throw fail(405,'Use the signed-in planting planner.');
  return transaction(db,()=>{
@@ -44,7 +44,7 @@ export function accountPlan(db,req,now,enabled,input){
    if(action==='remove')removeSpot(storage,row.id,row.revision);
    if(action==='add-idea'||action==='remove-idea')changed=changeSpotIdea(storage,row.id,row.revision,input.sku,action==='add-idea');
   }catch(error){if(error.code)throw error;throw fail(422,error.message);}
-  return {spots:readSpots(storage),changedId:changed?.id??null};
+  return {spots:readSpots(storage),changedId:changed?.id??null,asOf:indiaPlanDate(now())};
  });
 }
 
@@ -66,12 +66,14 @@ export function printablePlantingPlan(db,req,res,headers,now,enabled){
  }
  const spots=readSpots(planStorage(db,shopper.id));
  const product=db.prepare('SELECT name FROM public_variants WHERE id=?');
+ const checks=plantingCheckGroups(spots,indiaPlanDate(now()));
  return reply(200,`<nav aria-label="Print controls" class="planting-print-controls">
   <a href="/tree-plan">Back to my planting plan</a>
   <button type="button" class="pill" id="summary-print" hidden>Print this plan</button></nav>
   <p class="eyebrow">Hari House · Har ghar, kai ped.</p><h1>My planting plan</h1>
   <p>Private plan. Check mature space, local conditions and permission before planting. Saved ideas are not orders or recommendations.</p>
   <p>${h(plantedTreeSummary(spots))}</p>
+  ${spots.some(spot=>spot.stage==='planted')?`<p><strong>One-year checks:</strong> ${checks.due.length} due now, ${checks.upcoming.length} upcoming, ${checks.completed.length} completed, ${checks.undated.length} without a planting date.</p>`:''}
   ${spots.length?`<ol class="planting-print-spots">${spots.map(spot=>`<li><h2>${h(spot.label)}</h2>
    <p>${h(spaces[spot.space])} · ${h(stages[spot.stage])}</p>
    ${spot.stage==='planted'?`<p>${h(plantedSpotCountText(spot))}</p>`:''}

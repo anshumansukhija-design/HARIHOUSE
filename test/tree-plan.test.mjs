@@ -153,3 +153,27 @@ test('one-year planting check is based only on a recorded date and handles leap 
  assert.equal(saveSpot(storage,spot,3,{...vals,plantedOn:''},today).plantedOn,undefined);
  assert.equal(plantingMilestoneText(readSpots(storage)[0]),'');
 });
+
+test('one-year follow-ups group by the India date without treating early checks as completion',async()=>{
+ const {plantingCheckGroups,indiaPlanDate}=await import('../public/tree-plan-store.mjs');
+ const spot=(id,plantedOn,check=null)=>({id,label:id,stage:'planted',plantedOn,
+  ...(check?{growingCheck:{date:check,plantedAtCheck:3,stillGrowing:2}}:{})});
+ const rows=[
+  spot('upcoming','2025-12-17'),
+  spot('done','2025-11-01','2026-11-01'),
+  spot('exact','2025-12-16'),
+  spot('early-only','2024-02-29','2025-02-27'),
+  spot('unknown',null),
+  {...spot('not-planted','2025-01-01'),stage:'reviewed'},
+  spot('future-observation','2025-12-16','2026-12-17')
+ ];
+ const localToday=indiaPlanDate(Date.parse('2026-12-15T18:31:00Z'));
+ const groups=plantingCheckGroups(rows,localToday);
+ assert.deepEqual(groups.due.map(r=>r.id),['early-only','exact','future-observation']);
+ assert.deepEqual(groups.upcoming.map(r=>r.id),['upcoming']);
+ assert.deepEqual(groups.completed.map(r=>r.id),['done']);
+ assert.deepEqual(groups.undated.map(r=>r.id),['unknown']);
+ assert.equal(groups.due[0].due,'2025-02-28');
+ assert.equal(groups.due.at(-1).checkedOn,null);
+ assert.equal(plantingCheckGroups(rows,'broken').due.length,0);
+});
