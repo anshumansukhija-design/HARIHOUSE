@@ -57,7 +57,7 @@ export async function receivePhoto(db,req,user,sku){
  return saveVariantPhoto(db,user,sku,req.headers['x-hari-photo-version'],image,alt);
 }
 
-export function photoPanel(db,listing,variant,user){
+export function photoPanel(db,listing,variant,user,context=''){
  const image=variantPhotoInfo(db,variant.id,true);
  return `<details class="photo-panel" id="photo-${h(variant.id)}"><summary>Product photo for ${h(variant.name)}</summary>
  <p>Photos remain private until the owner publishes the listing. Use a picture you have permission to publish.</p>
@@ -66,7 +66,7 @@ export function photoPanel(db,listing,variant,user){
  <label>Photo file<input name="image" type="file" accept="image/jpeg,image/png,image/webp" required></label>
  <label>Photo description for accessibility<input name="alt" maxlength="120" required value="${h(image?.alt??'')}"></label>
  <p role="status"></p><button type="submit">Save draft photo</button></form>
- ${image?`<form method="post" action="/admin/photos/${h(variant.id)}/remove">
+ ${image?`<form method="post" action="/admin/photos/${h(variant.id)}/remove${h(context)}">
  <input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="version" value="${listing.version}">
  <button>Remove photo from draft</button></form>`:''}
  </details>`;

@@ -26,7 +26,8 @@ for(const form of document.querySelectorAll('[data-photo-editor]')){
    if(!response.ok)throw Error(response.status===409?'The listing changed. Reopen it before saving the photo.':'Could not save the draft photo. Check the description and image and try again.');
    const result=await response.json();
    if(!/^\/admin\/listing\/[a-z][a-z0-9-]{0,39}$/.test(result.location))throw Error('Reopen the listing to check your photo.');
-   location.assign(result.location);
+   if(location.pathname===result.location)location.reload();
+   else location.assign(result.location);
   }catch(error){status.textContent=error.message;}
   finally{button.disabled=false}
  });

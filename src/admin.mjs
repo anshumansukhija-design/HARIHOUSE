@@ -1,4 +1,4 @@
-import {adminCatalogueListings} from './admin-catalogue.mjs';
+import {adminCatalogueListings,catalogueReturnHref,listingCatalogueContext} from './admin-catalogue.mjs';
 import {worksheetPath,stocktakeWorksheet} from './stocktake-worksheet.mjs';
 import {countPath,csvCountPath,countAction} from './counted-stock.mjs';
 import {receiptHistory,receiptHistoryPath} from './receipt-history.mjs';
@@ -66,10 +66,10 @@ function input(label,name,value='',attrs='required'){
 function select(label,name,values,current){
   return `<label>${label}<select name="${name}">${values.map(v=>`<option ${v===current?'selected':''}>${h(v)}</option>`).join('')}</select></label>`;
 }
-function editor(db,user,listing,variant){
+function editor(db,user,listing,variant,context=''){
   const [pack,...note]=(variant?.details??'').split(' · ');
   const action=variant?'edit':listing?'variant':'create';
-  return `<form method="post" action="/admin/${listing?listing.id+'/':''}${action}">
+  return `<form method="post" action="/admin/${listing?listing.id+'/':''}${action}${h(context)}">
     ${hidden('csrf',user.csrf)}${hidden('version',listing?.version??0)}
     ${input('SKU','sku',variant?.id,variant?'readonly':'required maxlength="40"')}
     ${input('Variant name','name',variant?.name)}
@@ -168,6 +168,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(path==='/admin/catalogue-backup/rehearse')return await adminRehearsal(req,res,headers,user);
     if(path==='/admin/operations-backup/rehearse'||path==='/admin/operations-backup/recovered-copy')
       return await adminRehearsal(req,res,headers,user,{db,hash:digest(cookie[1]),downloadCopy:path.endsWith('/recovered-copy')});
+    const query=new URL(req.url,'http://localhost').searchParams,context=listingCatalogueContext(query);
     const photo=/^\/admin\/photos\/([a-z][a-z0-9-]{0,39})(?:\/(upload|remove))?$/.exec(path);
     if(photo&&post&&photo[2]==='upload'){
       const listing=await receivePhoto(db,req,user,photo[1]);
@@ -280,7 +281,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       }
       if(photo?.[2]==='remove'){
         const listing=saveVariantPhoto(db,user,photo[1],form.get('version'),null,null);
-        return redirect('/admin/listing/'+listing);
+        return redirect('/admin/listing/'+listing+context);
       }
       if(path==='/admin/logout'){
         db.prepare('DELETE FROM sessions WHERE hash=?').run(digest(cookie[1]));
@@ -462,7 +463,11 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       }
       if(!(path==='/admin/create'||(parts.length===2&&/^[a-z][a-z0-9-]{0,39}$/.test(parts[0])&&['edit','variant','publish','unpublish','care-profile','apply-care-template','apply-packaging-preset','product-seo'].includes(action))))throw fail(404,'Action not found.');
       const id=save(db,user,parts.length===2?parts[0]:null,form,action);
-      return redirect('/admin/listing/'+id+(['care-profile','apply-care-template'].includes(action)?'#growing-requirements':action==='apply-packaging-preset'?'#packaging-'+encodeURIComponent(form.get('sku')):action==='product-seo'?'?seo='+encodeURIComponent(form.get('sku'))+'#seo-'+encodeURIComponent(form.get('sku')):''));
+      const sku=encodeURIComponent(form.get('sku'));
+      const focus=['care-profile','apply-care-template'].includes(action)?'#growing-requirements':
+        action==='apply-packaging-preset'?'#packaging-'+sku:action==='product-seo'?'#seo-'+sku:'';
+      const suffix=action==='product-seo'?context+(context?'&':'?')+'seo='+sku:context;
+      return redirect('/admin/listing/'+id+suffix+focus);
     }
     if(path===receiptHistoryPath)return reply(200,screen('Incoming stock receipt history',receiptHistory(db,req,user,now())));
     if(path===receiptHistoryPath+'/download'){
@@ -605,14 +610,14 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const variants=db.prepare('SELECT * FROM products WHERE listing_id=? ORDER BY rowid').all(l.id);
     const actions=l.status==='active'?['unpublish']:['publish'];
     if(l.published_version!==null)actions.unshift('publish');
-    const openedSeo=new URL(req.url,'http://localhost').searchParams.get('seo');
+    const openedSeo=query.get('seo');
     const actionLabel={publish:l.retired?'Restore and publish':l.status==='active'?'Publish revision':'Publish listing',unpublish:'Retire listing'};
-    return reply(200,screen(l.id,`<p>${h(listingState(l))} · Working revision ${l.version}</p>
-      ${variants.map(v=>`<section><h2>${h(v.name)}</h2><a href="/admin/preview/${h(v.id)}">Preview ${h(v.id)}</a> · <a href="/admin/copy-listing/${h(v.id)}">Copy as new draft</a>${editor(db,user,l,v)}${packagingPresetPicker(user,l,v,packagingPresets)}${photoPanel(db,l,v,user)}${seoEditor(l,v,user,productSeo(db,v.id,true),v.id===openedSeo)}</section>`).join('')}
-      ${careEditor(l,user,careProfile(db,l.id,true),careTemplates(db))}
+    return reply(200,screen(l.id,`<p><a href="${h(catalogueReturnHref(context))}">Back to catalogue results</a></p><p>${h(listingState(l))} · Working revision ${l.version}</p>
+      ${variants.map(v=>`<section><h2>${h(v.name)}</h2><a href="/admin/preview/${h(v.id)}">Preview ${h(v.id)}</a> · <a href="/admin/copy-listing/${h(v.id)}">Copy as new draft</a>${editor(db,user,l,v,context)}${packagingPresetPicker(user,l,v,packagingPresets,context)}${photoPanel(db,l,v,user,context)}${seoEditor(l,v,user,productSeo(db,v.id,true),v.id===openedSeo,context)}</section>`).join('')}
+      ${careEditor(l,user,careProfile(db,l.id,true),careTemplates(db),context)}
       <script src="/product-photo.js" type="module"></script>
-      <details><summary>Add variant</summary>${editor(db,user,l)}</details>
-      ${user.role==='owner'?actions.map(action=>`<form method="post" action="/admin/${h(l.id)}/${action}">${hidden('csrf',user.csrf)}${hidden('version',l.version)}<button>${actionLabel[action]}</button></form>`).join(''):''}`));
+      <details><summary>Add variant</summary>${editor(db,user,l,undefined,context)}</details>
+      ${user.role==='owner'?actions.map(action=>`<form method="post" action="/admin/${h(l.id)}/${action}${h(context)}">${hidden('csrf',user.csrf)}${hidden('version',l.version)}<button>${actionLabel[action]}</button></form>`).join(''):''}`));
   }catch(error){
     if(!error.status)throw error;
     const recovery=[deliveryBasketsPath+'/compare',deliveryBasketsPath+'/expectation'].includes(path)&&error.status===409?

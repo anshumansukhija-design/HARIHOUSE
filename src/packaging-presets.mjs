@@ -93,11 +93,11 @@ export function packagingPresetPanel(db,user,id=null,source=null){
  <button>${r.archived?'Restore packaging preset':'Archive packaging preset'}</button></form>`:''}`;
 }
 
-export function packagingPresetPicker(user,listing,sku,rows){
+export function packagingPresetPicker(user,listing,sku,rows,context=''){
  const path=packagingPresetsPath;
  return `<details id="packaging-${h(sku.id)}"><summary>Reusable packaging for ${h(sku.id)}</summary>
  <p><a href="${path}">Browse packaging presets</a>${user.role==='owner'&&sku.parcel_g?` · <a href="${path}?from=${encodeURIComponent(sku.id)}#new-packaging-preset">Save this packaging as a preset</a>`:''}</p>
- ${rows.length?`<form action="/admin/${h(listing.id)}/apply-packaging-preset" method="post">
+ ${rows.length?`<form action="/admin/${h(listing.id)}/apply-packaging-preset${h(context)}" method="post">
  <input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="version" value="${listing.version}">
  <input type="hidden" name="sku" value="${h(sku.id)}">
  <label for="preset-${h(sku.id)}">Packaging preset</label><select id="preset-${h(sku.id)}" name="preset" required>
