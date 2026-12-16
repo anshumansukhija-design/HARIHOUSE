@@ -17,6 +17,15 @@ export function migrateHelp(db){
  ) STRICT`);
  const blank=JSON.stringify(defaults);
  db.prepare('INSERT OR IGNORE INTO help_content VALUES(1,1,1,?,?)').run(blank,blank);
+ db.exec(`CREATE TABLE IF NOT EXISTS help_publications(
+  revision INTEGER PRIMARY KEY CHECK(revision>=2),
+  content TEXT NOT NULL CHECK(json_valid(content)),
+  recorded_at TEXT
+ ) STRICT;
+ INSERT OR IGNORE INTO help_publications(revision,content,recorded_at)
+ SELECT published_version,published,NULL FROM help_content
+ WHERE id=1 AND published_version>=2 AND NOT EXISTS(SELECT 1 FROM help_publications);`);
+
 }
 
 function helpState(db){
@@ -49,7 +58,7 @@ function validate(form){
 
 export function changeHelp(db,user,form,action){
  if(!['owner','staff'].includes(user.role))throw fail(403,'Staff access required.');
- if(action==='publish'&&user.role!=='owner')throw fail(403,'Only the owner can publish contact information.');
+ if(action!=='save'&&user.role!=='owner')throw fail(403,'Only the owner can publish or restore contact information.');
  return transaction(db,()=>{
   const s=helpState(db),version=s.version+1;
   if(form.get('version')!==String(s.version))throw fail(409,'Help settings changed. Reopen the editor before continuing.');
@@ -59,6 +68,16 @@ export function changeHelp(db,user,form,action){
    if(!changes(s).length)throw fail(422,'No changes to publish.');
    if(form.get('reviewed')!=='on')throw fail(422,'Confirm that you reviewed the public contact changes.');
    db.prepare('UPDATE help_content SET version=?,published_version=?,published=draft WHERE id=1').run(version,version);
+   db.prepare('INSERT INTO help_publications VALUES(?,?,CURRENT_TIMESTAMP)').run(version,JSON.stringify(s.draft));
+  }else if(action==='restore'){
+   if(form.get('reviewed')!=='on')throw fail(422,'Confirm replacement of the saved help draft.');
+   const raw=form.get('publication')??'';
+   if(!/^[1-9][0-9]{0,14}$/.test(raw))throw fail(422,'Choose a saved help publication.');
+   const saved=db.prepare('SELECT content FROM help_publications WHERE revision=?').get(Number(raw));
+   if(!saved)throw fail(404,'Saved help publication not found.');
+   const copy=validate(new URLSearchParams(JSON.parse(saved.content)));
+   if(Object.keys(fields).every(key=>copy[key]===s.draft[key]))throw fail(422,'That version already matches the saved help draft.');
+   db.prepare('UPDATE help_content SET version=?,draft=? WHERE id=1').run(version,JSON.stringify(copy));
   }else throw fail(404,'Action not found.');
   audit(db,user.name,'help-'+action,'help',version);
  });
@@ -76,24 +95,49 @@ export function helpPanel(db,user){
  <label>Support note<input name="note" maxlength="240" value="${h(d.note)}"></label>
  <button>Save help draft</button></form>
  <p><a href="/admin/help/preview">Preview private help page</a> · <a href="/help">Open published help page</a></p>
- <p><a href="/admin/help/compare">Review help changes before publishing</a></p>`;
+ <p><a href="/admin/help/compare">Review help changes before publishing</a></p>
+ ${user.role==='owner'?'<p><a href="/admin/help/history">Published Help &amp; Contact history</a></p>':''}`;
 }
+
+const details=(content,keys=[])=>`<dl>${Object.entries(fields).map(([key,label])=>`<dt>${label}${keys.includes(key)?' (changed)':''}</dt>
+ <dd>${content[key]?h(content[key]):'Not shown'}</dd>`).join('')}</dl>`;
 
 export function compareHelp(db,user){
  const s=helpState(db),changed=changes(s);
  const lastChannelRemoved=(s.published.email||s.published.phone)&&!s.draft.email&&!s.draft.phone;
- const details=(content,mark=false)=>`<dl>${Object.entries(fields).map(([key,label])=>`<dt>${label}${mark&&changed.includes(key)?' (changed)':''}</dt>
- <dd>${content[key]?h(content[key]):'Not shown'}</dd>`).join('')}</dl>`;
  return `<nav><a href="/admin/help">Back to Help &amp; Contact settings</a> · <a href="/help">Open published help page</a></nav>
  <p>This private comparison shows saved wording only. Nothing is sent or published here unless the owner confirms publication.</p>
  <div class="comparison-columns">
  <section><h2>Currently published</h2>${details(s.published)}</section>
- <section><h2>Saved draft</h2>${details(s.draft,true)}</section></div>
+ <section><h2>Saved draft</h2>${details(s.draft,changed)}</section></div>
  ${lastChannelRemoved?'<p class="notice">Publishing this draft removes all support email and phone details from the shopper page.</p>':''}
  ${!changed.length?'<p>The saved draft matches the published help page.</p>':
  user.role==='owner'?`<form method="post" action="/admin/help/publish">${formFields(user,s.version)}
  <label class="policy-confirm"><input type="checkbox" name="reviewed" required> I reviewed these public business contact changes and want shoppers to see this version.</label>
  <button>Publish help page</button></form>`:'<p>Only the owner can publish these changes.</p>'}`;
+}
+
+export function helpHistory(db,user,query){
+ if(user.role!=='owner')throw fail(403,'Only the owner can view Help & Contact history.');
+ const s=helpState(db),raw=query.get('page')??'1',size=10;
+ if(!/^[1-9][0-9]{0,8}$/.test(raw))throw fail(422,'Choose a valid history page.');
+ const count=db.prepare('SELECT count(*) AS n FROM help_publications').get().n;
+ const pages=Math.max(1,Math.ceil(count/size)),page=Math.min(Number(raw),pages);
+ const rows=db.prepare(`SELECT revision,content,datetime(recorded_at,'+330 minutes') AS ist
+  FROM help_publications ORDER BY revision DESC LIMIT ? OFFSET ?`).all(size,(page-1)*size);
+ return `<nav><a href="/admin/help">Back to Help &amp; Contact settings</a> · <a href="/admin/help/compare">Review current draft</a></nav>
+ <p>This private history starts with the contact details already published when tracking began, if any. Copying a version replaces the saved draft, not the shopper page.</p>
+ ${rows.length?`<p>Page ${page} of ${pages}</p>${rows.map(r=>{
+  const c=JSON.parse(r.content),same=Object.keys(fields).every(key=>c[key]===s.draft[key]);
+  return `<details><summary>Published revision ${r.revision} · ${r.ist?h(r.ist)+' IST':'Baseline when history began'}
+  ${r.revision===s.published_version?' · Currently published':''}</summary>${details(c)}
+  ${same?'<p>This already matches the saved draft.</p>':`<form method="post" action="/admin/help/restore">
+  ${formFields(user,s.version)}<input type="hidden" name="publication" value="${r.revision}">
+  <label class="policy-confirm"><input type="checkbox" name="reviewed" required> Replace the saved help draft with this version, without publishing.</label>
+  <button>Copy to draft</button></form>`}</details>`;
+ }).join('')}`:'<p>No published versions recorded yet.</p>'}
+ ${pages>1?`<nav aria-label="Help publication history pages">${page>1?`<a href="?page=${page-1}">Newer versions</a>`:''}
+ ${page<pages?`<a href="?page=${page+1}">Older versions</a>`:''}</nav>`:''}`;
 }
 
 export function helpPage(db,preview=false){

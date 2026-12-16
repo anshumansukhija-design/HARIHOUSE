@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createApp,openDatabase} from '../src/server.mjs';
 import {issueTicket} from '../src/access.mjs';
+import {migrateHelp} from '../src/help.mjs';
 
 test('help is public but contact drafts require owner publication and can be removed',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'hari-help-')),dbPath=join(dir,'demo.sqlite');
@@ -79,4 +80,35 @@ test('help is public but contact drafts require owner publication and can be rem
  assert.doesNotMatch(await read('/help'),/Contact Hari House|mailto:|tel:/);
  assert.deepEqual(db.prepare('SELECT action FROM audit WHERE target=? ORDER BY id').all('help').map(r=>r.action),
   ['help-save','help-publish','help-save','help-save','help-publish']);
+ const history='/admin/help/history',restore='/admin/help/restore';
+ assert.equal((await get(history)).status,401);
+ assert.equal((await get(history,staff)).status,403);
+ const savedVersions=await get(history,owner);
+ assert.match(savedVersions.headers.get('cache-control'),/no-store/);
+ assert.match(await savedVersions.text(),/Published revision 6[\s\S]*Currently published[\s\S]*Published revision 3[\s\S]*help\+store@example\.invalid/);
+ const action={version:6,publication:3,reviewed:'on'};
+ assert.equal((await post(restore,action,staff)).status,403);
+ assert.equal((await post(restore,{...action,csrf:'wrong'},owner)).status,403);
+ assert.equal((await post(restore,{...action,reviewed:''},owner)).status,422);
+ assert.equal((await post(restore,{...action,publication:999},owner)).status,404);
+ const publicBefore=await read('/help');
+ assert.equal((await post(restore,action,owner)).status,303);
+ assert.equal((await post(restore,action,owner)).status,409);
+ assert.equal(await read('/help'),publicBefore);
+ assert.match(await read(preview,owner),/help\+store@example\.invalid/);
+ assert.deepEqual(db.prepare('SELECT revision FROM help_publications ORDER BY revision').all().map(r=>r.revision),[3,6]);
+});
+
+test('Help & Contact history records only the current pre-existing publication as baseline',t=>{
+ const db=openDatabase(':memory:');
+ t.after(()=>db.close());
+ db.prepare('UPDATE help_content SET version=9,published_version=8,published=?,draft=? WHERE id=1')
+  .run(JSON.stringify({email:'public@example.invalid',phone:'',hours:'',note:''}),
+   JSON.stringify({email:'draft@example.invalid',phone:'',hours:'',note:''}));
+ migrateHelp(db);migrateHelp(db);
+ const [saved,...rest]=db.prepare('SELECT * FROM help_publications').all();
+ assert.deepEqual(rest,[]);
+ assert.equal(saved.revision,8);
+ assert.equal(saved.recorded_at,null);
+ assert.equal(JSON.parse(saved.content).email,'public@example.invalid');
 });
