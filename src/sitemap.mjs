@@ -162,16 +162,23 @@ export function sitemapPanel(db,user,origin){
  const hidden=`<input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="version" value="${s.version}">`;
  const check=(name,label,disabled=false)=>`<label><input name="${name}" type="checkbox" ${s[name]?'checked':''} ${disabled?'disabled':''}> ${label}</label>`;
  const ready=downloadable(s,origin);
- const health=s.error?h(s.error):ready?'Snapshot up to date.':'Generate a current snapshot before downloading.';
+ const needsRefresh=!ready&&Boolean(s.xml);
+ const downloadStatus=ready?'Ready to download':needsRefresh?'Refresh needed':'Not generated yet';
+ const how=ready?'This XML reflects the current published pages and sitemap settings.':[
+  needsRefresh?'The previous file is not available to download because the published pages or settings changed.':'There is no saved XML file.',
+  user.role==='owner'?'Choose Generate sitemap XML below.':'Ask the store owner to generate the XML.'
+ ].join(' ');
  return `<p>${s.enabled&&origin?'Enabled for '+h(origin):'Off for this environment.'} ${!origin?'Configure an approved HTTPS origin at deployment.':''}</p>
- <p>${health}</p>${s.built_ms!==null?`<p>Last successful generation: ${h(new Date(s.built_ms).toISOString())} · ${s.url_count} URLs</p>`:''}
+ <p><strong>XML download: ${downloadStatus}</strong> · ${how}</p>
+ ${s.error?`<p role="alert">Last generation attempt: ${h(s.error)}</p>`:''}
+ ${s.built_ms!==null?`<p>Last successful generation: ${h(new Date(s.built_ms).toISOString())} · ${s.url_count} URLs</p>`:''}
  ${user.role==='owner'?`<form method="post" action="/admin/sitemap-save">${hidden}
   ${check('enabled','Enable automatic sitemap',!origin)}${check('products','Include published product pages')}${check('guides','Include published guides')}
   <button>Save sitemap settings</button></form>
   <form method="post" action="/admin/sitemap-rebuild">${hidden}<button>Generate sitemap XML</button></form>`:''}
  <h2>Download XML</h2>
  <p>${origin?'The Admin download does not enable public indexing.':'Test files use harihouse.example and are not for submission.'}</p>
- ${ready?'<p><a class="pill" href="/admin/sitemap/download">Download sitemap XML</a></p>':'<p>No current file. Generate it first.</p>'}
+ ${ready?'<p><a class="pill" href="/admin/sitemap/download">Download sitemap XML</a></p>':''}
  <p>The homepage, Help page, and published policy pages are included when enabled. Private, transactional, and product pages marked noindex are excluded.</p>
  <h2>Read-only inclusion preview</h2><p>${rows.length} eligible URLs. Showing up to 50. This preview does not enable indexing.</p>
  <ol>${rows.slice(0,50).map(r=>`<li>${h(r.path)}</li>`).join('')}</ol>
