@@ -6,6 +6,7 @@ import {makeReview,readReview} from './stock-review.mjs';
 import {sitemapReadiness} from './sitemap.mjs';
 import {batchStartPath} from './batch-packed.mjs';
 import {dispatchQueuePath,labels,recordedOrderProgress,requestStatus} from './orders.mjs';
+import {csvCell} from './csv.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 
 function snapshot(db,{origin,smtpCapturePort,customerOtpEnabled}){
@@ -303,6 +304,8 @@ export function parcelWeightBatchAction(db,user,form,now){
 }
 
 export const catalogueChecksPath='/admin/catalogue-setup/checks';
+export const catalogueChecksDownloadPath=catalogueChecksPath+'/download';
+const catalogueChecksExportLimit=5000;
 const checklistCareApplies=`v.category IN ('${types.seeds}','${types.sapling}')`;
 const checklistCareFields=growingFields.map(([key])=>`(${growingMissing('published',key)}) AS ${key}_missing`).join(', ');
 const checklistAnyMissingCare=growingFields.map(([key])=>`${key}_missing`).join(' OR ');
@@ -339,21 +342,49 @@ function catalogueCheckRow(row){
   <li><strong>Growing requirements:</strong> ${h(care)}.${row.care_applies?` <a href="${listing}#growing-requirements">Care editor</a>`:''}</li>
  </ul></li>`;
 }
-export function catalogueChecksPanel(db,req,user){
- if(user.role!=='owner')throw fail(403,'Only the owner can view catalogue preparation checks.');
- const {q,requested}=catalogueReviewSearch(req),args=[q,q,q],base=catalogueChecksPath;
+function catalogueChecksFilter(req){
+ const {q,requested}=catalogueReviewSearch(req);
  const gaps=new URL(req.url,'http://localhost').searchParams.get('gaps')==='1';
- const where=gaps?checklistGaps:'';
+ return {q,requested,gaps,where:gaps?checklistGaps:'',args:[q,q,q]};
+}
+function catalogueCheckRows(db,filter,limit,offset=0){
+ return db.prepare(`${checklistCandidates} SELECT * FROM candidates ${filter.where} ORDER BY id LIMIT ? OFFSET ?`)
+  .all(...filter.args,limit,offset);
+}
+function ownerCatalogueChecks(user){
+ if(user.role!=='owner')throw fail(403,'Only the owner can view catalogue preparation checks.');
+}
+export function catalogueChecksDownload(db,req,user,now){
+ ownerCatalogueChecks(user);
+ const rows=catalogueCheckRows(db,catalogueChecksFilter(req),catalogueChecksExportLimit+1);
+ if(rows.length>catalogueChecksExportLimit)throw fail(422,'Narrow the catalogue check filters to download up to 5,000 SKUs.');
+ const header='sku,product_name,photo_published,photo_in_draft,stock_status,units_on_hand,published_parcel_weight_g,draft_parcel_weight_g,growing_status,missing_growing_fields';
+ const lines=rows.map(r=>{
+  const missing=r.care_applies?growingFields.filter(([key])=>r[key+'_missing']).map(([,label])=>label):[];
+  return [csvCell(r.id),csvCell(r.name),r.published_photo?'yes':'no',r.draft_photo?'yes':'no',
+   r.on_hand===null?'not_recorded':r.on_hand===0?'counted_zero':'recorded',r.on_hand??'',
+   r.published_weight??'',r.draft_weight??'',
+   !r.care_applies?'not_checked':missing.length?'missing':'complete',csvCell(missing.join('; '))].join(',');
+ });
+ return {filename:'hari-house-demo-catalogue-checks-'+new Date(now).toISOString().slice(0,10)+'.csv',
+  csv:[header,...lines,''].join('\r\n')};
+}
+export function catalogueChecksPanel(db,req,user){
+ ownerCatalogueChecks(user);
+ const filter=catalogueChecksFilter(req),{q,requested,gaps,where,args}=filter,base=catalogueChecksPath;
  const {total}=db.prepare(`${checklistCandidates} SELECT count(*) AS total FROM candidates ${where}`).get(...args);
  const pager=catalogueReviewPage(total,requested);
- const rows=db.prepare(`${checklistCandidates} SELECT * FROM candidates ${where} ORDER BY id LIMIT ? OFFSET ?`)
-  .all(...args,catalogueReviewPageSize,pager.offset);
+ const rows=catalogueCheckRows(db,filter,catalogueReviewPageSize,pager.offset);
+ const exportQuery=new URLSearchParams({...(q?{q}:{}),...(gaps?{gaps:'1'}:{})}).toString();
+ const download=catalogueChecksDownloadPath+(exportQuery?'?'+exportQuery:'');
  return `<p><a href="/admin/catalogue-setup">Back to Catalogue setup</a></p>
  <p>Check what is published, what is still a draft, and which SKUs have no recorded stock. Stock means physical units on hand, before checkout holds. These demo checks do not verify real stock or approve a launch.</p>
  <form method="get" action="${base}"><label>Find by SKU or product name <input name="q" maxlength="80" value="${h(q)}"></label>
   <label><input type="checkbox" name="gaps" value="1"${gaps?' checked':''}> Show only SKUs with gaps</label><button>Search catalogue checks</button></form>
  ${q||gaps?`<p><a href="${base}">Clear search and filters</a></p>`:''}
  <p><strong>${total}</strong> published SKU(s)${gaps?' with gaps':''}${q?' matching this search':''}.</p>
+ ${total>catalogueChecksExportLimit?'<p>Narrow the filters to download up to 5,000 SKUs.</p>':
+ total?`<p><a href="${h(download)}">Download catalogue checks CSV</a> for all matching SKUs, not just this page.</p>`:''}
  ${rows.length?`<ul class="launch-cards">${rows.map(catalogueCheckRow).join('')}</ul>`:'<p>No published SKUs match this view.</p>'}
  ${catalogueReviewNavigation(base,q,pager,'Catalogue check pages',gaps?{gaps:'1'}:{})}`;
 }
