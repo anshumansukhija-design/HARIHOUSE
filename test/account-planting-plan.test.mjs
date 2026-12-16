@@ -131,4 +131,51 @@ test('planting spots and ideas follow the demo shopper account, not the browser 
  assert.equal(db.prepare('SELECT profile_id FROM demo_account_planting_plans').get().profile_id,'sample-gardener');
  assert.equal(db.prepare('SELECT count(*) AS n FROM orders').get().n,0);
  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+ const planCart='/account/planting-plan/cart',cartApi='/api/account/cart';
+ const ideasOwner=aliceAgain;
+ const createdForCart=await post({...input,action:'create',label:'Extra planting spot'},ideasOwner.token,ideasOwner.csrf);
+ assert.equal(createdForCart.status,200);
+ let newSpot=(await createdForCart.json()).spots.find(s=>s.label==='Extra planting spot');
+ for(const sku of ['basil','marigold']){
+  const addIdea=await post({action:'add-idea',id:newSpot.id,revision:newSpot.revision,sku},ideasOwner.token,ideasOwner.csrf);
+  assert.equal(addIdea.status,200);
+  newSpot=(await addIdea.json()).spots.find(s=>s.id===newSpot.id);
+ }
+ const callCart=(data,u=ideasOwner)=>form(planCart,{csrf:u.csrf,...data},u.token);
+ const snapshot=async()=>await (await fetch(base+cartApi,{headers:{cookie:ideasOwner.token}})).json();
+ const selection=await fetch(base+planCart,{headers:{cookie:ideasOwner.token}});
+ assert.equal(selection.headers.get('cache-control'),'private, no-store');
+ const possibilities=await selection.text();
+ assert.match(possibilities,/name="qty:basil"/);
+ assert.match(possibilities,/name="qty:marigold"/);
+ assert.match(possibilities,/No longer listed \(pot\)/);
+ assert.doesNotMatch(possibilities,/name="qty:pot"/);
+ assert.equal((await fetch(base+planCart)).status,401);
+ assert.equal((await callCart({action:'review','qty:basil':'1'},bob)).status,409);
+ assert.equal((await callCart({action:'review','qty:fork':'1'})).status,409);
+ const previewCart=async()=>{
+  const result=await callCart({action:'review','qty:basil':'2','qty:marigold':'1'});
+  assert.equal(result.status,200,await result.clone().text());
+  const html=await result.text();
+  assert.match(html,/Nothing has been added/);
+  assert.match(html,/Add: 2 · New quantity: 2/);
+  return html.match(/name="review" value="([^"]+)"/)[1];
+ };
+ const stalePrice=await previewCart();
+ assert.deepEqual((await snapshot()).items,[]);
+ assert.equal((await callCart({action:'confirm',review:stalePrice},bob)).status,409);
+ db.prepare("UPDATE products SET price_minor=price_minor+100 WHERE id='marigold'").run();
+ assert.equal((await callCart({action:'confirm',review:stalePrice})).status,409);
+ assert.deepEqual((await snapshot()).items,[]);
+ const fresh=await previewCart();
+ const added=await callCart({action:'confirm',review:fresh});
+ assert.equal(added.status,200);
+ assert.match(await added.text(),/Added 3 unit\(s\) to your cart/);
+ assert.deepEqual((await snapshot()).items.map(x=>[x.id,x.quantity]),[['basil',2],['marigold',1]]);
+ assert.equal((await callCart({action:'confirm',review:fresh})).status,409);
+ const another=await callCart({action:'review','qty:basil':'1'});
+ assert.match(await another.text(),/In cart: 2 · Add: 1 · New quantity: 3/);
+ assert.equal(db.prepare('SELECT count(*) n FROM orders').get().n,0);
+ assert.equal(db.prepare('SELECT count(*) n FROM demo_holds').get().n,0);
+
 });

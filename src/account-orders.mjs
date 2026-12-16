@@ -4,7 +4,7 @@ import {orderSupportPage} from './account-support.mjs';
 import {effectiveCancellationConditions,displayOrderCancellationRules} from './product-cancellation.mjs';
 import {currentCancellationConditions,requestCancellationConditions,cancellationWindowOpen,deadlineForCancellation} from './cancellation-conditions.mjs';
 import {fail} from './catalogue.mjs';
-import {requireShopper,requireShopperWrite} from './shopper-data.mjs';
+import {readShopperForm,requireShopper,requireShopperWrite} from './shopper-data.mjs';
 import {accountOrderSummary} from './order-summary.mjs';
 import {demoParcelDetails,recordedOrderProgress,labels,requestStatus,requestAccountCancellation} from './orders.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
@@ -86,17 +86,7 @@ function cancellationPanel(db,order,id,csrf,status,now){
  ${content}</section>`;
 }
 
-async function orderForm(req,limit=2048){
- if((req.headers['content-type']??'').split(';',1)[0]!=='application/x-www-form-urlencoded')
-  throw fail(415,'Use the form on your order page.');
- let size=0;const chunks=[];
- for await(const chunk of req){
-  size+=chunk.length;
-  if(size>limit)throw fail(413,'The form is too large.');
-  chunks.push(chunk);
- }
- return new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
-}
+const orderForm=(req,limit=2048)=>readShopperForm(req,limit,'Use the form on your order page.');
 
 export async function accountOrders(db,req,res,path,headers,now,enabled){
  const reply=(status,title,body,printable=false)=>res.writeHead(status,{

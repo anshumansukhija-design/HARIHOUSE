@@ -20,11 +20,13 @@ function planStorage(db,profile){
  };
 }
 
+export const readAccountPlanSpots=(db,profile)=>readSpots(planStorage(db,profile));
+
 export function accountPlan(db,req,now,enabled,input){
  const access=()=>requireShopper(db,req,now,enabled);
  if(req.method==='GET'){
   const shopper=access();
-  return {spots:readSpots(planStorage(db,shopper.id)),csrf:shopper.csrf,profileLabel:shopper.label,asOf:indiaPlanDate(now())};
+  return {spots:readAccountPlanSpots(db,shopper.id),csrf:shopper.csrf,profileLabel:shopper.label,asOf:indiaPlanDate(now())};
  }
  if(req.method!=='POST')throw fail(405,'Use the signed-in planting planner.');
  return transaction(db,()=>{
@@ -64,7 +66,7 @@ export function printablePlantingPlan(db,req,res,headers,now,enabled){
   if(![401,404].includes(error.status))throw error;
   return reply(error.status,`<h1>Printable planting plan</h1><p>${error.status===401?'<a href="/account">Sign in</a> and return to your planting plan.':'Shopper sign-in is not enabled in this demo.'}</p>`);
  }
- const spots=readSpots(planStorage(db,shopper.id));
+ const spots=readAccountPlanSpots(db,shopper.id);
  const product=db.prepare('SELECT name FROM public_variants WHERE id=?');
  const checks=plantingCheckGroups(spots,indiaPlanDate(now()));
  return reply(200,`<nav aria-label="Print controls" class="planting-print-controls">

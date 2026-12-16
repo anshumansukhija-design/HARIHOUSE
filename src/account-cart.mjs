@@ -55,6 +55,13 @@ const demo=cartStore('demo_account_carts','demo_account_cart_items','demo_shoppe
 const preview=cartStore('customer_preview_carts','customer_preview_cart_items','customer_identity_accounts');
 export const migrateAccountCart=demo.migrate;
 export const readAccountCart=demo.read;
+// Caller must hold the transaction that validated the reviewed selection.
+export function applyAccountCartBatch(db,profile,revision,targets,now){
+ let snapshot=demo.read(db,profile);
+ if(snapshot.revision!==revision)throw fail(409,'Your cart changed. Review the planting ideas again.');
+ for(const {id,quantity} of targets)snapshot=demo.setQuantity(db,profile,{id,quantity,revision:snapshot.revision},now);
+ return snapshot;
+}
 export const migratePreviewCart=preview.migrate;
 export const readPreviewCart=preview.read;
 export const changePreviewCart=(db,id,input,now)=>transaction(db,()=>preview.setQuantity(db,id,input,now));
