@@ -159,6 +159,42 @@ function freezeListing(db,listing){
   }
 }
 
+export const publishedParcelWeightSql='CASE WHEN l.published_version IS NULL THEN p.parcel_g ELSE pv.parcel_g END';
+export const publishedDeliveryVariantFromSql=`FROM public_variants v JOIN listings l ON l.id=v.listing_id
+  JOIN products p ON p.id=v.id LEFT JOIN published_variants pv ON pv.id=v.id`;
+
+export const maxParcelWeightBatch=15;
+export const missingParcelWeightSql=`(${publishedParcelWeightSql}) IS NULL AND p.parcel_g IS NULL`;
+export function reviewParcelWeightBatch(db,user,rows,{save=false}={}){
+ if(user.role!=='owner')throw fail(403,'Only the owner can enter parcel weights in batches.');
+ if(rows.length<1||rows.length>maxParcelWeightBatch||new Set(rows.map(r=>r.sku)).size!==rows.length)
+  throw fail(422,'Enter weights for 1 to '+maxParcelWeightBatch+' different SKUs.');
+ const lookup=db.prepare(`SELECT l.id,l.version,l.status,l.published_version,v.name
+   ${publishedDeliveryVariantFromSql} WHERE v.id=? AND ${missingParcelWeightSql}`);
+ const work=()=>{
+  const resolved=rows.map(({sku,grams,version})=>{
+   if(!/^[a-z][a-z0-9-]{0,39}$/.test(sku)||!Number.isSafeInteger(version)||version<1||
+       !Number.isInteger(grams)||grams<1||grams>1000000)throw fail(422,'Check the SKU and enter a whole weight from 1 to 1,000,000 grams.');
+   const listing=lookup.get(sku);
+   if(!listing||listing.version!==version)throw fail(409,'A selected SKU changed, is no longer published, or already has a weight. No weights were saved.');
+   return {sku,grams,version,listing};
+  });
+  if(save){
+   const listings=new Map(resolved.map(r=>[r.listing.id,r.listing]));
+   for(const listing of listings.values())freezeListing(db,listing);
+   const updateWeight=db.prepare('UPDATE products SET parcel_g=? WHERE id=?');
+   const updateVersion=db.prepare('UPDATE listings SET version=? WHERE id=?');
+   for(const r of resolved){
+    updateWeight.run(r.grams,r.sku);
+    audit(db,user.name,'batch-parcel-weight',r.listing.id,r.version+1,r.sku);
+   }
+   for(const listing of listings.values())updateVersion.run(listing.version+1,listing.id);
+  }
+  return resolved;
+ };
+ return save?transaction(db,work):work();
+}
+
 export function careProfile(db,id,preview=false){
   const row=db.prepare('SELECT draft,published FROM listing_care_profiles WHERE listing_id=?').get(id);
   const profile=preview?row?.draft:row?.published;

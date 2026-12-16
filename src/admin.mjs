@@ -24,7 +24,7 @@ import {bulkFormBytes,bulkCreate,bulkPreview,importPanel} from './bulk-products.
 import {adminRehearsal} from './admin-rehearsal.mjs';
 import {exportProductPhotos} from './photo-backup.mjs';
 import {backupPanel,currentCatalogueSkus,exportCatalogue} from './catalogue-backup.mjs';
-import {catalogueCareReview,cataloguePhotoReview,catalogueSetup,catalogueWeightReview,launchPanel,pilotPanel} from './launch.mjs';
+import {catalogueCareReview,cataloguePhotoReview,catalogueSetup,catalogueWeightReview,launchPanel,parcelWeightBatchAction,parcelWeightBatchPage,parcelWeightBatchPath,pilotPanel} from './launch.mjs';
 import {changeHelp,helpPage,helpPanel} from './help.mjs';
 import {seoEditor} from './product-seo.mjs';
 import {careDetails,careEditor,careTemplatesPath,careTemplatePanel} from './plant-care.mjs';
@@ -231,6 +231,10 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       if(csvReceipt||path===receiptPath){
         const result=receiptAction(db,user,form,now(),csvReceipt);
         return reply(200,screen(result.saved?'Receipt recorded':'Review batch receipt',result.html));
+      }
+      if(path===parcelWeightBatchPath){
+        const result=parcelWeightBatchAction(db,user,form,now());
+        return reply(200,screen(result.saved?'Parcel weights saved to drafts':'Review packed weights',result.html));
       }
       if(path===openingBatchPath||csvOpening){
         const result=openingBatchAction(db,user,form,now(),csvOpening);
@@ -468,6 +472,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(path==='/admin/catalogue-backup')return reply(200,screen('Catalogue backup',backupPanel(user)));
     if(path==='/admin/launch/pilot')return reply(200,screen('Demo pilot walkthrough',pilotPanel(db,req,user,{customerOtpEnabled,smtpCapturePort})));
     if(path==='/admin/catalogue-setup/growing-requirements')return reply(200,screen('Review growing requirements',catalogueCareReview(db,req,user)));
+    if(path===parcelWeightBatchPath)return reply(200,screen('Enter missing parcel weights',parcelWeightBatchPage(db,req,user)));
     if(path==='/admin/catalogue-setup/parcel-weights')return reply(200,screen('Review parcel weights',catalogueWeightReview(db,req,user)));
     if(path==='/admin/catalogue-setup/photos')return reply(200,screen('Review product photos',cataloguePhotoReview(db,req,user)));
     if(path==='/admin/catalogue-setup')return reply(200,screen('Catalogue setup',catalogueSetup(db,user)));
