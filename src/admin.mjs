@@ -19,7 +19,7 @@ import {photoBytes,photoPanel,receivePhoto} from './product-photo.mjs';
 import {packingList,pickListPanel} from './pick-list.mjs';
 import {demoPaymentPanel,saveDemoPaymentSettings} from './demo-payment.mjs';
 import {changePolicy,policyPage,policyPanel} from './policies.mjs';
-import {confirmDraftPublication,draftPublicationPanel,previewDraftPublication} from './publish-drafts.mjs';
+import {confirmDraftPublication,draftPublicationPanel,listingUpdatesPath,previewDraftPublication} from './publish-drafts.mjs';
 import {bulkFormBytes,bulkCreate,bulkPreview,importPanel} from './bulk-products.mjs';
 import {adminRehearsal} from './admin-rehearsal.mjs';
 import {exportProductPhotos} from './photo-backup.mjs';
@@ -391,6 +391,8 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
         generateAdminSitemap(db,user,form,origin,now());
         return redirect('/admin/sitemap');
       }
+      if(path===listingUpdatesPath+'/preview')return reply(200,screen('Review listing updates',previewDraftPublication(db,user,form,now(),true)));
+      if(path===listingUpdatesPath+'/confirm')return reply(200,screen('Listing updates published',confirmDraftPublication(db,user,form,now(),true)));
       if(path==='/admin/publish-drafts/preview')return reply(200,screen('Review draft publication',previewDraftPublication(db,user,form,now())));
       if(path==='/admin/publish-drafts/confirm')return reply(200,screen('Draft listings published',confirmDraftPublication(db,user,form,now())));
       if(path==='/admin/bulk-products/preview')return reply(200,screen('Preview draft products',bulkPreview(db,user,form,now())));
@@ -467,6 +469,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
       return res.writeHead(200,{...headers,'Content-Type':'application/json; charset=utf-8',
         'X-Robots-Tag':'noindex, nofollow'}).end(JSON.stringify({skus}));
     }
+    if(path===listingUpdatesPath)return reply(200,screen('Publish listing updates',draftPublicationPanel(db,req,user,true)));
     if(path==='/admin/publish-drafts')return reply(200,screen('Publish draft listings',draftPublicationPanel(db,req,user)));
     if(path==='/admin/bulk-products')return reply(200,screen('Bulk draft products',importPanel(user)));
     if(path==='/admin/catalogue-backup')return reply(200,screen('Catalogue backup',backupPanel(user)));

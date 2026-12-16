@@ -298,7 +298,7 @@ export function parcelWeightBatchAction(db,user,form,now){
  const {rows}=readReview(user,parcelWeightScope,form.get('review'),now);
  const saved=reviewParcelWeightBatch(db,user,rows,{save:true});
  return {saved:true,html:`<p><strong>Saved ${saved.length} parcel weight(s) to listing drafts.</strong> Checkout will not use them until you publish the listings.</p>
-  ${weightBatchList(saved)}<p><a href="${parcelWeightBatchPath}">Enter another batch</a></p>${weightBatchBack}`};
+  ${weightBatchList(saved)}<p><a href="${parcelWeightBatchPath}">Enter another batch</a> · <a href="/admin/publish-updates">Review saved listing updates</a></p>${weightBatchBack}`};
 }
 
 export function catalogueSetup(db,user){
@@ -308,7 +308,7 @@ export function catalogueSetup(db,user){
  return `<p>Set up products for the demo storefront. Import creates private drafts. Publication makes the selected SKUs visible. Recording stock sets their first balances. Completing setup does not enable live selling.</p>
  <ol>
  <li><h2>Import private drafts</h2><p>Create one private listing per new product row. <a href="/admin/bulk-products">Import draft products</a>.</p></li>
- <li><h2>Review and publish</h2><p><strong>${drafts}</strong> private, non-retired listings await publication. Each listing can contain several SKUs. <a href="/admin/publish-drafts">Review draft listings</a> and confirm which variants to show in the demo storefront.</p></li>
+ <li><h2>Review and publish</h2><p><strong>${drafts}</strong> private, non-retired listings await publication. Each listing can contain several SKUs. <a href="/admin/publish-drafts">Review draft listings</a> and confirm which variants to show in the demo storefront. For items already shown, <a href="/admin/publish-updates">review saved listing updates</a>.</p></li>
  <li><h2>Review storefront photos</h2><p><strong>${photoReviewCount(db)}</strong> published SKUs use an illustration or have a photo removal in draft. <a href="${cataloguePhotosPath}">Review product photos</a>.</p></li>
  <li><h2>Review growing requirements</h2><p><strong>${growingReviewCount(db)}</strong> published seed or sapling listings have missing growing fields. <a href="${catalogueCarePath}">Review growing requirements</a>.</p></li>
  <li><h2>Record opening stock</h2><p><strong>${missing}</strong> published SKUs need an opening count. <a href="/admin/inventory?view=opening">Find SKUs needing an opening count</a> or <a href="/admin/inventory/batch/opening/csv">upload opening counts</a>.</p>

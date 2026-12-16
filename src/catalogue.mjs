@@ -328,24 +328,50 @@ function setListingPublication(db,id,version,active){
 }
 
 export const maxPublishBatch=100;
-export function publishDraftBatch(db,user,choices,{preview=false}={}){
+export const maxUpdatePublishBatch=20;
+function updatePublicationSnapshot(db,row,variants){
+ const prior=new Map(db.prepare('SELECT * FROM public_variants WHERE listing_id=?').all(row.id).map(v=>[v.id,v]));
+ const previousWeights=new Map(db.prepare('SELECT id,shipping,parcel_g FROM published_variants WHERE listing_id=?').all(row.id).map(v=>[v.id,v]));
+ const photos=db.prepare(`SELECT draft IS NOT published OR draft_alt IS NOT published_alt AS changed FROM product_photos WHERE sku=?`);
+ const search=db.prepare(`SELECT coalesce(draft_title,'') IS NOT coalesce(published_title,'') OR
+   coalesce(draft_description,'') IS NOT coalesce(published_description,'') OR
+   coalesce(draft_noindex,0) IS NOT coalesce(published_noindex,0) AS changed FROM product_search_settings WHERE sku=?`);
+ const profile=db.prepare('SELECT draft IS NOT published AS changed FROM listing_care_profiles WHERE listing_id=?').get(row.id);
+ const defaultRule=db.prepare('SELECT max(revision) AS revision FROM cancellation_condition_versions').get().revision;
+ const compared=variants.map(v=>{
+  const previous=prior.get(v.id),beforeRule=skuCancellationRule(db,v.id),afterRule=skuCancellationRule(db,v.id,true);
+  if(previous)Object.assign(previous,previousWeights.get(v.id));
+  return {draft:v,previous,beforeRule,afterRule,photoChanged:!!photos.get(v.id)?.changed,searchChanged:!!search.get(v.id)?.changed};
+ });
+ const ruleKey=r=>r?[r.rule_id,r.revision]:['default',defaultRule];
+ const stamp=digest(JSON.stringify(compared.map(v=>[v.draft.id,ruleKey(v.beforeRule),ruleKey(v.afterRule)])));
+ return {compared,stamp,profileChanged:!!profile?.changed,careChanged:[...prior.values()].some(v=>v.care!==row.care)};
+}
+export function publishDraftBatch(db,user,choices,{preview=false,updates=false}={}){
   if(user.role!=='owner')throw fail(403,'Only the owner can publish draft listings.');
-  if(!Array.isArray(choices)||!choices.length||choices.length>maxPublishBatch)throw fail(422,'Select 1 to '+maxPublishBatch+' draft listings.');
+  const limit=updates?maxUpdatePublishBatch:maxPublishBatch;
+  if(!Array.isArray(choices)||!choices.length||choices.length>limit)throw fail(422,'Select 1 to '+limit+' draft listings.');
   return transaction(db,()=>{
     const seen=new Set();
     const listing=db.prepare('SELECT * FROM listings WHERE id=?');
-    const rows=choices.map(({id,version})=>{
+    const rows=choices.map(({id,version,stamp})=>{
       if(typeof id!=='string'||!/^[a-z][a-z0-9-]{0,39}$/.test(id)||seen.has(id))
         throw fail(422,'Select each valid draft at most once.');
       seen.add(id);
       const row=listing.get(id);
-      if(!row||row.status!=='draft'||row.retired||(!preview&&row.version!==version))
+      const eligible=row&&!row.retired&&(updates?row.status==='active'&&row.published_version!==null:row.status==='draft');
+      if(!eligible||(!preview&&row.version!==version))
         throw fail(409,'A selected draft changed or is no longer eligible. Review the batch again.');
-      try{return {id:row.id,version:row.version,variants:validatePublication(db,row)}}
+      let variants;
+      try{variants=validatePublication(db,row)}
       catch(error){
         if(!error.status)throw error;
         throw fail(error.status,'Listing '+id+': '+error.message);
       }
+      const snapshot=updates?updatePublicationSnapshot(db,row,variants):null;
+      if(!preview&&updates&&snapshot.stamp!==stamp)
+        throw fail(409,'A cancellation condition changed during review. Nothing was published. Review the batch again.');
+      return {id:row.id,version:row.version,variants,...snapshot};
     });
     if(!preview)for(const row of rows){
       setListingPublication(db,row.id,row.version+1,true);
