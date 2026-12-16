@@ -358,7 +358,9 @@ page only shows help instructions. Publishing blanks removes old details.
 The public page provides contact links, not a sending or calling service.
 Use **Review help changes before publishing** to compare saved and published
 contact details. Removing the last contact channel is called out before
-the owner confirms. Nothing is sent from this screen.
+the owner confirms. Nothing is sent from this screen. Owners can copy
+a recorded publication into the draft from **Published Help & Contact
+history**. It takes separate review and confirmation to republish.
 
 ## Launch readiness
 
