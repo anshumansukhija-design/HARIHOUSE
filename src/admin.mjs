@@ -29,7 +29,7 @@ import {adminRehearsal} from './admin-rehearsal.mjs';
 import {exportProductPhotos} from './photo-backup.mjs';
 import {backupPanel,currentCatalogueSkus,exportCatalogue} from './catalogue-backup.mjs';
 import {catalogueCareReview,catalogueChecksDownload,catalogueChecksDownloadPath,catalogueChecksPanel,catalogueChecksPath,cataloguePhotoReview,catalogueSetup,catalogueWeightReview,launchPanel,parcelWeightBatchAction,parcelWeightBatchPage,parcelWeightBatchPath,pilotPanel} from './launch.mjs';
-import {changeHelp,helpPage,helpPanel} from './help.mjs';
+import {changeHelp,compareHelp,helpPage,helpPanel} from './help.mjs';
 import {seoEditor} from './product-seo.mjs';
 import {careBatchAction,careBatchPage,careBatchPath,careDetails,careEditor,careTemplatesPath,careTemplatePanel} from './plant-care.mjs';
 import {adminOrderSummary} from './order-summary.mjs';
@@ -538,6 +538,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(policyRoute?.[2]==='preview')return reply(200,policyPage(db,policyRoute[1],true));
     if(policyRoute&&!policyRoute[2])return reply(200,screen('Edit store policy',policyPanel(db,user,policyRoute[1])));
     if(path==='/admin/help')return reply(200,screen('Help & Contact settings',helpPanel(db,user)));
+    if(path==='/admin/help/compare')return reply(200,screen('Compare Help & Contact changes',compareHelp(db,user)));
     if(path==='/admin/help/preview')return reply(200,helpPage(db,true));
     if(path==='/admin/demo-payment')return reply(200,screen('Demo payment settings',demoPaymentPanel(db,user)));
     if(path==='/admin/checkout-otp')return reply(200,screen('Demo checkout OTP policy',checkoutOtpPanel(db,user,customerOtpEnabled&&smtpCapturePort!==null,customerOtpEnabled)));
