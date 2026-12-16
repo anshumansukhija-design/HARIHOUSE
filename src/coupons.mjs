@@ -1,6 +1,6 @@
 import {audit,fail,transaction} from './catalogue.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
-import {deliveryLines,quoteDelivery} from './delivery.mjs';
+import {basketPicker,deliveryLines,quoteDelivery,quoteSummary,testBasket} from './delivery.mjs';
 
 const codePattern=/^[A-Z0-9][A-Z0-9-]{2,23}$/;
 const skuPattern=/^[a-z][a-z0-9-]{0,39}$/;
@@ -137,6 +137,44 @@ export function savedCouponUse(db,id){
  return db.prepare('SELECT code,discount_minor AS discountMinor FROM demo_coupon_uses WHERE order_id=?').get(id)??null;
 }
 
+export const couponPreviewPath='/admin/coupons/preview';
+const previewMoney=n=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(n/100);
+export function couponPreviewPanel(db,user,form,now,run=false){
+ if(user.role!=='owner')throw fail(403,'Only the owner can preview demo coupons.');
+ const pin=(form.get('pin')??'000000').slice(0,6),raw=(form.get('code')??'').slice(0,32);
+ let result='';
+ if(run){
+  try{
+   const items=testBasket(form);
+   const base=quoteDemoCheckout(db,form.get('pin'),items,undefined,now);
+   result=quoteSummary(base,'Basket before coupon');
+   if(!base.allEligible)result+='<p><strong>Coupon not evaluated.</strong> Resolve the demo delivery restrictions first.</p>';
+   else{
+    const code=normalizeCoupon(form.get('code'));
+    if(!code)throw fail(422,'Enter a demo coupon code.');
+    const trial=quoteDemoCheckout(db,pin,items,code,now);
+    const discount=trial.coupon;
+    result+=`<section aria-live="polite"><h2>Coupon preview</h2>
+    <p><strong>${h(discount.code)}</strong> is eligible for this demo basket.</p>
+    <p>Discount on eligible items: <strong>${previewMoney(discount.discountMinor)}</strong>. Demo delivery fee remains ${previewMoney(trial.shippingMinor)}.</p>
+    <p>Total with coupon: <strong>${previewMoney(trial.totalMinor)}</strong></p>
+    <ul>${discount.allocations.map(line=>`<li>SKU ${h(line.sku)}: ${previewMoney(line.discountMinor)} discount</li>`).join('')}</ul></section>`;
+   }
+  }catch(error){
+   if(error.status!==422)throw error;
+   result+=`<p role="status"><strong>Coupon not applied.</strong> ${h(error.message)}</p>`;
+  }
+ }
+ return `<p><a href="/admin/coupons">Back to Demo coupons</a></p>
+ <p>Use saved coupon settings, published prices and published demo delivery rules. This preview doesn’t check available stock, reserve items, place an order, or count as a redemption.</p>
+ ${result}<form method="post" action="${couponPreviewPath}/quote">
+ <input type="hidden" name="csrf" value="${h(user.csrf)}">
+ <label>Demo coupon code<input name="code" maxlength="24" value="${h(raw)}" required></label>
+ <label>Synthetic test PIN<input name="pin" inputmode="numeric" required maxlength="6" pattern="0[0-9]{5}" value="${h(pin)}"></label>
+ ${basketPicker(db,form,couponPreviewPath+'/search')}
+ <button>Preview coupon on basket</button></form>`;
+}
+
 export function couponsPanel(db,user,code=null){
  const list=db.prepare('SELECT code,label,enabled FROM demo_coupons ORDER BY code LIMIT 100').all();
  const r=code&&db.prepare('SELECT * FROM demo_coupons WHERE code=?').get(code);
@@ -147,7 +185,7 @@ export function couponsPanel(db,user,code=null){
  const asTime=ms=>ms==null?'':new Date(ms).toISOString().slice(0,16);
  return `<p>Demo only. One code per order. Discounts apply to eligible items, not delivery. Times are UTC.</p>
  ${list.length?`<ul>${list.map(c=>`<li><a href="/admin/coupons/${h(c.code)}">${h(c.code)} · ${h(c.label)}</a> · ${c.enabled?'Enabled':'Off'}</li>`).join('')}</ul>`:'<p>No demo coupons.</p>'}
- ${owner?`<h2>${r?'Edit demo coupon':'Create demo coupon'}</h2>${r?`<p>${countUses(db,r.code)} completed redemptions · <a href="/admin/coupons">Create another</a></p>`:''}
+ ${owner?`<p><a href="${couponPreviewPath}${r?'?code='+encodeURIComponent(r.code):''}">Preview a coupon on a demo basket</a></p><h2>${r?'Edit demo coupon':'Create demo coupon'}</h2>${r?`<p>${countUses(db,r.code)} completed redemptions · <a href="/admin/coupons">Create another</a></p>`:''}
  <form method="post" action="/admin/coupons/save">
  <input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="revision" value="${r?.revision??0}">
  ${input('code','Coupon code',r?.code,r?'readonly':'required maxlength="24"')}
