@@ -3,6 +3,10 @@ import {audit,fail,transaction} from './catalogue.mjs';
 import {escapeHtml as h} from '../public/html.mjs';
 
 const defaults={email:'',phone:'',hours:'',note:''};
+const fields={email:'Support email',phone:'Support phone',hours:'Support hours',note:'Support note'};
+const changes=s=>Object.keys(fields).filter(key=>s.draft[key]!==s.published[key]);
+const formFields=(user,version)=>`<input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="version" value="${version}">`;
+
 export function migrateHelp(db){
  db.exec(`CREATE TABLE IF NOT EXISTS help_content (
   id INTEGER PRIMARY KEY CHECK(id=1),
@@ -52,7 +56,8 @@ export function changeHelp(db,user,form,action){
   if(action==='save'){
    db.prepare('UPDATE help_content SET version=?,draft=? WHERE id=1').run(version,JSON.stringify(validate(form)));
   }else if(action==='publish'){
-   if(JSON.stringify(s.draft)===JSON.stringify(s.published))throw fail(422,'No changes to publish.');
+   if(!changes(s).length)throw fail(422,'No changes to publish.');
+   if(form.get('reviewed')!=='on')throw fail(422,'Confirm that you reviewed the public contact changes.');
    db.prepare('UPDATE help_content SET version=?,published_version=?,published=draft WHERE id=1').run(version,version);
   }else throw fail(404,'Action not found.');
   audit(db,user.name,'help-'+action,'help',version);
@@ -61,7 +66,7 @@ export function changeHelp(db,user,form,action){
 
 export function helpPanel(db,user){
  const s=helpState(db),d=s.draft;
- const hidden=`<input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="version" value="${s.version}">`;
+ const hidden=formFields(user,s.version);
  return `<p>Published revision ${s.published_version} · Working revision ${s.version}</p>
  <p>Use public business contact details only. Blank fields are hidden. Nothing is sent from this editor.</p>
  <form method="post" action="/admin/help/save">${hidden}
@@ -71,8 +76,24 @@ export function helpPanel(db,user){
  <label>Support note<input name="note" maxlength="240" value="${h(d.note)}"></label>
  <button>Save help draft</button></form>
  <p><a href="/admin/help/preview">Preview private help page</a> · <a href="/help">Open published help page</a></p>
- ${user.role==='owner'&&JSON.stringify(s.draft)!==JSON.stringify(s.published)?`<form method="post" action="/admin/help/publish">
- ${hidden}<button>Publish help page</button></form>`:''}`;
+ <p><a href="/admin/help/compare">Review help changes before publishing</a></p>`;
+}
+
+export function compareHelp(db,user){
+ const s=helpState(db),changed=changes(s);
+ const lastChannelRemoved=(s.published.email||s.published.phone)&&!s.draft.email&&!s.draft.phone;
+ const details=(content,mark=false)=>`<dl>${Object.entries(fields).map(([key,label])=>`<dt>${label}${mark&&changed.includes(key)?' (changed)':''}</dt>
+ <dd>${content[key]?h(content[key]):'Not shown'}</dd>`).join('')}</dl>`;
+ return `<nav><a href="/admin/help">Back to Help &amp; Contact settings</a> · <a href="/help">Open published help page</a></nav>
+ <p>This private comparison shows saved wording only. Nothing is sent or published here unless the owner confirms publication.</p>
+ <div class="comparison-columns">
+ <section><h2>Currently published</h2>${details(s.published)}</section>
+ <section><h2>Saved draft</h2>${details(s.draft,true)}</section></div>
+ ${lastChannelRemoved?'<p class="notice">Publishing this draft removes all support email and phone details from the shopper page.</p>':''}
+ ${!changed.length?'<p>The saved draft matches the published help page.</p>':
+ user.role==='owner'?`<form method="post" action="/admin/help/publish">${formFields(user,s.version)}
+ <label class="policy-confirm"><input type="checkbox" name="reviewed" required> I reviewed these public business contact changes and want shoppers to see this version.</label>
+ <button>Publish help page</button></form>`:'<p>Only the owner can publish these changes.</p>'}`;
 }
 
 export function helpPage(db,preview=false){

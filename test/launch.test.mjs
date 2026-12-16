@@ -182,7 +182,7 @@ test('launch readiness is private, read-only, current, and never reports demo se
  assert.equal((await post('/admin/pot/unpublish',{version:1},owner)).status,303);
  assert.equal((await post('/admin/help/save',{version:1,email:'help@example.invalid'},owner)).status,303);
  assert.match(await read(path,owner),/There is an unpublished change/);
- assert.equal((await post('/admin/help/publish',{version:2},owner)).status,303);
+ assert.equal((await post('/admin/help/publish',{version:2,reviewed:'on'},owner)).status,303);
  assert.equal((await post('/admin/sitemap-rebuild',{version:1},owner)).status,303);
  assert.doesNotMatch(await read(opening,owner),/href="\/admin\/inventory\/pot"/);
  const after=await read(path,owner);
