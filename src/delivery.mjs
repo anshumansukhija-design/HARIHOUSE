@@ -207,7 +207,7 @@ export function deliveryPreview(db,user,form,compare){
  comparison+ruleForm(proposed,hidden('csrf',user.csrf)+hidden('version',s.version),basket,s.draft.some(r=>r.prefix===proposed.prefix));
 }
 
-function basketPicker(db,form,action){
+export function basketPicker(db,form,action){
  const term=(form.get('search')??'').trim();
  if(term.length>100||/[\x00-\x1f\x7f]/.test(term))throw fail(422,'Search with up to 100 characters.');
  const selected=testBasket(form,true);

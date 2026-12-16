@@ -37,6 +37,43 @@ test('demo coupon limits, saved prices and discount-aware return previews',async
  assert.equal((await manage(fields)).status,409);
  assert.equal((await manage({...fields,code:'LATER10',starts:'2030-03-01T12:30'})).status,303);
  assert.equal((await manage({...fields,code:'FLAT50',kind:'fixed',value:5000,min:0,include:'',exclude:'',limit:10})).status,303);
+ const previewPath='/admin/coupons/preview';
+ const previewValues={code:'spring10',pin:'000000','q-basil':1,'q-pot':2};
+ const runPreview=(fields=previewValues,user=owner)=>post(previewPath+'/quote',fields,user);
+ assert.equal((await get(previewPath)).status,401);
+ assert.equal((await get(previewPath,staff)).status,403);
+ assert.equal((await runPreview(previewValues,staff)).status,403);
+ assert.equal((await runPreview({...previewValues,csrf:'wrong'})).status,403);
+ const ownerView=await get(previewPath+'?code=SPRING10',owner);
+ assert.match(ownerView.headers.get('cache-control'),/no-store/);
+ assert.match(ownerView.headers.get('x-robots-tag'),/noindex/);
+ assert.match(await ownerView.text(),/name="code"[^>]*value="SPRING10"/);
+ assert.match(await (await get('/admin/coupons/SPRING10',owner)).text(),/href="\/admin\/coupons\/preview\?code=SPRING10"/);
+ const dataVersion=db.prepare('PRAGMA data_version').get().data_version;
+ const searched=await post(previewPath+'/search',{...previewValues,search:'basil'},owner);
+ assert.equal(searched.status,200);
+ const searchHtml=await searched.text();
+ assert.match(searchHtml,/name="q-pot"[^>]*value="2"/);
+ assert.doesNotMatch(searchHtml,/Total with coupon/);
+ const simulated=await runPreview();
+ assert.equal(simulated.status,200);
+ const result=await simulated.text();
+ assert.match(result,/Estimated total ₹636.00/);
+ assert.match(result,/Discount on eligible items: <strong>₹49.80/);
+ assert.match(result,/Total with coupon: <strong>₹586.20/);
+ assert.match(result,/SKU pot: ₹49.80 discount/);
+ const notStarted=await (await runPreview({...previewValues,code:'LATER10'})).text();
+ assert.match(notStarted,/This demo coupon is unavailable or expired/);
+ assert.doesNotMatch(notStarted,/Total with coupon/);
+ const tooSmall=await (await runPreview({...previewValues,'q-pot':0})).text();
+ assert.match(tooSmall,/eligible-product minimum/);
+ const noDelivery=await (await runPreview({...previewValues,pin:'000001'})).text();
+ assert.match(noDelivery,/Coupon not evaluated/);
+ assert.doesNotMatch(noDelivery,/Total with coupon/);
+ assert.equal(db.prepare('PRAGMA data_version').get().data_version,dataVersion);
+ for(const table of ['orders','stock_movements','demo_holds','demo_coupon_uses']){
+  assert.equal(db.prepare('SELECT count(*) n FROM '+table).get().n,0);
+ }
  const items=[{id:'basil',quantity:1},{id:'pot',quantity:2}];
  const basket={items,pin:'000000',coupon:'spring10'};
  const api=(path,data=basket,key=randomUUID())=>fetch(base+path,{method:'POST',
@@ -63,6 +100,10 @@ test('demo coupon limits, saved prices and discount-aware return previews',async
  assert.equal(order.totalMinor,58620);
  assert.equal((await api('/api/demo-orders',{...basket,coupon:''},winner)).status,409);
  assert.equal(db.prepare('SELECT count(*) n FROM demo_coupon_uses').get().n,1);
+ const exhaustedPreview=await (await runPreview()).text();
+ assert.match(exhaustedPreview,/This demo coupon is unavailable or expired/);
+ assert.doesNotMatch(exhaustedPreview,/Total with coupon/);
+
  const alloc=db.prepare('SELECT sku,discount_minor FROM demo_coupon_allocations WHERE order_id=?').get(order.id);
  assert.deepEqual({...alloc},{sku:'pot',discount_minor:4980});
  // Model an older checkout snapshot with an indivisible coupon share across two pots.
