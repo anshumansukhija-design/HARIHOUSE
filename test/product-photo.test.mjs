@@ -84,6 +84,18 @@ test('photo bytes and alt text are private until the owner publishes, and old ph
    origin:base,cookie:u?.cookie??'','Content-Type':'image/jpeg','X-Hari-CSRF':u?.csrf??'',
    'X-Hari-Photo-Version':'1','X-Hari-Photo-Alt':encodeURIComponent('Terracotta pot & saucer'),...patch},body});
  const media='/media/products/pot.jpg';
+ const photoReview='/admin/catalogue-setup/photos',potReview=photoReview+'?q=POT';
+ const review=async(path=potReview)=>await (await get(path,owner)).text();
+ assert.equal((await get(photoReview)).status,401);
+ assert.equal((await get(photoReview,staff)).status,403);
+ const stateBefore=db.prepare('PRAGMA data_version').get().data_version;
+ const missing=await review();
+ assert.match(missing,/No photo yet; shoppers see an illustration/);
+ assert.match(missing,/href="\/admin\/listing\/pot#photo-pot"/);
+ assert.match(missing,/href="\/products\/pot"/);
+ assert.doesNotMatch(missing,/SKU basil/);
+ assert.equal(db.prepare('PRAGMA data_version').get().data_version,stateBefore);
+ assert.match(await review(photoReview+'?q=%3Cnone%3E'),/value="&lt;none&gt;"/);
  assert.equal((await upload(null)).status,401);
  assert.equal((await upload(staff,jpeg,{'X-Hari-CSRF':'wrong'})).status,403);
  assert.equal((await upload(staff,Buffer.from('not an image'))).status,422);
@@ -96,6 +108,8 @@ test('photo bytes and alt text are private until the owner publishes, and old ph
  const draft=await get('/admin/photos/pot',staff);
  assert.equal(draft.headers.get('x-robots-tag'),'noindex');
  assert.deepEqual(Buffer.from(await draft.arrayBuffer()),jpeg);
+ assert.match(await review(),/Photo saved in draft; shoppers still see an illustration/);
+ assert.doesNotMatch(await review(),/Terracotta pot &amp; saucer/);
  const beforePublish=await download();
  const draftEntry={path:'draft/pot.jpg',alt:'Terracotta pot & saucer'};
  const publicEntry={...draftEntry,path:'published/pot.jpg'};
@@ -110,17 +124,20 @@ test('photo bytes and alt text are private until the owner publishes, and old ph
  assert.deepEqual(Buffer.from(await published.arrayBuffer()),jpeg);
  assert.match(await (await get('/products/pot')).text(),/alt="Terracotta pot &amp; saucer"/);
  assert.equal((await (await get('/api/products')).json()).find(r=>r.id==='pot').photoAlt,'Terracotta pot & saucer');
+ assert.doesNotMatch(await review(),/SKU pot/);
  const afterPublish=await download();
  assert.deepEqual(afterPublish.photos,[{sku:'pot',listingId:'pot',draft:draftEntry,published:publicEntry}]);
  assert.deepEqual(afterPublish.files.get(publicEntry.path),jpeg);
  assert.equal((await post('/admin/photos/pot/remove',{version:3},staff)).status,303);
  assert.equal((await get('/admin/photos/pot',staff)).status,404);
  assert.equal((await get(media)).status,200);
+ assert.match(await review(),/Removal saved in draft; shoppers still see the photo/);
  const afterStagedRemoval=await download();
  assert.deepEqual(afterStagedRemoval.photos,[{sku:'pot',listingId:'pot',draft:null,published:publicEntry}]);
  assert.deepEqual([...afterStagedRemoval.files.keys()],['manifest.json','published/pot.jpg']);
  assert.equal((await post('/admin/pot/publish',{version:4},owner)).status,303);
  assert.equal((await get(media)).status,404);
+ assert.match(await review(),/No photo yet; shoppers see an illustration/);
  const downloadedBy=()=>db.prepare("SELECT actor FROM audit WHERE action='product-photos-backup-download'").all().map(r=>r.actor);
  assert.deepEqual(downloadedBy(),Array(4).fill('photo-owner'));
  db.prepare("UPDATE product_photos SET draft=zeroblob(?) WHERE sku='pot'").run(maxPhotoArchiveBytes+1);
