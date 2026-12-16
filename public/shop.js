@@ -1,9 +1,15 @@
 import {loadAccountCheckout,changeAccountCheckout,setAccountQuantity,cartMessage} from "./account-cart.js";
 import {browseProducts,lightChoices,lightOptions,publishedLight,plantingSpaces,validPlantingSpace,publishedSpaces} from "./catalogue-browse.mjs";
 import {MAX_QUANTITY} from "./cart-limits.mjs";
+import {cartDeliveryResult} from './cart-delivery-result.mjs';
 import {escapeHtml} from "./html.mjs";
 
 const color = value => /^#[a-f0-9]{6}$/i.test(value) ? value : "inherit";
+let deliveryCheck=0;
+function clearDeliveryResult(){
+ deliveryCheck++;
+ $("quoteResult").textContent="";
+}
 let inventory=[];
 let catalogueReady=false;
 const previewMode=document.body.hasAttribute("data-home-preview");
@@ -51,7 +57,7 @@ async function refreshCart(){
   accountState="ready";$("checkoutStatus").textContent="";
  }catch(error){
   if(epoch!==cartEpoch)return;
-  cart=null;checkout=null;$("checkoutStatus").textContent=statusFor(error);
+  cart=null;checkout=null;clearDeliveryResult();$("checkoutStatus").textContent=statusFor(error);
  }finally{
   if(epoch===cartEpoch){
    cartRead=false;renderCart();
@@ -69,7 +75,7 @@ async function update(id,delta){
  try{
   const next=await setAccountQuantity(cart,id,quantity);
   if(epoch!==cartEpoch)return;
-  cart=next;$("quoteResult").textContent="";$("checkoutStatus").textContent="";
+  cart=next;clearDeliveryResult();$("checkoutStatus").textContent="";
   $("updates").textContent=quantity===0?"Item removed from your account cart.":"Account cart updated. Quantity: "+quantity+".";
  }catch(error){
   if(epoch!==cartEpoch)return;
@@ -82,7 +88,7 @@ async function update(id,delta){
  }
 }
 function installCheckout(next,csrf){
- if(cart?.revision!==next.cart.revision||cart?.csrf!==csrf)$("quoteResult").textContent="";
+ if(cart?.revision!==next.cart.revision||cart?.csrf!==csrf||next.review)clearDeliveryResult();
  if(checkout?.review?.version!==next.review?.version||cart?.csrf!==csrf)$("accountCode").value="";
  checkout=next;cart={...next.cart,csrf};
  if(next.review){
@@ -140,7 +146,7 @@ window.addEventListener("pageshow",event=>{if(event.persisted)void refreshCart()
 window.addEventListener("hashchange",openRequestedCart);
 window.addEventListener("pagehide",event=>{
  if(!event.persisted)return;
- cartEpoch++;cart=null;checkout=null;cartBusy=cartRead=checkoutBusy=false;accountState="loading";$("quoteResult").textContent="";
+ cartEpoch++;cart=null;checkout=null;cartBusy=cartRead=checkoutBusy=false;accountState="loading";clearDeliveryResult();
  $("checkoutStatus").textContent="Checking sign-in…";renderCart();if(catalogueReady)renderProducts();
 });
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")void refreshCart();});
@@ -183,19 +189,19 @@ $("closeCart").addEventListener("click",()=>$("cart").close());
 $("cartRetry").addEventListener("click",refreshCart);
 $("deliveryQuote").addEventListener("click",async()=>{
  if(!cart?.items.length||cart.items.some(row=>!row.product))return;
- const snapshot=cart,pin=$("demoPin").value;
+ const snapshot=cart,pin=$("demoPin").value,attempt=++deliveryCheck;
+ const current=()=>attempt===deliveryCheck&&cart?.revision===snapshot.revision&&cart?.csrf===snapshot.csrf&&$("demoPin").value===pin&&!checkout?.review;
  $("quoteResult").textContent="Checking test delivery…";
  try{
   const response=await fetch("/api/demo-delivery",{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({pin,items:snapshot.items.map(({id,quantity})=>({id,quantity}))}),signal:AbortSignal.timeout(7000)});
   const result=await response.json();
-  if(cart!==snapshot||$("demoPin").value!==pin)return;
+  if(!current())return;
   if(!response.ok)throw Error(result.error);
-  $("quoteResult").textContent=result.allEligible?"Estimated demo delivery: "+money(result.shippingMinor/100)+
-    ". No stock reserved.":"Some items are not eligible for delivery to this test PIN.";
- }catch(error){if(cart===snapshot)$("quoteResult").textContent=error.message||"Could not check demo delivery.";}
+  $("quoteResult").innerHTML=cartDeliveryResult(result,pin,snapshot.items);
+ }catch(error){if(current())$("quoteResult").textContent=error.message||"Could not check demo delivery.";}
 });
-$("demoPin").addEventListener("input",()=>{$("quoteResult").textContent="";});
+$("demoPin").addEventListener("input",clearDeliveryResult);
 async function checkoutAction(action){
  if(!cart||checkoutBusy||cartBusy||cartRead)return;
  const epoch=cartEpoch;
