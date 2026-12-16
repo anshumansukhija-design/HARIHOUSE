@@ -85,12 +85,15 @@ export function updateDelivery(db,user,form,action,now){
   });
 }
 
+export const publishedParcelWeightSql='CASE WHEN l.published_version IS NULL THEN p.parcel_g ELSE pv.parcel_g END';
+export const publishedDeliveryVariantFromSql=`FROM public_variants v JOIN listings l ON l.id=v.listing_id
+  JOIN products p ON p.id=v.id LEFT JOIN published_variants pv ON pv.id=v.id`;
+
 export function deliveryLines(db,items){
   const get=db.prepare(`SELECT v.id,v.name,v.price_minor,
     CASE WHEN l.published_version IS NULL THEN p.shipping ELSE pv.shipping END AS shipping,
-    CASE WHEN l.published_version IS NULL THEN p.parcel_g ELSE pv.parcel_g END AS parcel_g
-    FROM public_variants v JOIN listings l ON l.id=v.listing_id JOIN products p ON p.id=v.id
-    LEFT JOIN published_variants pv ON pv.id=v.id WHERE v.id=?`);
+    ${publishedParcelWeightSql} AS parcel_g
+    ${publishedDeliveryVariantFromSql} WHERE v.id=?`);
   return items.map(i=>{
     const r=get.get(i.id);
     return {id:i.id,quantity:i.quantity,name:r?.name??i.id,unitMinor:r?.price_minor??null,shipping:r?.shipping??null,weightG:r?.parcel_g??null};
