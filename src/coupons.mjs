@@ -230,7 +230,7 @@ export function compareCouponDraft(db,user,form,now){
  const comparison=`<section id="coupon-comparison"><h2>Saved versus proposed coupon</h2>
  <p>Nothing was saved. Both results use <strong>${h(saved.name)}</strong>, the same published prices, and the same demo delivery rules.</p>
  ${quoteSummary(base,'Basket before coupon')}
- <div class="coupon-comparison">${result('Saved settings',context.previous)}${result('Proposed settings',draft)}</div></section>`;
+ <div class="comparison-columns">${result('Saved settings',context.previous)}${result('Proposed settings',draft)}</div></section>`;
  return couponsPanel(db,user,context.previous?.code??null,{draft,basket,comparison});
 }
 

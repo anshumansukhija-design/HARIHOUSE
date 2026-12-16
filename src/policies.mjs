@@ -62,21 +62,42 @@ export function policyLinks(db){
  return `<nav class="policy-links" aria-label="Store policies">${rows.map(r=>`<a href="${h(r.path)}">${h(r.label)}</a>`).join('')}</nav>`;
 }
 
+const policyFields=(user,version)=>`<input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="version" value="${version}">`;
+const reviewed=label=>`<label class="policy-confirm"><input type="checkbox" name="reviewed" required> ${label}</label>`;
+const policyText=wording=>`<article class="policy-text">${wording.split(/\n(?:[ \t]*\n)+/).map(p=>`<p>${h(p)}</p>`).join('')}</article>`;
+
+export function comparePolicy(db,user,slug){
+ const row=lookup(db,slug),target=admin+'/'+slug;
+ const canPublish=Boolean(row.draft)&&row.draft!==row.published;
+ const note=!row.draft?'Save a nonempty draft before publishing.':
+  !canPublish?'The saved draft matches what shoppers already see.':
+  user.role==='owner'?'Publishing replaces the shopper-facing wording with this saved draft.':'Only the owner can publish this draft.';
+ return `<nav><a href="${target}">Back to policy editor</a> · <a href="${admin}">All store policies</a></nav>
+ <h2>${h(labels[slug])}</h2>
+ <p>Private comparison · Revision ${row.version}. This page does not publish changes. Only saved wording is shown.</p>
+ <div class="comparison-columns">
+ <section aria-labelledby="policy-current"><h3 id="policy-current">Currently published</h3>
+ ${row.published===null?'<p>No policy is visible to shoppers.</p>':policyText(row.published)}</section>
+ <section aria-labelledby="policy-draft"><h3 id="policy-draft">Saved draft</h3>
+ ${row.draft?policyText(row.draft):'<p>No saved draft.</p>'}</section></div>
+ <p>${note}</p>
+ ${user.role==='owner'&&canPublish?`<form method="post" action="${target}/publish">${policyFields(user,row.version)}
+ ${reviewed('I reviewed this wording and want it visible to shoppers.')}<button>Publish policy</button></form>`:''}`;
+}
+
 export function policyPanel(db,user,slug=null){
  if(slug===null)return `<p>Add your own reviewed policy wording. No sample policy or legal language is published automatically.</p>
  <ul>${Object.entries(labels).map(([id,label])=>`<li><a href="${admin}/${id}">${h(label)}</a> ·
  ${lookup(db,id).published===null?'Not published':'Published'}</li>`).join('')}</ul>`;
  const row=lookup(db,slug),owner=user.role==='owner',target=admin+'/'+slug;
- const hidden=`<input type="hidden" name="csrf" value="${h(user.csrf)}"><input type="hidden" name="version" value="${row.version}">`;
- const reviewed=label=>`<label class="policy-confirm"><input type="checkbox" name="reviewed" required> ${label}</label>`;
+ const hidden=policyFields(user,row.version);
  return `<p><a href="${admin}">All store policies</a></p><h2>${h(labels[slug])}</h2>
  <p>${row.published===null?'Not published':'Published'} · Revision ${row.version}. Saving does not change the public page.</p>
  <form method="post" action="${target}/save">${hidden}
  <label>Policy wording<textarea name="body" maxlength="${max}" rows="8">${h(row.draft)}</textarea></label><button>Save policy draft</button></form>
  ${row.draft?`<p><a href="${target}/preview">Preview private policy draft</a></p>`:''}
  ${row.published!==null?`<p><a href="${routes(slug)}">Open published policy</a></p>`:''}
- ${owner&&row.draft&&row.draft!==row.published?`<form method="post" action="${target}/publish">${hidden}
- ${reviewed('I reviewed this wording and want it visible to shoppers.')}<button>Publish policy</button></form>`:''}
+ <p><a href="${target}/compare">Compare published wording and saved draft</a></p>
  ${owner&&row.published!==null?`<form method="post" action="${target}/unpublish">${hidden}
  ${reviewed('Hide this policy from shoppers and the sitemap.')}<button>Unpublish policy</button></form>`:''}`;
 }
@@ -93,6 +114,6 @@ export function policyPage(db,slug,preview=false){
  <main id="policy-main" class="wrap help-page">
  ${preview?`<p class="notice">Private draft preview · <a href="${admin}/${h(slug)}">Back to editor</a></p>`:
    '<p class="notice">Demo store. No live orders are accepted.</p>'}
- <h1>${label}</h1><article class="policy-text">${wording.split(/\n(?:[ \t]*\n)+/).map(p=>`<p>${h(p)}</p>`).join('')}</article>
+ <h1>${label}</h1>${policyText(wording)}
  </main></body></html>`;
 }

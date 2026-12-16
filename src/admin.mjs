@@ -21,7 +21,7 @@ import {storeOperations} from './store-operations.mjs';
 import {photoBytes,photoPanel,receivePhoto} from './product-photo.mjs';
 import {packingList,pickListPanel} from './pick-list.mjs';
 import {demoPaymentPanel,saveDemoPaymentSettings} from './demo-payment.mjs';
-import {changePolicy,policyPage,policyPanel} from './policies.mjs';
+import {changePolicy,comparePolicy,policyPage,policyPanel} from './policies.mjs';
 import {confirmDraftPublication,draftPublicationPanel,listingUpdatesPath,previewDraftPublication} from './publish-drafts.mjs';
 import {bulkFormBytes,bulkCreate,bulkPreview,importPanel} from './bulk-products.mjs';
 import {adminRehearsal} from './admin-rehearsal.mjs';
@@ -224,7 +224,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     const guideRoute=/^\/admin\/guides\/([a-z][a-z0-9-]{0,59})(?:\/(save|publish|unpublish|preview))?$/.exec(path);
     const messageRoute=/^\/admin\/messages\/([a-z]+)(?:\/(save|test))?$/.exec(path);
     const integrationRoute=/^\/admin\/integrations\/([a-z0-9-]+)(?:\/(save|check))?$/.exec(path);
-    const policyRoute=/^\/admin\/policies\/([a-z]+)(?:\/(save|publish|unpublish|preview))?$/.exec(path);
+    const policyRoute=/^\/admin\/policies\/([a-z]+)(?:\/(save|publish|unpublish|preview|compare))?$/.exec(path);
     const integrationContext={origin,refs:integrationRefs,smtpCapturePort};
     if(post){
       if(form.get('csrf')!==user.csrf)throw fail(403,'Invalid form token.');
@@ -526,6 +526,7 @@ export async function admin(db,req,res,path,headers,{origin=null,now=Date.now,sm
     if(path===launchPreparationPath)return reply(200,screen('Launch preparation notes',launchPreparationPanel(db,user)));
     if(path==='/admin/launch')return reply(200,screen('Launch readiness',launchPanel(db,user,{origin,smtpCapturePort,customerOtpEnabled})));
     if(path==='/admin/policies')return reply(200,screen('Store policies',policyPanel(db,user)));
+    if(policyRoute?.[2]==='compare')return reply(200,screen('Compare store policy wording',comparePolicy(db,user,policyRoute[1])));
     if(policyRoute?.[2]==='preview')return reply(200,policyPage(db,policyRoute[1],true));
     if(policyRoute&&!policyRoute[2])return reply(200,screen('Edit store policy',policyPanel(db,user,policyRoute[1])));
     if(path==='/admin/help')return reply(200,screen('Help & Contact settings',helpPanel(db,user)));
